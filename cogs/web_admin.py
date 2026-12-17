@@ -1,0 +1,1881 @@
+import os
+import hmac
+import html
+import json
+import hashlib
+import logging
+import math
+import asyncio
+from typing import Optional
+from aiohttp import web
+from discord.ext import commands
+from sqlalchemy import select, desc, func, text
+
+from database.engine import get_session, init_db
+from database.models import Country, GameState, Modifier, InternalAffair, RoundLog, Treaty, State
+
+logger = logging.getLogger(__name__)
+
+WEB_HOST = os.getenv("WEB_ADMIN_HOST", os.getenv("WEB_HOST", "0.0.0.0"))
+WEB_PORT = int(os.getenv("WEB_ADMIN_PORT", os.getenv("WEB_PORT", "8080")))
+WEB_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "rpadmin2026")
+COOKIE_NAME = "rp_admin_session"
+
+_ADMIN_WRITE_LOCK = asyncio.Lock()
+_ROUND_CLOSE_LOCK = asyncio.Lock()
+
+ALLOWED_MODIFIER_TYPES = {
+    "GROWTH",
+    "TRADE",
+    "TAX_EFFICIENCY",
+    "MILITARY",
+    "STABILITY",
+    "TECH_RESEARCH",
+    "INFRASTRUCTURE",
+}
+ALLOWED_AFFAIR_STATUSES = {"pending", "approved", "partial", "rejected"}
+
+CONTINENT_LABELS_HU = {
+    1: "Európa",
+    2: "Észak-Amerika",
+    3: "Dél-Amerika",
+    4: "Óceánia",
+    5: "Afrika",
+    6: "Ázsia",
+    7: "Közel-Kelet",
+}
+
+TERRAIN_LABELS_HU = {
+    "plains": "Síkság",
+    "forest": "Erdőség",
+    "hills": "Dombvidék",
+    "mountain": "Hegység",
+    "urban": "Városi",
+    "marsh": "Mocsár",
+    "desert": "Sivatag",
+    "jungle": "Dzsungel",
+    "lakes": "Tóvidék",
+}
+
+
+def _parse_finite_float(
+    raw,
+    default: float,
+    min_val: Optional[float] = None,
+    max_val: Optional[float] = None,
+) -> float:
+    text_val = str(raw).strip() if raw is not None else ""
+    val = float(text_val) if text_val != "" else float(default)
+    if not math.isfinite(val):
+        raise ValueError("Nem véges lebegőpontos szám (NaN/Inf).")
+    if min_val is not None:
+        val = max(min_val, val)
+    if max_val is not None:
+        val = min(max_val, val)
+    return val
+
+
+def _parse_int(
+    raw,
+    default: int,
+    min_val: Optional[int] = None,
+    max_val: Optional[int] = None,
+) -> int:
+    text_val = str(raw).strip() if raw is not None else ""
+    val = int(float(text_val)) if text_val != "" else int(default)
+    if min_val is not None:
+        val = max(min_val, val)
+    if max_val is not None:
+        val = min(max_val, val)
+    return val
+
+
+def _make_token(password: str) -> str:
+    return hmac.new(password.encode("utf-8"), b"discordbotv2-admin", hashlib.sha256).hexdigest()
+
+
+def _is_authenticated(request: web.Request) -> bool:
+    cookie = request.cookies.get(COOKIE_NAME, "")
+    return hmac.compare_digest(cookie, _make_token(WEB_PASSWORD))
+
+
+def _esc(val) -> str:
+    return html.escape(str(val if val is not None else ""))
+
+
+def _fmt_money(val: Optional[float], sym: str = "$") -> str:
+    if val is None:
+        return f"{sym}0"
+    abs_v = abs(val)
+    sign = "-" if val < 0 else ""
+    if abs_v >= 1e9:
+        return f"{sign}{sym}{abs_v / 1e9:.2f} Mrd"
+    if abs_v >= 1e6:
+        return f"{sign}{sym}{abs_v / 1e6:.2f} M"
+    if abs_v >= 1e3:
+        return f"{sign}{sym}{abs_v / 1e3:.1f} E"
+    return f"{sign}{sym}{abs_v:.0f}"
+
+
+def _fmt_pop(val: Optional[int]) -> str:
+    if not val:
+        return "0"
+    if val >= 1_000_000:
+        return f"{val / 1_000_000:.2f} M"
+    if val >= 1_000:
+        return f"{val / 1_000:.1f} E"
+    return str(val)
+
+
+async def _table_exists(session, table_name: str) -> bool:
+    row = (
+        await session.execute(
+            text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:t"),
+            {"t": table_name},
+        )
+    ).first()
+    return row is not None
+
+
+async def _collect_states_payload(session) -> list[dict]:
+    """Összegyűjti az összes State-et a tulajdonos országgal, megszállással, kontinenssel és nyersanyagokkal."""
+    countries = {c.id: c for c in (await session.scalars(select(Country))).all()}
+    states = (await session.scalars(select(State).order_by(State.hoi4_state_id.asc()))).all()
+
+    prov_agg = {}
+    if await _table_exists(session, "provinces"):
+        rows = (
+            await session.execute(
+                text(
+                    """
+                    SELECT
+                        state_id,
+                        MAX(continent) AS cont,
+                        MAX(terrain) AS terr,
+                        COALESCE(SUM(steel), 0),
+                        COALESCE(SUM(oil), 0),
+                        COALESCE(SUM(aluminium), 0),
+                        COALESCE(SUM(tungsten), 0),
+                        COALESCE(SUM(chromium), 0),
+                        COALESCE(SUM(rubber), 0),
+                        COALESCE(SUM(coal), 0)
+                    FROM provinces
+                    WHERE state_id IS NOT NULL
+                    GROUP BY state_id
+                    """
+                )
+            )
+        ).all()
+        for r in rows:
+            prov_agg[r[0]] = {
+                "cont": int(r[1] or 1),
+                "terr": str(r[2] or "plains"),
+                "res": {
+                    "steel": round(float(r[3] or 0), 1),
+                    "oil": round(float(r[4] or 0), 1),
+                    "aluminium": round(float(r[5] or 0), 1),
+                    "tungsten": round(float(r[6] or 0), 1),
+                    "chromium": round(float(r[7] or 0), 1),
+                    "rubber": round(float(r[8] or 0), 1),
+                    "coal": round(float(r[9] or 0), 1),
+                },
+            }
+
+    occ_map = {}
+    if await _table_exists(session, "state_occupations") and await _table_exists(session, "wars"):
+        occ_rows = (
+            await session.execute(
+                text(
+                    """
+                    SELECT so.state_id, so.occupier_id, so.progress, so.is_captured
+                    FROM state_occupations so
+                    JOIN wars w ON w.id = so.war_id
+                    WHERE w.status = 'active' AND (so.is_captured = 1 OR so.progress > 0)
+                    """
+                )
+            )
+        ).all()
+        for r in occ_rows:
+            occ_c = countries.get(r[1])
+            occ_map[r[0]] = {
+                "tag": occ_c.tag if occ_c else f"ID:{r[1]}",
+                "name": occ_c.name if occ_c else "Ismeretlen",
+                "progress": round(float(r[2] or 0.0), 1),
+                "captured": bool(r[3]),
+            }
+
+    payload = []
+    for st in states:
+        owner = countries.get(st.country_id) if st.country_id else None
+        pinfo = prov_agg.get(
+            st.id,
+            {
+                "cont": 1,
+                "terr": "plains",
+                "res": {"steel": 0, "oil": 0, "aluminium": 0, "tungsten": 0, "chromium": 0, "rubber": 0, "coal": 0},
+            },
+        )
+        occ = occ_map.get(st.id)
+        payload.append(
+            {
+                "id": st.id,
+                "hid": st.hoi4_state_id,
+                "k": st.state_key or f"STATE_{st.hoi4_state_id}",
+                "n": st.name or f"State #{st.hoi4_state_id}",
+                "cid": st.country_id,
+                "tag": owner.tag if owner else "NINCS",
+                "cname": owner.name if owner else "Gazdátlan terület",
+                "lord": (countries[owner.overlord_id].tag if owner and owner.overlord_id in countries else None),
+                "lordn": (countries[owner.overlord_id].name if owner and owner.overlord_id in countries else None),
+                "sub": (owner.subject_type if owner and owner.overlord_id in countries else None),
+                "act": bool(owner.is_active) if owner else False,
+                "occ": occ,
+                "cont": pinfo["cont"],
+                "terr": pinfo["terr"],
+                "cat": st.category or "rural",
+                "pop": int(st.current_population or st.base_population or 0),
+                "dev": round(float(st.development_level or 3.0), 1),
+                "inf": round(float(st.infrastructure or 3.0), 1),
+                "res": pinfo["res"],
+            }
+        )
+    return payload
+
+
+_ICON_PATHS = {
+    "globe": '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    "map": '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+    "sliders": '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+    "grid": '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+    "flag": '<path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/>',
+    "swords": '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/><path d="M14.5 6.5 18 3h3v3l-3.5 3.5"/><path d="m5 14 4 4"/><path d="m7 17-3 3"/><path d="m3 19 2 2"/>',
+    "scroll": '<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+    "lock": '<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    "mail": '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+    "skip": '<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>',
+    "refresh": '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+    "info": '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+}
+
+
+def _ic(name: str) -> str:
+    """Díszítő SVG-ikon (Lucide), képernyőolvasónak rejtve."""
+    return (f'<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+            f'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{_ICON_PATHS[name]}</svg>')
+
+
+def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "", dateline: str = "") -> web.Response:
+    flash_html = f'<div class="flash">{_esc(flash)}</div>' if flash else ""
+    if is_admin:
+        nav_links = """
+            <a href="/">Térkép</a>
+            <a href="#states-section">Régiók</a>
+            <a href="/affairs">Ügyek és napló</a>
+            <form method="post" action="/logout" class="nav-form">
+                <button type="submit" class="nav-logout">Kilépés</button>
+            </form>
+        """
+    else:
+        nav_links = f"""
+            <a href="/">Térkép</a>
+            <a href="#states-section">Régiók</a>
+            <a href="/login" class="nav-cta">Játékvezetői belépés</a>
+        """
+
+    page = f"""<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{_esc(title)} — Last Time</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Fira+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {{
+      --bg: #ece3cf; --card: #f6f0e1; --card-2: #e6dcc4; --border: #cdbf9f; --border-strong: #a8987a;
+      --text: #2b2620; --muted: #6e6352; --accent: #8a2b24; --accent-ink: #fbf6ea; --gold: #9a6b1f;
+      --primary: #2f5d3a; --green: #2f6b3c; --red: #9c2f28; --amber: #9a6b1f; --link: #8a2b24;
+      --ink: #2b2620; --font-head: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+      --font-body: 'Fira Sans', system-ui, 'Segoe UI', sans-serif;
+    }}
+    * {{ box-sizing: border-box; }}
+    html {{ -webkit-text-size-adjust: 100%; }}
+    body {{ margin: 0; font-family: var(--font-body); font-size: 15px; line-height: 1.5; color: var(--text);
+      background: var(--bg) radial-gradient(ellipse at top, #f3ecdb 0%, var(--bg) 60%) fixed; }}
+    h1, h2, h3, h4 {{ font-family: var(--font-head); font-weight: 700; line-height: 1.15; color: var(--ink); }}
+    h2 {{ font-size: 1.9rem; }} h3 {{ font-size: 1.55rem; }} h4 {{ font-size: 1.2rem; }}
+    h2, h3, h4 {{ display: flex; align-items: baseline; gap: 10px; }}
+    .count {{ font-family: var(--font-body); font-size: 0.85rem; font-weight: 500; color: var(--muted); }}
+    .ic {{ width: 1em; height: 1em; flex: none; vertical-align: -0.125em; }}
+    a {{ color: var(--link); text-underline-offset: 2px; }}
+    header {{ background: var(--bg); border-bottom: 3px double var(--ink); padding: 14px 28px 10px; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px; }}
+    header a.brand {{ color: var(--ink); text-decoration: none; font-family: var(--font-head); font-weight: 700; font-size: 2.3rem; line-height: 1; letter-spacing: 0.04em; }}
+    nav {{ display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }}
+    nav a, .nav-logout {{ color: var(--text); font-weight: 500; font-size: 0.92rem; text-decoration: none; padding: 8px 12px; min-height: 40px; display: inline-flex; align-items: center; gap: 6px; border-bottom: 2px solid transparent; transition: border-color .15s, color .15s; }}
+    nav a:hover {{ border-bottom-color: var(--accent); color: var(--accent); }}
+    nav a.nav-cta {{ color: var(--accent); }}
+    .nav-form {{ display: inline; margin: 0; }}
+    .nav-logout {{ background: none; border: none; border-bottom: 2px solid transparent; color: var(--red); cursor: pointer; font-family: inherit; }}
+    .nav-logout:hover {{ border-bottom-color: var(--red); }}
+    .dateline {{ border-bottom: 1px solid var(--ink); padding: 6px 28px; font-size: 0.86rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 18px; }}
+    .dateline b {{ color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }}
+    .dateline a {{ margin-left: auto; }}
+    .container {{ max-width: 1480px; margin: 22px auto 40px; padding: 0 22px; }}
+    .flash {{ background: #e3ecd9; border-left: 4px solid var(--primary); color: #22402a; padding: 10px 14px; margin-bottom: 18px; font-weight: 500; }}
+    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 18px; }}
+    .two-col {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(430px, 100%), 1fr)); gap: 0 32px; }}
+    .card {{ background: transparent; border: none; border-top: 1px solid var(--ink); padding: 14px 0 6px; margin-bottom: 26px; }}
+    .card > h2:first-child, .card > h3:first-child, .card .toolbar h3 {{ margin-top: 0; }}
+    .stat-label {{ color: var(--muted); font-size: 0.8rem; }}
+    .stat-val {{ font-size: 1.4rem; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }}
+    .stat-sub {{ font-size: 0.82rem; color: var(--muted); }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }}
+    th, td {{ padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }}
+    th {{ color: var(--ink); font-family: var(--font-head); font-weight: 700; font-size: 1.02rem; border-bottom: 1.5px solid var(--ink); background: var(--bg); position: sticky; top: 0; }}
+    tbody tr:nth-child(even) {{ background: rgba(255,255,255,0.28); }}
+    tbody tr:hover {{ background: rgba(138,43,36,0.06); }}
+    .badge {{ display: inline-block; padding: 1px 7px; font-size: 0.76rem; font-weight: 500; border: 1px solid var(--border-strong); color: var(--text); }}
+    .badge-on {{ color: var(--green); border-color: var(--green); }}
+    .badge-off {{ color: var(--muted); }}
+    .badge-warn {{ color: var(--amber); border-color: var(--amber); }}
+    .badge-war {{ color: var(--red); border-color: var(--red); }}
+    .pos {{ color: var(--green); font-weight: 600; }}
+    .neg {{ color: var(--red); font-weight: 600; }}
+    input, select, textarea {{ background: #fbf7ec; color: var(--text); border: 1px solid var(--border-strong); border-radius: 2px; padding: 7px 10px; font-size: 0.9rem; font-family: inherit; width: 100%; min-height: 38px; transition: border-color .15s; }}
+    input:hover, select:hover, textarea:hover {{ border-color: var(--ink); }}
+    select {{ cursor: pointer; }}
+    label {{ display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }}
+    .form-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 14px; }}
+    .btn {{ display: inline-flex; align-items: center; justify-content: center; gap: 6px; background: var(--ink); color: #f6f0e1; border: 1px solid var(--ink); border-radius: 2px; padding: 7px 14px; min-height: 38px; font-weight: 500; font-family: inherit; cursor: pointer; text-decoration: none; font-size: 0.88rem; transition: background-color .15s, color .15s, border-color .15s; }}
+    .btn:hover {{ background: var(--accent); border-color: var(--accent); }}
+    .btn-ghost {{ background: transparent; color: var(--text); border: 1px solid var(--border-strong); }}
+    .btn-ghost:hover {{ background: var(--card-2); border-color: var(--ink); color: var(--ink); }}
+    .btn-ghost.active {{ background: var(--ink); color: #f6f0e1; border-color: var(--ink); }}
+    .btn-danger {{ background: var(--red); border-color: var(--red); color: #fff; }}
+    .btn-amber {{ background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }}
+    .btn-amber:hover {{ background: var(--ink); border-color: var(--ink); }}
+    .btn-sm {{ padding: 4px 10px; min-height: 32px; font-size: 0.82rem; }}
+    :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
+    input:focus-visible, select:focus-visible, textarea:focus-visible {{ outline-offset: 0; border-color: var(--accent); }}
+    .toolbar {{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }}
+    .toolbar input, .toolbar select {{ max-width: 240px; }}
+    .seg {{ display: inline-flex; border: 1px solid var(--ink); }}
+    .seg .btn {{ border: none; border-right: 1px solid var(--ink); }}
+    .seg .btn:last-child {{ border-right: none; }}
+    .log-item {{ padding: 8px 0; border-bottom: 1px dotted var(--border-strong); font-size: 0.9rem; }}
+    .log-item:last-child {{ border-bottom: none; }}
+    .muted {{ color: var(--muted); }}
+    .map-wrap {{ position: relative; background: #2c4f66; border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 3px; margin: 4px; overflow: hidden; }}
+    #worldMap {{ display: block; width: 100%; height: 640px; cursor: grab; }}
+    #worldMap:active {{ cursor: grabbing; }}
+    #mapTooltip {{ position: absolute; pointer-events: none; background: #f6f0e1; color: var(--text); border: 1px solid var(--ink); padding: 8px 12px; font-size: 0.84rem; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); display: none; z-index: 20; max-width: 290px; }}
+    #selectedStateBar {{ margin-top: 12px; padding: 8px 0; border-top: 1px dotted var(--border-strong); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.9rem; }}
+    .swatch {{ display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: middle; border: 1px solid rgba(0,0,0,0.35); }}
+    code {{ font-size: 0.85em; background: var(--card-2); padding: 1px 5px; }}
+    @media (max-width: 640px) {{
+      header {{ padding: 10px 14px 8px; }}
+      header a.brand {{ font-size: 1.8rem; }}
+      .dateline {{ padding: 6px 14px; }}
+      .dateline a {{ margin-left: 0; }}
+      .container {{ padding: 0 12px; }}
+      #worldMap {{ height: 420px; }}
+      .toolbar input, .toolbar select {{ max-width: none; }}
+      .seg {{ display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }}
+      .seg .btn {{ border-bottom: 1px solid var(--ink); }}
+      .seg .btn:nth-child(3n) {{ border-right: none; }}
+    }}
+    @media (prefers-reduced-motion: reduce) {{
+      * {{ transition: none !important; animation: none !important; }}
+    }}
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">Last Time</a>
+    <nav>{nav_links}</nav>
+  </header>
+  {dateline}
+  <div class="container">
+    {flash_html}
+    {body}
+  </div>
+</body>
+</html>"""
+    return web.Response(text=page, content_type="text/html")
+
+
+MAP_ASSETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "map")
+_MAP_JSON_CACHE: dict = {}
+
+
+def _map_json(name: str) -> str:
+    """A data/map alatti kis JSON-ok (országszínek, -nevek) beágyazáshoz; ha nincs meg, üres objektum."""
+    if name not in _MAP_JSON_CACHE:
+        try:
+            with open(os.path.join(MAP_ASSETS_DIR, name), encoding="utf-8") as f:
+                _MAP_JSON_CACHE[name] = json.dumps(json.load(f), ensure_ascii=False).replace("</", "<\\/")
+        except (OSError, ValueError):
+            _MAP_JSON_CACHE[name] = "{}"
+    return _MAP_JSON_CACHE[name]
+
+
+@web.middleware
+async def auth_middleware(request: web.Request, handler):
+    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health")
+    if request.path in public_paths or request.path.startswith("/map-assets/"):
+        return await handler(request)
+    if not _is_authenticated(request):
+        raise web.HTTPFound("/login")
+    return await handler(request)
+
+
+async def handle_health(request: web.Request) -> web.Response:
+    return web.json_response({"status": "ok"})
+
+
+async def handle_login(request: web.Request) -> web.Response:
+    error = ""
+    if request.method == "POST":
+        data = await request.post()
+        pw = str(data.get("password", ""))
+        if hmac.compare_digest(pw, WEB_PASSWORD):
+            resp = web.HTTPFound("/")
+            resp.set_cookie(COOKIE_NAME, _make_token(WEB_PASSWORD), httponly=True, samesite="Lax", max_age=86400 * 7)
+            raise resp
+        error = "Hibás admin jelszó!"
+
+    err_html = f'<p style="color:#ef4444;font-weight:600;">{_esc(error)}</p>' if error else ""
+    warn_default = (
+        '<p style="color:#f59e0b;font-size:0.85rem;">Alapértelmezett jelszó aktív! Éles szerveren állítsd be a <code>WEB_ADMIN_PASSWORD</code> változót a <code>.env</code> fájlban.</p>'
+        if WEB_PASSWORD == "rpadmin2026" else ""
+    )
+    html_body = f"""
+    <div class="card" style="max-width:420px;margin:60px auto;border-bottom:1px solid var(--ink);">
+      <h2 style="margin-top:0;">Játékvezetői belépés</h2>
+      <p style="color:var(--muted);font-size:0.88rem;">A térképet bárki megnézheti. Országot szerkeszteni, régiót átadni és kört zárni csak a játékvezető tud.</p>
+      {err_html}
+      {warn_default}
+      <form method="post" action="/login">
+        <label>Jelszó</label>
+        <input type="password" name="password" autofocus required>
+        <div style="margin-top:14px;">
+          <button class="btn" type="submit" style="width:100%;">Belépés</button>
+        </div>
+      </form>
+    </div>"""
+    return _render_page("Belépés", html_body, is_admin=False)
+
+
+async def handle_logout(request: web.Request) -> web.Response:
+    if request.method != "POST":
+        raise web.HTTPFound("/")
+    resp = web.HTTPFound("/")
+    resp.del_cookie(COOKIE_NAME)
+    raise resp
+
+
+async def handle_api_state(request: web.Request) -> web.Response:
+    async with get_session() as session:
+        gs = await session.scalar(select(GameState).limit(1))
+        countries = (await session.scalars(select(Country).order_by(desc(Country.is_active), desc(Country.gdp)))).all()
+        cur_round = gs.current_round if gs else 0
+        start_year = gs.start_year if gs else 1936
+        years_per_round = gs.game_years_per_round if gs else 0.5
+        game_year = start_year + (cur_round * years_per_round)
+        return web.json_response({
+            "current_round": cur_round,
+            "game_year": round(game_year, 1),
+            "era_name": gs.era_name if gs else "1919–1939",
+            "countries_total": len(countries),
+            "countries_active": sum(1 for c in countries if c.is_active),
+        })
+
+
+async def handle_api_states(request: web.Request) -> web.Response:
+    async with get_session() as session:
+        states_data = await _collect_states_payload(session)
+        return web.json_response({"states": states_data})
+
+
+async def handle_state_transfer(request: web.Request) -> web.Response:
+    """Admin: Egy State (régió) tulajdonjogának átadása másik országnak."""
+    data = await request.post()
+    try:
+        state_id = _parse_int(data.get("state_id"), 0, min_val=1)
+    except (ValueError, TypeError):
+        raise web.HTTPFound("/?msg=Hibas+regio+ID#states-section")
+
+    target_tag = str(data.get("target_tag", "")).strip().upper()
+    async with _ADMIN_WRITE_LOCK:
+        async with get_session() as session:
+            st = await session.get(State, state_id)
+            if not st:
+                raise web.HTTPFound("/?msg=Regio+nem+talalhato#states-section")
+
+            if target_tag in ("", "NONE", "NINCS"):
+                st.country_id = None
+                msg = f"{st.name}+gazdatlanna+teve"
+            else:
+                target_c = await session.scalar(select(Country).where(Country.tag == target_tag))
+                if not target_c:
+                    raise web.HTTPFound("/?msg=Celorszag+nem+talalhato#states-section")
+                st.country_id = target_c.id
+                msg = f"{st.name}+atadva+{target_c.tag}+reszere"
+
+    raise web.HTTPFound(f"/?msg={msg}#states-section")
+
+
+async def handle_dashboard(request: web.Request) -> web.Response:
+    is_admin = _is_authenticated(request)
+    flash = request.query.get("msg", "")
+    only_active = request.query.get("active", "1") == "1"
+
+    async with get_session() as session:
+        gs = await session.scalar(select(GameState).limit(1))
+        all_countries = (
+            await session.scalars(select(Country).order_by(desc(Country.is_active), desc(Country.gdp)))
+        ).all()
+        all_country_map = {c.id: c for c in all_countries}
+        countries = [c for c in all_countries if c.is_active] if only_active else all_countries
+
+        total_countries = len(all_countries)
+        active_count = sum(1 for c in all_countries if c.is_active)
+        pending_affairs = await session.scalar(
+            select(func.count(InternalAffair.id)).where(InternalAffair.status == "pending")
+        ) or 0
+
+        states_payload = await _collect_states_payload(session)
+        state_count_by_cid: dict[int, int] = {}
+        for st in states_payload:
+            if st["cid"]:
+                state_count_by_cid[st["cid"]] = state_count_by_cid.get(st["cid"], 0) + 1
+
+        pol_map = {}
+        if await _table_exists(session, "political_profiles"):
+            for r in (await session.execute(text("SELECT country_id, political_power, ruling_party FROM political_profiles"))).all():
+                pol_map[r[0]] = {"pp": r[1], "party": r[2]}
+
+        mil_map = {}
+        if await _table_exists(session, "military_units"):
+            for r in (
+                await session.execute(
+                    text("SELECT country_id, SUM(active_count), SUM(reserve_count), SUM(training_count) FROM military_units GROUP BY country_id")
+                )
+            ).all():
+                mil_map[r[0]] = {"act": r[1] or 0, "res": r[2] or 0, "trn": r[3] or 0}
+
+        wars = []
+        if await _table_exists(session, "wars"):
+            wars = (
+                await session.execute(
+                    text("""
+                        SELECT w.id, w.name, w.battle_turn, w.attacker_war_score, w.defender_war_score,
+                               ca.tag, cb.tag
+                        FROM wars w
+                        LEFT JOIN countries ca ON w.attacker_id = ca.id
+                        LEFT JOIN countries cb ON w.defender_id = cb.id
+                        WHERE w.status = 'active'
+                        ORDER BY w.id DESC
+                    """)
+                )
+            ).all()
+
+        treaties = (
+            await session.scalars(
+                select(Treaty).where(Treaty.is_active == True).order_by(desc(Treaty.id)).limit(15)
+            )
+        ).all()
+
+        recent_logs = (
+            await session.scalars(select(RoundLog).order_by(desc(RoundLog.id)).limit(15))
+        ).all()
+
+        world_gdp = sum((c.gdp or 0.0) for c in countries)
+        cur_round = gs.current_round if gs else 0
+        era_name = gs.era_name if gs else "1919–1939"
+        start_year = gs.start_year if gs else 1936
+        years_per_round = gs.game_years_per_round if gs else 0.5
+        round_days = gs.round_duration_days if gs else 1.0
+        game_year = start_year + (cur_round * years_per_round)
+
+        rows = []
+        for c in countries:
+            status_badge = '<span class="badge badge-on">Játékos</span>' if c.is_active else '<span class="badge badge-off">NPC</span>'
+            gr = (c.gdp_growth_rate or 0.0) * 100.0
+            gr_cls = "pos" if gr >= 0 else "neg"
+            pol = pol_map.get(c.id, {})
+            pp_str = f"{float(pol.get('pp', 50.0)):.0f} PP"
+            party_str = f"<br><small style='color:var(--muted)'>{_esc(pol['party'])}</small>" if pol.get("party") else ""
+            mil = mil_map.get(c.id, {"act": 0, "res": 0, "trn": 0})
+            sym = c.currency_symbol or "$"
+            st_cnt = state_count_by_cid.get(c.id, 0)
+
+            admin_cols = ""
+            if is_admin:
+                leader = f"<code>{_esc(c.discord_user_id)}</code>" if c.discord_user_id else "<span class='muted'>—</span>"
+                admin_cols = f"""
+                    <td>{leader}</td>
+                    <td><a class="btn btn-sm" href="/country/{_esc(c.tag)}">Szerkesztés</a></td>
+                """
+
+            rows.append(f"""
+                <tr>
+                  <td>
+                    <span class="swatch" data-tag-swatch="{_esc(c.tag)}"></span>
+                    <strong>{_esc(c.tag)}</strong> — {_esc(c.name)} {status_badge}
+                  </td>
+                  <td><a href="#states-section" onclick="focusCountryStates('{_esc(c.tag)}')" style="color:var(--accent);font-weight:700;text-decoration:none;">{st_cnt} régió</a></td>
+                  <td>{_esc(c.government_type)} / {_esc(c.economic_system)}{party_str}</td>
+                  <td>{_fmt_money(c.gdp, sym)} <span class="{gr_cls}">({gr:+.1f}%)</span></td>
+                  <td>{_fmt_money(c.treasury, sym)}<br><small style="color:var(--muted)">Adósság: {_fmt_money(c.national_debt, sym)}</small></td>
+                  <td>{(c.tax_rate or 0)*100:.0f}%</td>
+                  <td>{(c.stability or 0)*100:.0f}%</td>
+                  <td>{(c.corruption or 0)*100:.0f}%</td>
+                  <td><strong>{pp_str}</strong></td>
+                  <td>T:{(c.technology_level or 0):.1f} | I:{(c.infrastructure_level or 0):.1f}</td>
+                  <td>{mil['act']} akt. / {mil['res']} tart.</td>
+                  {admin_cols}
+                </tr>""")
+
+        toggle_link = (
+            '<a class="btn btn-sm" href="/?active=0">Összes ország mutatása (90)</a>'
+            if only_active else
+            '<a class="btn btn-sm" href="/?active=1">Csak aktív országok</a>'
+        )
+
+        # Ország-opciók a State szűrőhöz és admin átadáshoz
+        owner_filter_opts = ['<option value="">Összes tulajdonos (mind a 90 ország)</option>', '<option value="NINCS">Gazdátlan területek</option>']
+        transfer_country_opts = ['<option value="NINCS">— Gazdátlan —</option>']
+        for c in sorted(all_countries, key=lambda x: x.tag):
+            cnt = state_count_by_cid.get(c.id, 0)
+            owner_filter_opts.append(
+                f'<option value="{_esc(c.tag)}">{_esc(c.tag)} — {_esc(c.name)} ({cnt} state)</option>'
+            )
+            transfer_country_opts.append(
+                f'<option value="{_esc(c.tag)}">{_esc(c.tag)} — {_esc(c.name)}</option>'
+            )
+
+        admin_panel_html = ""
+        if is_admin:
+            admin_panel_html = f"""
+            <div class="card">
+              <h3 style="margin-top:0;">Játékállapot és körök</h3>
+              <form method="post" action="/gamestate/update" class="form-grid" style="align-items:end;">
+                <div><label>Körszám</label><input type="number" name="current_round" value="{cur_round}"></div>
+                <div><label>Korszak neve</label><input type="text" name="era_name" value="{_esc(era_name)}"></div>
+                <div><label>Kezdőév</label><input type="number" name="start_year" value="{start_year}"></div>
+                <div><label>Év / kör</label><input type="number" step="0.1" name="game_years_per_round" value="{years_per_round}"></div>
+                <div><label>Körhossz (nap)</label><input type="number" step="0.5" name="round_duration_days" value="{round_days}"></div>
+                <div><button class="btn" type="submit">Mentés</button></div>
+              </form>
+              <form method="post" action="/round/close" style="margin-top:12px;" onsubmit="return confirm('Biztosan lezárod a #{cur_round}. kört és lefuttatod a teljes szimulációt?');">
+                <button class="btn btn-amber" type="submit">Kör lezárása</button>
+              </form>
+            </div>"""
+
+        wars_html = "".join(
+            f'<div class="log-item"><span class="badge badge-war">HÁBORÚ #{w[0]}</span> <strong>{_esc(w[1])}</strong> — {_esc(w[5])} vs {_esc(w[6])} (Ütem #{w[2]}, Pont: {float(w[3] or 0):.0f}:{float(w[4] or 0):.0f})</div>'
+            for w in wars
+        )
+        treaties_html = "".join(
+            f'<div class="log-item"><span class="badge">{_esc(t.treaty_type)}</span> <strong>{_esc(all_country_map.get(t.country_a_id).tag if all_country_map.get(t.country_a_id) else t.country_a_id)}</strong> ↔ <strong>{_esc(all_country_map.get(t.country_b_id).tag if all_country_map.get(t.country_b_id) else t.country_b_id)}</strong>'
+            + (f' <small style="color:var(--muted)">(Lejár: #{t.expires_round})</small>' if t.expires_round else '')
+            + '</div>'
+            for t in treaties
+        )
+        logs_html = "".join(
+            f'<div class="log-item"><strong>[Kör #{lg.round_number}] {_esc(all_country_map.get(lg.country_id).tag if lg.country_id and all_country_map.get(lg.country_id) else "VILÁG")}:</strong> {_esc(lg.description)}</div>'
+            for lg in recent_logs
+        )
+
+        occupied_count = sum(1 for s in states_payload if s["occ"])
+        dateline_html = (
+            f'<div class="dateline"><span>Az év <b>{game_year:.0f}</b>, <b>{cur_round}.</b> kör</span>'
+            f'<span>Korszak: <b>{_esc(era_name)}</b></span>'
+            f'<span><b>{active_count}</b> játékos ország a <b>{total_countries}</b>-ból</span>'
+            f'<span><b>{len(states_payload)}</b> régió, ebből <b>{occupied_count}</b> megszállva</span>'
+            f'<span><b>{len(treaties)}</b> szerződés</span>'
+            f'<a href="/affairs">{pending_affairs} függő ügy</a></div>'
+        )
+        admin_th = "<th>Discord ID</th><th>Művelet</th>" if is_admin else ""
+        colspan = 13 if is_admin else 11
+
+        states_json = json.dumps(states_payload, ensure_ascii=False).replace("</", "<\\/")
+
+        body = f"""
+        {admin_panel_html}
+
+        <div class="card">
+          <div class="toolbar">
+            <h3 style="margin:0;margin-right:auto;">A világ térképe</h3>
+            <div class="seg" role="group" aria-label="Térképnézet">
+            <button type="button" class="btn btn-sm btn-ghost active" data-region="world" onclick="setRegion('world', this)">Világ</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="europe" onclick="setRegion('europe', this)">Európa</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="mideast" onclick="setRegion('mideast', this)">Közel-Kelet</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="asia" onclick="setRegion('asia', this)">Ázsia</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="africa" onclick="setRegion('africa', this)">Afrika</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="americas" onclick="setRegion('americas', this)">Amerika</button>
+            </div>
+            <select id="mapColorMode" aria-label="Térképmód" onchange="drawMap()" style="max-width:210px;">
+              <option value="owner">Politikai térkép</option>
+              <option value="subject">Alárendeltség</option>
+              <option value="occupation">Megszállások</option>
+              <option value="resources">Nyersanyagok</option>
+              <option value="ethnic">Etnikumok</option>
+              <option value="religion">Vallások</option>
+            </select>
+            <select id="resFilter" aria-label="Nyersanyag" onchange="drawMap()" style="max-width:170px;display:none;">
+              <option value="all">Minden nyersanyag</option>
+              <option value="steel">🔩 Acél</option>
+              <option value="oil">🛢️ Olaj</option>
+              <option value="aluminium">🪙 Alumínium</option>
+              <option value="rubber">🌳 Gumi</option>
+              <option value="tungsten">⚙️ Volfrám</option>
+              <option value="chromium">🛡️ Króm</option>
+              <option value="coal">⛏️ Szén</option>
+            </select>
+          </div>
+          <div id="resLegend" style="display:none;flex-wrap:wrap;gap:12px;margin:0 0 8px;font-size:0.82rem;color:var(--muted);"></div>
+          <div class="map-wrap">
+            <canvas id="worldMap"></canvas>
+            <div id="mapTooltip"></div>
+          </div>
+          <div id="selectedStateBar">
+            <span class="muted">Kattints egy régióra a részletekért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
+          </div>
+        </div>
+
+        <div class="card" id="states-section">
+          <div class="toolbar">
+            <h3 style="margin:0;margin-right:auto;">Régiók <span class="count"><span id="stateMatchCount">{len(states_payload)}</span> találat</span></h3>
+            <input type="text" id="stateSearch" aria-label="Régió keresése" placeholder="Régiónév, azonosító vagy országkód" oninput="renderStatesTable(1)">
+            <select id="stateOwnerFilter" onchange="renderStatesTable(1)">
+              {''.join(owner_filter_opts)}
+            </select>
+            <select id="stateContFilter" onchange="renderStatesTable(1)" style="max-width:175px;">
+              <option value="">Minden kontinens</option>
+              <option value="1">Európa</option>
+              <option value="7">Közel-Kelet</option>
+              <option value="6">Ázsia</option>
+              <option value="5">Afrika</option>
+              <option value="2">Észak-Amerika</option>
+              <option value="3">Dél-Amerika</option>
+              <option value="4">Óceánia</option>
+              <option value="OCC">Csak a megszálltak</option>
+            </select>
+          </div>
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>HOI4 ID / Kulcs</th>
+                  <th>Régió neve</th>
+                  <th>Tulajdonos</th>
+                  <th>Kontinens &amp; Terep</th>
+                  <th>Lakosság</th>
+                  <th>Fejlettség / Infra</th>
+                  <th>Nyersanyagok</th>
+                  {'<th>Átadás (admin)</th>' if is_admin else ''}
+                </tr>
+              </thead>
+              <tbody id="statesTableBody"></tbody>
+            </table>
+          </div>
+          <div class="toolbar" style="margin-top:10px;margin-bottom:0;justify-content:space-between;">
+            <span id="statePageInfo" style="color:var(--muted);font-size:0.84rem;"></span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-sm btn-ghost" onclick="changeStatePage(-1)">← Előző</button>
+              <button type="button" class="btn btn-sm btn-ghost" onclick="changeStatePage(1)">Következő →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="toolbar">
+            <h3 style="margin:0;margin-right:auto;">Országok <span class="count">{len(countries)}</span></h3>
+            <input type="text" id="searchBox" aria-label="Ország keresése" placeholder="Országnév vagy kód" onkeyup="filterTable()">
+            {toggle_link}
+            <a class="btn btn-sm" href="/">Frissítés</a>
+          </div>
+          <div style="overflow-x:auto;">
+            <table id="countryTable">
+              <thead>
+                <tr>
+                  <th>Ország</th><th>Terület</th><th>Rendszer / Párt</th><th>GDP (Növ.)</th><th>Kincstár / Adósság</th>
+                  <th>Adó</th><th>Stab.</th><th>Korr.</th><th>PP</th><th>Tech / Infra</th><th>Haderő</th>{admin_th}
+                </tr>
+              </thead>
+              <tbody>
+                {''.join(rows) if rows else f'<tr><td colspan="{colspan}">Nincs megjeleníthető ország.</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3 style="margin-top:0;">Háborúk és szerződések</h3>
+            {(wars_html + treaties_html) if (wars_html or treaties_html) else '<div class="log-item">Nincs aktív háború vagy szerződés.</div>'}
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0;">Legutóbbi események</h3>
+            {logs_html if logs_html else '<div class="log-item">Még nincs rögzített esemény.</div>'}
+          </div>
+        </div>
+
+        <script>
+        const IS_ADMIN = {'true' if is_admin else 'false'};
+        const ALL_STATES = {states_json};
+        const TRANSFER_OPTIONS_HTML = {json.dumps(''.join(transfer_country_opts))};
+        const CONT_NAMES = {{1:'Európa',2:'Észak-Amerika',3:'Dél-Amerika',4:'Óceánia',5:'Afrika',6:'Ázsia',7:'Közel-Kelet'}};
+        const TERR_NAMES = {json.dumps(TERRAIN_LABELS_HU, ensure_ascii=False)};
+
+        const HOI4_COLORS = {_map_json('colors.json')};
+        const HOI4_NAMES = {_map_json('names.json')};
+        const ETHNO = {_map_json('ethno.json')};
+        const ETHNO_S = ETHNO.s || {{}}, ETHNO_G = ETHNO.g || {{}}, ETHNO_R = ETHNO.r || {{}};
+        // etnikai/vallási módban a régió csoportkulcsa ('' ha nincs adat)
+        function groupOf(st, mode) {{
+          const e = ETHNO_S[st.hid];
+          if (!e) return '';
+          return mode === 'ethnic' ? e[0] : e[1];
+        }}
+        function groupInfo(key, mode) {{
+          return (mode === 'ethnic' ? ETHNO_G : ETHNO_R)[key] || [key || 'nincs adat', '#6b6b6b'];
+        }}
+        const MAP_W = 5632, MAP_H = 2048;
+        const STATE_BY_HID = {{}};
+        for (const st of ALL_STATES) STATE_BY_HID[st.hid] = st;
+        let GEO = null, SID = null, terrainImg = null, mapReady = false;
+        let view = {{ s: 0.2, x: 0, y: 0 }};
+        let selectedStateId = null, highlightedTag = null, mapLabels = [];
+        const politic = document.createElement('canvas');
+        politic.width = MAP_W; politic.height = MAP_H;
+        const pctx = politic.getContext('2d');
+        const colorNormCtx = document.createElement('canvas').getContext('2d');
+
+        function tagColor(tag) {{
+          if (!tag || tag === 'NINCS') return '#6b6b6b';
+          if (HOI4_COLORS[tag]) return HOI4_COLORS[tag];
+          let h = 0;
+          for (let i = 0; i < tag.length; i++) h = (h * 37 + tag.charCodeAt(i)) % 360;
+          return `hsl(${{h}}, 45%, 55%)`;
+        }}
+        function toRgb(c) {{
+          colorNormCtx.fillStyle = '#000'; colorNormCtx.fillStyle = c;
+          const v = colorNormCtx.fillStyle;
+          return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+        }}
+        const pack = (r, g, b) => (255 << 24) | (b << 16) | (g << 8) | r;
+        const mix = (c, t, k) => [0, 1, 2].map(i => Math.round(c[i] + (t[i] - c[i]) * k));
+
+        document.querySelectorAll('[data-tag-swatch]').forEach(el => {{
+          el.style.background = tagColor(el.getAttribute('data-tag-swatch'));
+        }});
+
+        function loadImage(src) {{
+          return new Promise((ok, fail) => {{ const im = new Image(); im.onload = () => ok(im); im.onerror = fail; im.src = src; }});
+        }}
+
+        async function initMap() {{
+          try {{
+            const [idBlob, tImg, geo] = await Promise.all([
+              fetch('/map-assets/stateid.png').then(r => {{ if (!r.ok) throw new Error(r.status); return r.blob(); }}),
+              loadImage('/map-assets/terrain.jpg'),
+              fetch('/map-assets/geo.json').then(r => r.json()),
+            ]);
+            const bmp = await createImageBitmap(idBlob, {{ colorSpaceConversion: 'none', premultiplyAlpha: 'none' }});
+            const c = document.createElement('canvas');
+            c.width = MAP_W; c.height = MAP_H;
+            const x = c.getContext('2d', {{ willReadFrequently: true }});
+            x.drawImage(bmp, 0, 0);
+            const d = x.getImageData(0, 0, MAP_W, MAP_H).data;
+            // -1 = víz, 0 = senkiföldje, >0 = HOI4 state ID
+            SID = new Int32Array(MAP_W * MAP_H);
+            for (let i = 0, p = 0; i < SID.length; i++, p += 4) {{
+              const k = d[p + 2];
+              SID[i] = (k === 0 || k === 128) ? -1 : (k === 64 ? 0 : (d[p] << 8) | d[p + 1]);
+            }}
+            GEO = geo.states;
+            terrainImg = tImg;
+            mapReady = true;
+            setRegion('world', document.querySelector('[data-region="world"]'));
+            drawMap();
+            // a talpas feliratbetű később tölt be; ha megjött, újrarajzoljuk a címkéket
+            if (document.fonts) document.fonts.ready.then(() => drawMap());
+          }} catch (e) {{
+            document.getElementById('mapTooltip').style.display = 'block';
+            document.getElementById('mapTooltip').textContent = 'A térképfájlok hiányoznak (data/map). Futtasd: python tools/terkep_sutes.py';
+          }}
+        }}
+
+        function stateColors(st, mode) {{
+          // [alapszín, csíkszín vagy null]
+          if (!st) return [toRgb('#6b6b6b'), null];
+          if (mode === 'occupation') return [toRgb(st.occ ? (st.occ.captured ? '#c0392b' : '#e08a3c') : '#8a8a80'), null];
+          if (mode === 'ethnic' || mode === 'religion') return [toRgb(groupInfo(groupOf(st, mode), mode)[1]), null];
+          if (mode === 'resources') {{
+            const r = st.res || {{}};
+            const empty = toRgb('#7d7d74');
+            const sel = document.getElementById('resFilter').value;
+            if (sel !== 'all') {{
+              const v = r[sel] || 0;
+              if (v <= 0) return [empty, null];
+              const t = Math.min(1, Math.log(1 + v) / Math.log(1 + RES_MAX[sel]));
+              return [mix(toRgb('#9a9a90'), toRgb(RES_COLORS[sel]), 0.45 + 0.55 * t), null];
+            }}
+            // minden nyersanyag: a régió fő nyersanyagának színe, csíkban a második
+            const ranked = RES_KEYS.filter(k => (r[k] || 0) > 0).sort((a, b) => r[b] - r[a]);
+            if (!ranked.length) return [empty, null];
+            const main = toRgb(RES_COLORS[ranked[0]]);
+            const second = ranked.length > 1 ? toRgb(RES_COLORS[ranked[1]]) : null;
+            return [main, second];
+          }}
+          const own = toRgb(tagColor(st.tag));
+          const WHITE = [255, 255, 255];
+          if (mode === 'subject') {{
+            // HOI4 diplomáciai nézet: az úr színe a teljes tömbön, a gyarmat világosabb, a báb csíkos
+            if (st.lord) {{
+              const lc = toRgb(tagColor(st.lord));
+              return st.sub === 'colony' ? [mix(lc, WHITE, 0.5), null] : [mix(lc, WHITE, 0.25), lc];
+            }}
+            return LORDS.has(st.tag) ? [own, null] : [toRgb('#cfc6b0'), null];
+          }}
+          if (st.occ && st.occ.captured) return [toRgb(tagColor(st.occ.tag)), own];
+          if (st.occ) return [own, toRgb(tagColor(st.occ.tag))];
+          // politikai térkép: gyarmat = az úr színének világos árnyalata, báb = saját szín az úr színével csíkozva
+          if (st.lord && st.sub === 'colony') return [mix(toRgb(tagColor(st.lord)), WHITE, 0.35), null];
+          if (st.lord) return [own, toRgb(tagColor(st.lord))];
+          return [own, null];
+        }}
+        const LORDS = new Set(ALL_STATES.filter(s => s.lord).map(s => s.lord));
+        const SUB_LABEL = {{colony: 'gyarmata', puppet: 'bábállama'}};
+
+        const RES_KEYS = ['steel', 'oil', 'aluminium', 'rubber', 'tungsten', 'chromium', 'coal'];
+        const RES_COLORS = {{steel: '#8fa3b8', oil: '#1f1f1f', aluminium: '#d9d9d9', rubber: '#3fa34d',
+                             tungsten: '#9b59b6', chromium: '#e67e22', coal: '#c0702a'}};
+        const RES_LABELS = {{steel: '🔩 Acél', oil: '🛢️ Olaj', aluminium: '🪙 Alumínium', rubber: '🌳 Gumi',
+                             tungsten: '⚙️ Volfrám', chromium: '🛡️ Króm', coal: '⛏️ Szén'}};
+        const RES_MAX = {{}};
+        function updateResUi(mode) {{
+          const on = mode === 'resources';
+          document.getElementById('resFilter').style.display = on ? '' : 'none';
+          const lg = document.getElementById('resLegend');
+          if (mode === 'ethnic' || mode === 'religion') {{
+            // jelmagyarázat népesség szerint; etnikumoknál a 24 legnagyobb csoport
+            const pop = {{}};
+            for (const st of ALL_STATES) {{ const k = groupOf(st, mode); if (k) pop[k] = (pop[k] || 0) + (st.pop || 0); }}
+            let keys = Object.keys(pop).sort((a, b) => pop[b] - pop[a]);
+            const more = mode === 'ethnic' && keys.length > 24 ? keys.length - 24 : 0;
+            if (more) keys = keys.slice(0, 24);
+            const sw = c => `<span style="display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px;background:${{c}};border:1px solid #555"></span>`;
+            lg.innerHTML = keys.map(k => {{ const [n, c] = groupInfo(k, mode); return `<span>${{sw(c)}}${{n}} (${{(pop[k] / 1e6).toFixed(1)}} M)</span>`; }}).join('')
+              + (more ? `<span>és további ${{more}} nép a térképen.</span>` : '')
+              + '<span>Minden régió a legnagyobb csoportja színét kapja (1921-es becslés).</span>';
+            lg.style.display = 'flex';
+            return;
+          }}
+          if (mode === 'subject') {{
+            // birodalmak: alattvalók száma és összlakossága
+            const subs = {{}}, seen = new Set();
+            for (const st of ALL_STATES) {{
+              if (!st.lord) continue;
+              const b = subs[st.lord] = subs[st.lord] || {{n: 0, pop: 0}};
+              b.pop += st.pop || 0;
+              if (!seen.has(st.tag)) {{ seen.add(st.tag); b.n++; }}
+            }}
+            const keys = Object.keys(subs).sort((a, b) => subs[b].pop - subs[a].pop);
+            const sw = c => `<span style="display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px;background:${{c}};border:1px solid #555"></span>`;
+            const nm = t => {{ const s = ALL_STATES.find(x => x.tag === t); return s && s.cname !== t ? s.cname : (HOI4_NAMES[t] || t); }};
+            lg.innerHTML = keys.map(k => `<span>${{sw(tagColor(k))}}${{nm(k)}}: ${{subs[k].n}} alattvaló, ${{(subs[k].pop / 1e6).toFixed(1)}} M fő</span>`).join('')
+              + '<span>Világos: gyarmat. Csíkos: báb. Szürke: független ország alattvalók nélkül.</span>';
+            lg.style.display = 'flex';
+            return;
+          }}
+          lg.style.display = on ? 'flex' : 'none';
+          if (!on) return;
+          if (!RES_MAX.steel) {{
+            for (const k of RES_KEYS) RES_MAX[k] = 1;
+            for (const st of ALL_STATES) for (const k of RES_KEYS) RES_MAX[k] = Math.max(RES_MAX[k], (st.res && st.res[k]) || 0);
+          }}
+          const totals = {{}};
+          for (const st of ALL_STATES) for (const k of RES_KEYS) totals[k] = (totals[k] || 0) + ((st.res && st.res[k]) || 0);
+          lg.innerHTML = RES_KEYS.map(k => `<span><span style="display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px;background:${{RES_COLORS[k]}};border:1px solid #888"></span>${{RES_LABELS[k]}} (${{Math.round(totals[k])}})</span>`).join('')
+            + '<span>Több nyersanyagnál a második a csíkozás.</span>';
+        }}
+
+        function rebuildPolitic() {{
+          const mode = document.getElementById('mapColorMode').value;
+          updateResUi(mode);
+          const N = 4096;
+          const base = new Uint32Array(N), stripe = new Uint32Array(N), stBorder = new Uint32Array(N);
+          const owner = new Int32Array(N).fill(-1);
+          const tagIdx = {{}};
+          const waste = toRgb('#6b6b6b');
+          base[0] = pack(...waste); stBorder[0] = pack(...mix(waste, [0, 0, 0], 0.25));
+          for (const st of ALL_STATES) {{
+            const h = st.hid;
+            if (!(h > 0 && h < N)) continue;
+            let [c, s] = stateColors(st, mode);
+            if (st.id === selectedStateId) {{ c = mix(c, [255, 255, 255], 0.45); if (s) s = mix(s, [255, 255, 255], 0.45); }}
+            else if (highlightedTag && st.tag === highlightedTag) {{ c = mix(c, [255, 255, 255], 0.2); if (s) s = mix(s, [255, 255, 255], 0.2); }}
+            base[h] = pack(...c);
+            stripe[h] = s ? pack(...s) : 0;
+            stBorder[h] = pack(...mix(c, [0, 0, 0], 0.22));
+            const key = (mode === 'ethnic' || mode === 'religion') ? 'g:' + groupOf(st, mode)
+              : mode === 'owner' ? (st.occ && st.occ.captured ? st.occ.tag : st.tag) : st.tag;
+            if (!(key in tagIdx)) tagIdx[key] = Object.keys(tagIdx).length;
+            owner[h] = tagIdx[key];
+          }}
+          const selH = selectedStateId ? (ALL_STATES.find(s => s.id === selectedStateId) || {{}}).hid : -5;
+          const img = pctx.createImageData(MAP_W, MAP_H);
+          const out = new Uint32Array(img.data.buffer);
+          const CB = pack(28, 24, 20), COAST = pack(55, 60, 62), SELB = pack(255, 255, 255);
+          const W = MAP_W, H = MAP_H;
+          for (let y = 0; y < H; y++) {{
+            const row = y * W;
+            for (let x = 0; x < W; x++) {{
+              const i = row + x, s = SID[i];
+              if (s < 0) continue;
+              const o = owner[s] ?? -1;
+              const l = x > 0 ? SID[i - 1] : s, r = x < W - 1 ? SID[i + 1] : s;
+              const u = y > 0 ? SID[i - W] : s, dn = y < H - 1 ? SID[i + W] : s;
+              if ((l !== s || r !== s || u !== s || dn !== s) && s === selH) {{ out[i] = SELB; continue; }}
+              if ((l >= 0 && owner[l] !== o) || (r >= 0 && owner[r] !== o) || (u >= 0 && owner[u] !== o) || (dn >= 0 && owner[dn] !== o)) {{ out[i] = CB; continue; }}
+              if (l < 0 || r < 0 || u < 0 || dn < 0) {{ out[i] = COAST; continue; }}
+              if (r !== s || dn !== s) {{ out[i] = stBorder[s]; continue; }}
+              out[i] = (stripe[s] && ((x + y) & 15) < 5) ? stripe[s] : base[s];
+            }}
+          }}
+          pctx.putImageData(img, 0, 0);
+          computeLabels(mode);
+        }}
+
+        function computeLabels(mode) {{
+          mapLabels = [];
+          const byTag = {{}};
+          for (const st of ALL_STATES) {{
+            if (!GEO[st.hid] || st.tag === 'NINCS') continue;
+            const grp = mode === 'ethnic' || mode === 'religion';
+            if (grp && !groupOf(st, mode)) continue;
+            const t = grp ? groupOf(st, mode) : (mode === 'owner' && st.occ && st.occ.captured) ? st.occ.tag : st.tag;
+            (byTag[t] = byTag[t] || []).push(st);
+          }}
+          for (const [tag, list] of Object.entries(byTag)) {{
+            const inSet = new Set(list.map(s => s.hid));
+            const seen = new Set();
+            const clusters = [];
+            for (const st of list) {{
+              if (seen.has(st.hid)) continue;
+              const stack = [st.hid], cl = [];
+              seen.add(st.hid);
+              while (stack.length) {{
+                const h = stack.pop(); cl.push(h);
+                for (const nb of GEO[h][6]) if (inSet.has(nb) && !seen.has(nb)) {{ seen.add(nb); stack.push(nb); }}
+              }}
+              let n = 0, mx = 0, my = 0;
+              for (const h of cl) {{ const g = GEO[h]; n += g[2]; mx += g[0] * g[2]; my += g[1] * g[2]; }}
+              mx /= n; my /= n;
+              let cxx = 0, cyy = 0, cxy = 0;
+              for (const h of cl) {{
+                const g = GEO[h], dx = g[0] - mx, dy = g[1] - my;
+                cxx += g[2] * (g[3] + dx * dx); cyy += g[2] * (g[4] + dy * dy); cxy += g[2] * (g[5] + dx * dy);
+              }}
+              cxx /= n; cyy /= n; cxy /= n;
+              const tr = (cxx + cyy) / 2, det = Math.sqrt(Math.max(0, ((cxx - cyy) / 2) ** 2 + cxy * cxy));
+              let ang = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+              if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
+              ang = Math.max(-0.6, Math.min(0.6, ang));
+              clusters.push({{ n, x: mx, y: my, ang, len: 3.2 * Math.sqrt(tr + det), thick: 2.6 * Math.sqrt(Math.max(1, tr - det)) }});
+            }}
+            clusters.sort((a, b) => b.n - a.n);
+            const cn = list[0].cname;
+            const name = ((mode === 'ethnic' || mode === 'religion') ? groupInfo(tag, mode)[0]
+              : (!cn || cn === tag) ? (HOI4_NAMES[tag] || tag) : cn).toUpperCase();
+            clusters.forEach((c, k) => {{ if (k === 0 || c.n > clusters[0].n * 0.3) mapLabels.push({{ ...c, text: name }}); }});
+          }}
+        }}
+
+        function drawLabels(ctx) {{
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          for (const lb of mapLabels) {{
+            const L = lb.len * view.s, T = lb.thick * view.s;
+            ctx.font = `bold 20px "Cormorant Garamond", Georgia, serif`;
+            if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
+            const w20 = ctx.measureText(lb.text).width;
+            let size = Math.min(20 * (L * 0.85) / w20, T * 0.75, 72);
+            if (size < 7.5) continue;
+            for (const off of [-MAP_W, 0, MAP_W]) {{
+              const sx = (lb.x + off - view.x) * view.s, sy = (lb.y - view.y) * view.s;
+              if (sx < -400 || sx > ctx.canvas.width + 400) continue;
+              ctx.save();
+              ctx.translate(sx, sy); ctx.rotate(lb.ang);
+              ctx.font = `bold ${{size.toFixed(1)}}px "Cormorant Garamond", Georgia, serif`;
+              if ('letterSpacing' in ctx) ctx.letterSpacing = `${{(size * 0.12).toFixed(1)}}px`;
+              ctx.fillStyle = 'rgba(15, 12, 8, 0.62)';
+              ctx.fillText(lb.text, 0, 0);
+              ctx.restore();
+            }}
+          }}
+        }}
+
+        let renderQueued = false;
+        function render() {{
+          if (renderQueued) return;
+          renderQueued = true;
+          requestAnimationFrame(() => {{ renderQueued = false; renderNow(); }});
+        }}
+        function renderNow() {{
+          const canvas = document.getElementById('worldMap');
+          const dpr = window.devicePixelRatio || 1;
+          const rect = canvas.getBoundingClientRect();
+          if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {{
+            canvas.width = Math.round(rect.width * dpr); canvas.height = Math.round(rect.height * dpr);
+          }}
+          const ctx = canvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = '#2c4f66';
+          ctx.fillRect(0, 0, rect.width, rect.height);
+          if (!mapReady) return;
+          clampView(rect);
+          ctx.imageSmoothingEnabled = view.s < 1.5;
+          for (const off of [-MAP_W, 0, MAP_W]) {{
+            const sx = (off - view.x) * view.s;
+            if (sx > rect.width || sx + MAP_W * view.s < 0) continue;
+            ctx.save();
+            ctx.translate(sx, -view.y * view.s); ctx.scale(view.s, view.s);
+            ctx.drawImage(terrainImg, 0, 0, MAP_W, MAP_H);
+            ctx.globalCompositeOperation = 'multiply';
+            ctx.drawImage(politic, 0, 0);
+            ctx.restore();
+          }}
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawLabels(ctx);
+          ctx.restore();
+        }}
+
+        function clampView(rect) {{
+          const minS = Math.min(rect.height / MAP_H, rect.width / MAP_W);
+          view.s = Math.max(minS, Math.min(8, view.s));
+          const visH = rect.height / view.s;
+          view.y = visH >= MAP_H ? (MAP_H - visH) / 2 : Math.max(0, Math.min(MAP_H - visH, view.y));
+          view.x = ((view.x % MAP_W) + MAP_W) % MAP_W;
+        }}
+
+        function drawMap() {{
+          if (!mapReady) return;
+          rebuildPolitic();
+          render();
+        }}
+
+        // Nézetek a HOI4 térkép pixelkoordinátáiban: [x0, y0, x1, y1]
+        const REGION_VIEWS = {{
+          world: [0, 100, 5632, 1850], europe: [2600, 250, 3550, 800], mideast: [3200, 650, 3850, 1200],
+          asia: [3700, 150, 5450, 1550], africa: [2500, 780, 3750, 1920], americas: [600, 60, 2250, 2000]
+        }};
+        function setRegion(reg, btn) {{
+          document.querySelectorAll('[data-region]').forEach(b => b.classList.remove('active'));
+          if (btn) btn.classList.add('active');
+          if (!mapReady) return;
+          const rect = document.getElementById('worldMap').getBoundingClientRect();
+          const [x0, y0, x1, y1] = REGION_VIEWS[reg] || REGION_VIEWS.world;
+          view.s = Math.min(rect.width / (x1 - x0), rect.height / (y1 - y0));
+          view.x = (x0 + x1) / 2 - rect.width / 2 / view.s;
+          view.y = (y0 + y1) / 2 - rect.height / 2 / view.s;
+          render();
+        }}
+
+        function formatRes(res) {{
+          const parts = [];
+          if (res.steel > 0) parts.push(`🔩${{res.steel}}`);
+          if (res.oil > 0) parts.push(`🛢️${{res.oil}}`);
+          if (res.aluminium > 0) parts.push(`🪶${{res.aluminium}}`);
+          if (res.tungsten > 0) parts.push(`⚙️${{res.tungsten}}`);
+          if (res.chromium > 0) parts.push(`🛡️${{res.chromium}}`);
+          if (res.rubber > 0) parts.push(`🌳${{res.rubber}}`);
+          if (res.coal > 0) parts.push(`⛏️${{res.coal}}`);
+          return parts.length ? parts.join(' ') : '<span style="color:var(--muted)">—</span>';
+        }}
+
+        function selectState(st) {{
+          selectedStateId = st.id;
+          highlightedTag = st.tag;
+          drawMap();
+          const bar = document.getElementById('selectedStateBar');
+          const occTxt = st.occ
+            ? ` | <span class="badge badge-war">Megszállva: ${{st.occ.tag}} (${{st.occ.progress}}%)</span>`
+            : '';
+          const adminForm = IS_ADMIN ? `
+            <form method="post" action="/state/transfer" style="display:flex;gap:6px;align-items:center;margin:0;">
+              <input type="hidden" name="state_id" value="${{st.id}}">
+              <select name="target_tag" style="width:auto;padding:4px 8px;">${{TRANSFER_OPTIONS_HTML}}</select>
+              <button type="submit" class="btn btn-sm">Átadás</button>
+            </form>` : '';
+
+          bar.innerHTML = `
+            <div>
+              <span class="swatch" style="background:${{tagColor(st.tag)}}"></span>
+              <strong>${{st.n}}</strong> <code>(${{st.k}} • #${{st.hid}})</code> —
+              Tulajdonos: <strong style="color:var(--accent)">${{st.tag}} (${{st.cname}})</strong>${{occTxt}}
+              <br><small style="color:var(--muted)">
+                Kontinens: ${{CONT_NAMES[st.cont] || st.cont}} | Lakosság: ${{(st.pop/1e6).toFixed(2)}} M |
+                Fejlettség: ${{st.dev}} | Infra: ${{st.inf}} | Nyersanyag: ${{formatRes(st.res)}}
+              </small>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <button type="button" class="btn btn-sm btn-ghost" onclick="focusCountryStates('${{st.tag}}')">Összes ${{st.tag}} régió ↓</button>
+              ${{adminForm}}
+            </div>`;
+        }}
+
+        function focusCountryStates(tag) {{
+          document.getElementById('stateOwnerFilter').value = tag;
+          document.getElementById('stateSearch').value = '';
+          document.getElementById('stateContFilter').value = '';
+          highlightedTag = tag;
+          drawMap();
+          renderStatesTable(1);
+        }}
+
+        const mapCanvas = document.getElementById('worldMap');
+        const tooltip = document.getElementById('mapTooltip');
+
+        function stateAt(mx, my) {{
+          if (!mapReady) return null;
+          let x = Math.floor(mx / view.s + view.x), y = Math.floor(my / view.s + view.y);
+          x = ((x % MAP_W) + MAP_W) % MAP_W;
+          if (y < 0 || y >= MAP_H) return null;
+          const s = SID[y * MAP_W + x];
+          return s > 0 ? STATE_BY_HID[s] || null : null;
+        }}
+
+        let drag = null;
+        mapCanvas.addEventListener('mousedown', e => {{ drag = {{ x: e.clientX, y: e.clientY, moved: false }}; mapCanvas.style.cursor = 'grabbing'; }});
+        window.addEventListener('mouseup', () => {{ if (drag) mapCanvas.style.cursor = 'grab'; setTimeout(() => {{ drag = null; }}, 0); }});
+        mapCanvas.addEventListener('mousemove', e => {{
+          const rect = mapCanvas.getBoundingClientRect();
+          const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+          if (drag && e.buttons) {{
+            const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+            if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+            if (drag.moved) {{
+              view.x -= dx / view.s; view.y -= dy / view.s;
+              drag.x = e.clientX; drag.y = e.clientY;
+              tooltip.style.display = 'none';
+              render();
+              return;
+            }}
+          }}
+          const st = stateAt(mx, my);
+          if (!st) {{ tooltip.style.display = 'none'; return; }}
+          const occLine = st.occ ? `<div style="color:var(--red);font-weight:600;">Megszálló: ${{st.occ.tag}} (${{st.occ.progress}}%)</div>` : '';
+          tooltip.innerHTML = `
+            <div style="font-weight:800;">${{st.n}} <span style="color:var(--muted)">(${{st.k}})</span></div>
+            <div>Tulajdonos: <strong style="color:var(--accent)">${{st.tag}} (${{st.cname}})</strong></div>
+            ${{st.lord ? `<div>${{st.lordn}} (${{st.lord}}) ${{SUB_LABEL[st.sub] || 'alattvalója'}}</div>` : ''}}
+            ${{occLine}}
+            ${{ETHNO_S[st.hid] ? `<div>Etnikum: <strong>${{groupInfo(ETHNO_S[st.hid][0], 'ethnic')[0]}}</strong> • Vallás: <strong>${{groupInfo(ETHNO_S[st.hid][1], 'religion')[0]}}</strong></div>` : ''}}
+            <div style="color:var(--muted);font-size:0.78rem;">${{CONT_NAMES[st.cont] || ''}} • ${{(st.pop / 1e6).toFixed(2)}} M fő • ${{formatRes(st.res)}}</div>
+          `;
+          tooltip.style.left = Math.min(rect.width - 260, mx + 14) + 'px';
+          tooltip.style.top = Math.min(rect.height - 95, my + 14) + 'px';
+          tooltip.style.display = 'block';
+        }});
+        mapCanvas.addEventListener('mouseleave', () => {{ tooltip.style.display = 'none'; }});
+        mapCanvas.addEventListener('click', e => {{
+          if (drag && drag.moved) return;
+          const rect = mapCanvas.getBoundingClientRect();
+          const st = stateAt(e.clientX - rect.left, e.clientY - rect.top);
+          if (st) selectState(st);
+        }});
+        mapCanvas.addEventListener('wheel', e => {{
+          e.preventDefault();
+          const rect = mapCanvas.getBoundingClientRect();
+          const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+          const wx = mx / view.s + view.x, wy = my / view.s + view.y;
+          view.s *= Math.exp(-e.deltaY * 0.0015);
+          clampView(rect);
+          view.x = wx - mx / view.s; view.y = wy - my / view.s;
+          document.querySelectorAll('[data-region]').forEach(b => b.classList.remove('active'));
+          render();
+        }}, {{ passive: false }});
+
+        // Lapozható State tulajdonosi táblázat (mind az 1 081 State-hez)
+        let statePage = 1;
+        const STATE_PAGE_SIZE = 25;
+        let filteredStates = ALL_STATES;
+
+        function renderStatesTable(resetPage) {{
+          if (resetPage) statePage = 1;
+          const q = document.getElementById('stateSearch').value.trim().toLowerCase();
+          const ownerF = document.getElementById('stateOwnerFilter').value;
+          const contF = document.getElementById('stateContFilter').value;
+
+          filteredStates = ALL_STATES.filter(st => {{
+            if (ownerF && st.tag !== ownerF) return false;
+            if (contF === 'OCC' && !st.occ) return false;
+            if (contF && contF !== 'OCC' && String(st.cont) !== contF) return false;
+            if (q) {{
+              const hay = `${{st.n}} ${{st.k}} ${{st.hid}} ${{st.tag}} ${{st.cname}}`.toLowerCase();
+              if (!hay.includes(q)) return false;
+            }}
+            return true;
+          }});
+
+          document.getElementById('stateMatchCount').textContent = filteredStates.length;
+          const totalPages = Math.max(1, Math.ceil(filteredStates.length / STATE_PAGE_SIZE));
+          statePage = Math.min(Math.max(1, statePage), totalPages);
+          const start = (statePage - 1) * STATE_PAGE_SIZE;
+          const slice = filteredStates.slice(start, start + STATE_PAGE_SIZE);
+
+          const tbody = document.getElementById('statesTableBody');
+          tbody.innerHTML = slice.map(st => {{
+            const occBadge = st.occ
+              ? `<br><span class="badge badge-war">Megszállva: ${{st.occ.tag}} (${{st.occ.progress}}%)</span>`
+              : '';
+            const adminCell = IS_ADMIN ? `
+              <td>
+                <form method="post" action="/state/transfer" style="display:flex;gap:5px;margin:0;">
+                  <input type="hidden" name="state_id" value="${{st.id}}">
+                  <select name="target_tag" style="width:auto;padding:3px 6px;font-size:0.78rem;">${{TRANSFER_OPTIONS_HTML}}</select>
+                  <button class="btn btn-sm" type="submit">OK</button>
+                </form>
+              </td>` : '';
+            return `
+              <tr onclick="selectState(ALL_STATES.find(x => x.id === ${{st.id}}))" style="cursor:pointer;">
+                <td><code>#${{st.hid}}</code> <small style="color:var(--muted)">${{st.k}}</small></td>
+                <td><strong>${{st.n}}</strong> <small style="color:var(--muted)">(${{st.cat}})</small></td>
+                <td>
+                  <span class="swatch" style="background:${{tagColor(st.tag)}}"></span>
+                  <strong>${{st.tag}}</strong> — ${{st.cname}}${{occBadge}}
+                </td>
+                <td>${{CONT_NAMES[st.cont] || st.cont}} • <small style="color:var(--muted)">${{TERR_NAMES[st.terr] || st.terr}}</small></td>
+                <td>${{(st.pop / 1e6).toFixed(2)}} M fő</td>
+                <td>Fejl.: ${{st.dev}} | Infra: ${{st.inf}}</td>
+                <td>${{formatRes(st.res)}}</td>
+                ${{adminCell}}
+              </tr>`;
+          }}).join('') || `<tr><td colspan="${{IS_ADMIN ? 8 : 7}}">Nincs a szűrésnek megfelelő régió.</td></tr>`;
+
+          document.getElementById('statePageInfo').textContent =
+            `Oldal: ${{statePage}} / ${{totalPages}} (${{filteredStates.length}} találatból ${{slice.length}} megjelenítve)`;
+        }}
+
+        function changeStatePage(delta) {{
+          statePage += delta;
+          renderStatesTable(false);
+        }}
+
+        function filterTable() {{
+          const q = document.getElementById('searchBox').value.toLowerCase();
+          for (const row of document.querySelectorAll('#countryTable tbody tr')) {{
+            row.style.display = row.innerText.toLowerCase().includes(q) ? '' : 'none';
+          }}
+        }}
+
+        window.addEventListener('resize', render);
+        initMap();
+        renderStatesTable(1);
+        </script>"""
+    return _render_page("Térkép", body, is_admin=is_admin, flash=flash, dateline=dateline_html)
+
+
+async def handle_gamestate_update(request: web.Request) -> web.Response:
+    data = await request.post()
+    async with _ADMIN_WRITE_LOCK:
+        async with get_session() as session:
+            gs = await session.scalar(select(GameState).limit(1))
+            if not gs:
+                gs = GameState()
+                session.add(gs)
+            try:
+                gs.current_round = _parse_int(data.get("current_round"), gs.current_round or 0, min_val=0, max_val=100_000)
+                gs.era_name = str(data.get("era_name", gs.era_name or "1919–1939")).strip()[:80] or "1919–1939"
+                gs.start_year = _parse_int(data.get("start_year"), gs.start_year or 1936, min_val=1, max_val=9999)
+                gs.game_years_per_round = _parse_finite_float(
+                    data.get("game_years_per_round"), gs.game_years_per_round or 0.5, min_val=0.05, max_val=100.0
+                )
+                gs.round_duration_days = _parse_finite_float(
+                    data.get("round_duration_days"), gs.round_duration_days or 1.0, min_val=0.1, max_val=3650.0
+                )
+            except (ValueError, TypeError):
+                raise web.HTTPFound("/?msg=Hibas+szamformatum")
+    raise web.HTTPFound("/?msg=Vilagallapot+frissitve")
+
+
+async def handle_round_close(request: web.Request) -> web.Response:
+    if _ROUND_CLOSE_LOCK.locked():
+        raise web.HTTPFound("/?msg=Mar+folyamatban+van+egy+korzaras")
+
+    from simulation.round_manager import RoundManager
+
+    async with _ROUND_CLOSE_LOCK:
+        async with _ADMIN_WRITE_LOCK:
+            try:
+                async with get_session() as session:
+                    res = await RoundManager().close_round(session)
+                    if "error" in res:
+                        raise web.HTTPFound(f"/?msg=Hiba:+{res['error']}")
+                    closed_rnd = res.get("round")
+            except web.HTTPException:
+                raise
+            except Exception as exc:
+                logger.exception("Hiba a webes korzaras soran: %s", exc)
+                raise web.HTTPFound("/?msg=Hiba+tortent+a+korzaras+soran")
+    raise web.HTTPFound(f"/?msg=Kor+%23{closed_rnd}+sikeresen+lezarva")
+
+
+async def handle_country_edit(request: web.Request) -> web.Response:
+    tag = request.match_info["tag"].upper()
+    flash = request.query.get("msg", "")
+
+    async with get_session() as session:
+        country = await session.scalar(select(Country).where(Country.tag == tag))
+        if not country:
+            return _render_page("Nem található", "<div class='card'>Nincs ilyen ország.</div>", is_admin=True)
+
+        if request.method == "POST":
+            data = await request.post()
+            async with _ADMIN_WRITE_LOCK:
+                async with get_session() as write_session:
+                    c_edit = await write_session.scalar(select(Country).where(Country.tag == tag))
+                    if not c_edit:
+                        raise web.HTTPFound("/?msg=Orszag+nem+talalhato")
+                    try:
+                        c_edit.name = str(data.get("name", c_edit.name)).strip()[:100] or c_edit.name
+                        uid_raw = str(data.get("discord_user_id", "")).strip()
+                        if uid_raw == "":
+                            c_edit.discord_user_id = None
+                        elif uid_raw.isdigit() and 15 <= len(uid_raw) <= 22:
+                            c_edit.discord_user_id = int(uid_raw)
+                        else:
+                            raise ValueError("Érvénytelen Discord ID formátum.")
+
+                        c_edit.is_active = data.get("is_active") == "on"
+                        c_edit.government_type = str(data.get("government_type", c_edit.government_type)).strip()[:40]
+                        c_edit.economic_system = str(data.get("economic_system", c_edit.economic_system)).strip()[:40]
+
+                        c_edit.gdp = _parse_finite_float(data.get("gdp"), c_edit.gdp or 0.0, min_val=0.0, max_val=1e16)
+                        c_edit.treasury = _parse_finite_float(
+                            data.get("treasury"), c_edit.treasury or 0.0, min_val=-1e16, max_val=1e16
+                        )
+                        c_edit.national_debt = _parse_finite_float(
+                            data.get("national_debt"), c_edit.national_debt or 0.0, min_val=0.0, max_val=1e16
+                        )
+
+                        c_edit.tax_rate = (
+                            _parse_finite_float(
+                                data.get("tax_rate_pct"), (c_edit.tax_rate or 0.25) * 100.0, min_val=0.0, max_val=100.0
+                            )
+                            / 100.0
+                        )
+                        c_edit.stability = (
+                            _parse_finite_float(
+                                data.get("stability_pct"), (c_edit.stability or 0.5) * 100.0, min_val=0.0, max_val=100.0
+                            )
+                            / 100.0
+                        )
+                        c_edit.corruption = (
+                            _parse_finite_float(
+                                data.get("corruption_pct"), (c_edit.corruption or 0.3) * 100.0, min_val=0.0, max_val=100.0
+                            )
+                            / 100.0
+                        )
+                        c_edit.literacy_rate = (
+                            _parse_finite_float(
+                                data.get("literacy_pct"), (c_edit.literacy_rate or 0.5) * 100.0, min_val=0.0, max_val=100.0
+                            )
+                            / 100.0
+                        )
+
+                        c_edit.technology_level = _parse_finite_float(
+                            data.get("technology_level"), c_edit.technology_level or 3.0, min_val=0.0, max_val=10.0
+                        )
+                        c_edit.infrastructure_level = _parse_finite_float(
+                            data.get("infrastructure_level"), c_edit.infrastructure_level or 3.0, min_val=0.0, max_val=10.0
+                        )
+                        c_edit.intel_level = _parse_int(data.get("intel_level"), c_edit.intel_level or 1, min_val=1, max_val=100)
+                        c_edit.counter_intel_level = _parse_int(
+                            data.get("counter_intel_level"), c_edit.counter_intel_level or 1, min_val=1, max_val=100
+                        )
+
+                        lord_tag = str(data.get("overlord_tag", "")).strip().upper()
+                        sub_type = str(data.get("subject_type", "")).strip()
+                        if not lord_tag or sub_type not in ("colony", "puppet"):
+                            c_edit.overlord_id = None
+                            c_edit.subject_type = None
+                        else:
+                            lord_c = await write_session.scalar(select(Country).where(Country.tag == lord_tag))
+                            if not lord_c or lord_c.id == c_edit.id or lord_c.overlord_id == c_edit.id:
+                                raise ValueError("Érvénytelen úr.")
+                            c_edit.overlord_id = lord_c.id
+                            c_edit.subject_type = sub_type
+                        c_edit.autonomy = _parse_finite_float(
+                            data.get("autonomy"), c_edit.autonomy or 0.0, min_val=0.0, max_val=100.0
+                        )
+                        c_edit.tribute_rate = (
+                            _parse_finite_float(
+                                data.get("tribute_pct"), (c_edit.tribute_rate or 0.0) * 100.0, min_val=0.0, max_val=50.0
+                            )
+                            / 100.0
+                        )
+
+                        if "political_power" in data and await _table_exists(write_session, "political_profiles"):
+                            pp_val = _parse_finite_float(data["political_power"], 50.0, min_val=0.0, max_val=200.0)
+                            await write_session.execute(
+                                text("UPDATE political_profiles SET political_power = :pp WHERE country_id = :cid"),
+                                {"pp": pp_val, "cid": c_edit.id},
+                            )
+                    except (ValueError, TypeError):
+                        raise web.HTTPFound(f"/country/{tag}?msg=Hibas+bemeneti+adat")
+
+            raise web.HTTPFound(f"/country/{tag}?msg=Valtoztatasok+elmentve")
+
+        mods = (
+            await session.scalars(
+                select(Modifier).where(Modifier.country_id == country.id, Modifier.is_active == True)
+            )
+        ).all()
+
+        owned_states = (
+            await session.scalars(
+                select(State).where(State.country_id == country.id).order_by(State.hoi4_state_id.asc())
+            )
+        ).all()
+
+        pp_field = ""
+        if await _table_exists(session, "political_profiles"):
+            row = (
+                await session.execute(
+                    text("SELECT political_power FROM political_profiles WHERE country_id = :cid"),
+                    {"cid": country.id},
+                )
+            ).first()
+            if row is not None:
+                pp_field = f'<div><label>Politikai erő (PP)</label><input type="number" step="0.5" name="political_power" value="{float(row[0]):.1f}"></div>'
+
+        mod_rows = []
+        for m in mods:
+            mod_rows.append(f"""
+                <tr>
+                  <td>{m.id}</td>
+                  <td>{_esc(m.name)}</td>
+                  <td><code>{_esc(m.modifier_type)}</code></td>
+                  <td>{m.value:+.4f}</td>
+                  <td>{m.expires_round if m.expires_round is not None else 'Állandó'}</td>
+                  <td>
+                    <form method="post" action="/country/{_esc(tag)}/modifier/delete" style="margin:0;">
+                      <input type="hidden" name="mod_id" value="{m.id}">
+                      <button class="btn btn-danger btn-sm" type="submit">Törlés</button>
+                    </form>
+                  </td>
+                </tr>""")
+
+        state_badges = " ".join(
+            f'<span class="badge" style="margin:2px;">#{s.hoi4_state_id} {_esc(s.name)} ({_fmt_pop(s.current_population or s.base_population)})</span>'
+            for s in owned_states
+        ) or "<span style='color:var(--muted)'>Nincs hozzárendelt régió.</span>"
+
+        checked = "checked" if country.is_active else ""
+        lord_obj = await session.get(Country, country.overlord_id) if country.overlord_id else None
+        subs = (
+            await session.scalars(
+                select(Country).where(Country.overlord_id == country.id).order_by(Country.total_population.desc())
+            )
+        ).all()
+        _sl = {"colony": "gyarmat", "puppet": "báb"}
+        sub_opts = "".join(
+            f'<option value="{v}" {"selected" if (country.subject_type or "") == v else ""}>{lbl}</option>'
+            for v, lbl in (("", "független"), ("colony", "gyarmat"), ("puppet", "báb"))
+        )
+        subs_html = ", ".join(
+            f'<a href="/country/{_esc(sc.tag)}">{_esc(sc.name)}</a> ({_sl.get(sc.subject_type or "", "?")})' for sc in subs
+        )
+        subject_card = f"""
+        <div class="card">
+          <h3 style="margin-top:0;">Alárendeltség</h3>
+          {f'<p>Alattvalói ({len(subs)}): {subs_html}</p>' if subs else ''}
+          <div class="form-grid">
+            <div><label>Viszony</label><select name="subject_type" form="countryForm">{sub_opts}</select></div>
+            <div><label>Ura (tag)</label><input type="text" name="overlord_tag" form="countryForm" value="{_esc(lord_obj.tag if lord_obj else '')}" placeholder="pl. ENG"></div>
+            <div><label>Autonómia (0–100)</label><input type="number" step="1" min="0" max="100" name="autonomy" form="countryForm" value="{country.autonomy or 0:.0f}"></div>
+            <div><label>Adó az úrnak (%)</label><input type="number" step="1" min="0" max="50" name="tribute_pct" form="countryForm" value="{(country.tribute_rate or 0)*100:.0f}"></div>
+          </div>
+          <p style="color:var(--muted);margin-bottom:0;">A mentés gomb a fenti űrlapon menti ezt is. 100-as autonómiánál az alattvaló békésen kiválhat.</p>
+        </div>"""
+        body = f"""
+        <div style="margin-bottom:12px;"><a href="/" style="color:var(--accent);text-decoration:none;">← Vissza az országlistához és térképhez</a></div>
+        <div class="card">
+          <h2 style="margin-top:0;">{_esc(country.name)} <span class="count">{_esc(country.tag)}</span></h2>
+          <form method="post" action="/country/{_esc(tag)}" id="countryForm">
+            <div class="form-grid">
+              <div><label>Ország neve</label><input type="text" name="name" value="{_esc(country.name)}"></div>
+              <div><label>Játékos Discord ID</label><input type="text" name="discord_user_id" value="{_esc(country.discord_user_id or '')}" placeholder="Üres = NPC"></div>
+              <div><label>Államforma</label><input type="text" name="government_type" value="{_esc(country.government_type)}"></div>
+              <div><label>Gazdasági rendszer</label><input type="text" name="economic_system" value="{_esc(country.economic_system)}"></div>
+
+              <div><label>GDP ($)</label><input type="number" step="any" name="gdp" value="{country.gdp or 0}"></div>
+              <div><label>Kincstár ($)</label><input type="number" step="any" name="treasury" value="{country.treasury or 0}"></div>
+              <div><label>Államadósság ($)</label><input type="number" step="any" name="national_debt" value="{country.national_debt or 0}"></div>
+              <div><label>Adókulcs (%)</label><input type="number" step="0.5" min="0" max="100" name="tax_rate_pct" value="{(country.tax_rate or 0)*100:.1f}"></div>
+
+              <div><label>Stabilitás (%)</label><input type="number" step="0.5" min="0" max="100" name="stability_pct" value="{(country.stability or 0)*100:.1f}"></div>
+              <div><label>Korrupció (%)</label><input type="number" step="0.5" min="0" max="100" name="corruption_pct" value="{(country.corruption or 0)*100:.1f}"></div>
+              <div><label>Írástudás (%)</label><input type="number" step="0.5" min="0" max="100" name="literacy_pct" value="{(country.literacy_rate or 0)*100:.1f}"></div>
+              <div><label>Technológia (0–10)</label><input type="number" step="0.1" min="0" max="10" name="technology_level" value="{country.technology_level or 3.0:.2f}"></div>
+
+              <div><label>Infrastruktúra (0–10)</label><input type="number" step="0.1" min="0" max="10" name="infrastructure_level" value="{country.infrastructure_level or 3.0:.2f}"></div>
+              <div><label>Hírszerzés (1–100)</label><input type="number" min="1" max="100" name="intel_level" value="{country.intel_level or 1}"></div>
+              <div><label>Elhárítás (1–100)</label><input type="number" min="1" max="100" name="counter_intel_level" value="{country.counter_intel_level or 1}"></div>
+              {pp_field}
+            </div>
+            <div style="margin-top:14px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);">
+                <input type="checkbox" name="is_active" {checked} style="width:auto;"> Aktív játszható ország
+              </label>
+            </div>
+            <div style="margin-top:16px;">
+              <button class="btn" type="submit">💾 Változtatások mentése</button>
+            </div>
+          </form>
+        </div>
+
+        {subject_card}
+
+        <div class="card">
+          <h3 style="margin-top:0;">Régiói <span class="count">{len(owned_states)}</span></h3>
+          <div style="line-height:1.9;">{state_badges}</div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Módosítók <span class="count">{len(mods)}</span></h3>
+          <table>
+            <thead><tr><th>ID</th><th>Név</th><th>Típus</th><th>Érték</th><th>Lejárat</th><th></th></tr></thead>
+            <tbody>{''.join(mod_rows) if mod_rows else '<tr><td colspan="6">Nincs aktív módosító.</td></tr>'}</tbody>
+          </table>
+
+          <h4 style="margin-bottom:8px;">Új módosító</h4>
+          <form method="post" action="/country/{_esc(tag)}/modifier/add" class="form-grid" style="align-items:end;">
+            <div><label>Megnevezés</label><input type="text" name="name" placeholder="pl. Ipari támogatás" required></div>
+            <div>
+              <label>Típus</label>
+              <select name="modifier_type">
+                <option value="GROWTH">GROWTH (GDP növekedés)</option>
+                <option value="TRADE">TRADE (Kereskedelem)</option>
+                <option value="TAX_EFFICIENCY">TAX_EFFICIENCY (Adóhatékonyság)</option>
+                <option value="MILITARY">MILITARY (Katonai erő)</option>
+                <option value="STABILITY">STABILITY (Stabilitás)</option>
+                <option value="TECH_RESEARCH">TECH_RESEARCH (Kutatás)</option>
+                <option value="INFRASTRUCTURE">INFRASTRUCTURE (Infrastruktúra)</option>
+              </select>
+            </div>
+            <div><label>Érték (pl. 0.03 = +3%)</label><input type="number" step="0.005" name="value" value="0.02" required></div>
+            <div><label>Időtartam (kör, üres = állandó)</label><input type="number" min="1" name="duration" placeholder="pl. 3"></div>
+            <div><button class="btn" type="submit">Hozzáadás</button></div>
+          </form>
+        </div>"""
+    return _render_page(f"{country.name} ({tag})", body, is_admin=True, flash=flash)
+
+
+async def handle_modifier_add(request: web.Request) -> web.Response:
+    tag = request.match_info["tag"].upper()
+    data = await request.post()
+    mod_type = str(data.get("modifier_type", "GROWTH")).strip()
+    if mod_type not in ALLOWED_MODIFIER_TYPES:
+        raise web.HTTPFound(f"/country/{tag}?msg=Ervenytelen+modosito+tipus")
+
+    try:
+        mod_val = _parse_finite_float(data.get("value"), 0.0, min_val=-5.0, max_val=5.0)
+        dur_raw = str(data.get("duration", "")).strip()
+        dur_int = _parse_int(dur_raw, 0, min_val=1, max_val=500) if dur_raw != "" else None
+    except (ValueError, TypeError):
+        raise web.HTTPFound(f"/country/{tag}?msg=Hibas+szamformatum")
+
+    mod_name = str(data.get("name", "Admin módosító")).strip()[:80] or "Admin módosító"
+
+    async with _ADMIN_WRITE_LOCK:
+        async with get_session() as session:
+            country = await session.scalar(select(Country).where(Country.tag == tag))
+            if country:
+                gs = await session.scalar(select(GameState).limit(1))
+                cur_rnd = gs.current_round if gs else 0
+                exp_rnd = (cur_rnd + dur_int) if dur_int is not None else None
+                session.add(
+                    Modifier(
+                        country_id=country.id,
+                        name=mod_name,
+                        modifier_type=mod_type,
+                        value=mod_val,
+                        description="Web Admin felületről hozzáadva",
+                        applied_round=cur_rnd,
+                        expires_round=exp_rnd,
+                        is_active=True,
+                    )
+                )
+    raise web.HTTPFound(f"/country/{tag}?msg=Modosito+hozzaadva")
+
+
+async def handle_modifier_delete(request: web.Request) -> web.Response:
+    tag = request.match_info["tag"].upper()
+    data = await request.post()
+    try:
+        mod_id = _parse_int(data.get("mod_id"), 0, min_val=1)
+    except (ValueError, TypeError):
+        raise web.HTTPFound(f"/country/{tag}?msg=Hibas+modosito+ID")
+
+    async with _ADMIN_WRITE_LOCK:
+        async with get_session() as session:
+            country = await session.scalar(select(Country).where(Country.tag == tag))
+            mod = await session.get(Modifier, mod_id)
+            if country and mod and mod.country_id == country.id:
+                mod.is_active = False
+    raise web.HTTPFound(f"/country/{tag}?msg=Modosito+torolve")
+
+
+async def handle_affairs_and_logs(request: web.Request) -> web.Response:
+    flash = request.query.get("msg", "")
+    async with get_session() as session:
+        countries = {c.id: c for c in (await session.scalars(select(Country))).all()}
+        affairs = (await session.scalars(select(InternalAffair).order_by(desc(InternalAffair.id)).limit(25))).all()
+        logs = (await session.scalars(select(RoundLog).order_by(desc(RoundLog.id)).limit(30))).all()
+
+        affair_rows = []
+        for a in affairs:
+            c = countries.get(a.country_id)
+            ctag = c.tag if c else str(a.country_id)
+            badge_cls = "badge-warn" if a.status == "pending" else ("badge-on" if a.status == "approved" else "badge-off")
+            affair_rows.append(f"""
+                <tr>
+                  <td>#{a.id}</td>
+                  <td><strong>{_esc(ctag)}</strong> (Kör #{a.round_number})</td>
+                  <td><strong>{_esc(a.title)}</strong><br><small style="color:var(--muted);">{_esc((a.description or '')[:140])}</small></td>
+                  <td><span class="badge {badge_cls}">{_esc(a.status)}</span></td>
+                  <td>
+                    <form method="post" action="/affairs/status" style="display:flex;gap:6px;margin:0;">
+                      <input type="hidden" name="affair_id" value="{a.id}">
+                      <select name="status" style="width:auto;">
+                        <option value="approved" {'selected' if a.status=='approved' else ''}>approved</option>
+                        <option value="partial" {'selected' if a.status=='partial' else ''}>partial</option>
+                        <option value="rejected" {'selected' if a.status=='rejected' else ''}>rejected</option>
+                        <option value="pending" {'selected' if a.status=='pending' else ''}>pending</option>
+                      </select>
+                      <button class="btn btn-sm" type="submit">OK</button>
+                    </form>
+                  </td>
+                </tr>""")
+
+        log_rows = []
+        for lg in logs:
+            c = countries.get(lg.country_id) if lg.country_id else None
+            ctag = c.tag if c else "VILÁG"
+            log_rows.append(f"""
+                <tr>
+                  <td>#{lg.round_number}</td>
+                  <td><strong>{_esc(ctag)}</strong></td>
+                  <td><code>{_esc(lg.event_type)}</code></td>
+                  <td>{_esc(lg.description)}</td>
+                </tr>""")
+
+        body = f"""
+        <div class="card">
+          <h3 style="margin-top:0;">Belpolitikai ügyek <span class="count">az utolsó 25</span></h3>
+          <table>
+            <thead><tr><th>ID</th><th>Ország</th><th>Cím és leírás</th><th>Státusz</th><th>Gyors bírálat</th></tr></thead>
+            <tbody>{''.join(affair_rows) if affair_rows else '<tr><td colspan="5">Nincs rögzített ügy.</td></tr>'}</tbody>
+          </table>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Eseménynapló <span class="count">az utolsó 30</span></h3>
+          <table>
+            <thead><tr><th>Kör</th><th>Ország</th><th>Típus</th><th>Leírás</th></tr></thead>
+            <tbody>{''.join(log_rows) if log_rows else '<tr><td colspan="4">Nincs naplóbejegyzés.</td></tr>'}</tbody>
+          </table>
+        </div>"""
+    return _render_page("Ügyek és napló", body, is_admin=True, flash=flash)
+
+
+async def handle_affair_status(request: web.Request) -> web.Response:
+    data = await request.post()
+    try:
+        affair_id = _parse_int(data.get("affair_id"), 0, min_val=1)
+    except (ValueError, TypeError):
+        raise web.HTTPFound("/affairs?msg=Hibas+ugy+ID")
+
+    new_status = str(data.get("status", "pending")).strip()
+    if new_status not in ALLOWED_AFFAIR_STATUSES:
+        raise web.HTTPFound("/affairs?msg=Ervenytelen+statusz")
+
+    async with _ADMIN_WRITE_LOCK:
+        async with get_session() as session:
+            affair = await session.get(InternalAffair, affair_id)
+            if affair:
+                affair.status = new_status
+    raise web.HTTPFound("/affairs?msg=Ugy+statusza+frissitve")
+
+
+def create_web_app() -> web.Application:
+    app = web.Application(middlewares=[auth_middleware])
+    app.router.add_get("/health", handle_health)
+    app.router.add_get("/api/state", handle_api_state)
+    app.router.add_get("/api/states", handle_api_states)
+    app.router.add_get("/login", handle_login)
+    app.router.add_post("/login", handle_login)
+    app.router.add_get("/", handle_dashboard)
+    if os.path.isdir(MAP_ASSETS_DIR):
+        app.router.add_static("/map-assets", MAP_ASSETS_DIR)
+    app.router.add_post("/gamestate/update", handle_gamestate_update)
+    app.router.add_post("/round/close", handle_round_close)
+    app.router.add_post("/state/transfer", handle_state_transfer)
+    app.router.add_get("/country/{tag}", handle_country_edit)
+    app.router.add_post("/country/{tag}", handle_country_edit)
+    app.router.add_post("/country/{tag}/modifier/add", handle_modifier_add)
+    app.router.add_post("/country/{tag}/modifier/delete", handle_modifier_delete)
+    app.router.add_get("/affairs", handle_affairs_and_logs)
+    app.router.add_post("/affairs/status", handle_affair_status)
+    app.router.add_get("/logout", handle_logout)
+    app.router.add_post("/logout", handle_logout)
+    return app
+
+
+class WebAdminCog(commands.Cog):
+    """Runs the unified public dashboard & admin panel inside the bot's asyncio loop."""
+
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+        self.runner: Optional[web.AppRunner] = None
+
+    async def cog_load(self) -> None:
+        app = create_web_app()
+        self.runner = web.AppRunner(app)
+        await self.runner.setup()
+        site = web.TCPSite(self.runner, WEB_HOST, WEB_PORT)
+        try:
+            await site.start()
+            logger.info(f"Egyseges Web felulet elindult: http://{WEB_HOST}:{WEB_PORT}")
+        except OSError as exc:
+            logger.error(f"Nem sikerult elinditani a Web szervert a {WEB_PORT} porton: {exc}")
+
+    async def cog_unload(self) -> None:
+        if self.runner:
+            await self.runner.cleanup()
+            self.runner = None
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(WebAdminCog(bot))
+
+
+if __name__ == "__main__":
+    async def _standalone():
+        await init_db()
+        app = create_web_app()
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, WEB_HOST, WEB_PORT)
+        await site.start()
+        print(f"Egyseges Web felulet onallo modban fut: http://{WEB_HOST}:{WEB_PORT}")
+        await asyncio.Event().wait()
+
+    asyncio.run(_standalone())

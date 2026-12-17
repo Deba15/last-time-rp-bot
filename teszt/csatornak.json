@@ -1,0 +1,168 @@
+{
+ "Infok": {
+  "bot-parancsok": "1527064888739102790",
+  "világ-törtenetet": "1527064888902553701",
+  "gazdaság-müködése": "1527064888902553702",
+  "harcs-és-kémkedés-menetete": "1527064888902553703",
+  "atomfegyverek": "1527064888902553704",
+  "szövetségi-rendszerek": "1527064888902553705",
+  "cnn": "1527064888902553706",
+  "bbc": "1527064888902553707",
+  "belügyek-írása": "1527064888902553708",
+  "világ-térkép": "1527064888902553709",
+  "idő": "1527064888902553710",
+  "partner-szerverek": "1527064889041096947",
+  "partner-szöveg": "1527064889041096948"
+ },
+ "közös": {
+  "dumálda": "1527064889041096950",
+  "fun": "1527064889041096951",
+  "aranyköpések": "1527064889041096952",
+  "ötletek": "1527064889041096953",
+  "ticket-1": "1527064889041096954"
+ },
+ "Országok": {
+  "ország-foglalás": "1527064889041096956",
+  "már-foglat-országok": "1527064889208864779"
+ },
+ "RP csatornák": {
+  "internet": "1527064889208864785"
+ },
+ "háború": {
+  "háború-1": "1527064889208864787",
+  "háború-2": "1527064889208864788"
+ },
+ "Magyarország": {
+  "magyarország-diplomácia": "1527064889384898627",
+  "magyarország-belügyek": "1527064889384898628",
+  "magyarország-infók": "1527064889384898629",
+  "magyarország-parancsok": "1527064889552801975",
+  "magyarország-kémkedés": "1527064889552801976"
+ },
+ "Izrael": {
+  "izrael-diplomácia": "1527064889552801978",
+  "izrael-belügyek": "1527064889552801979",
+  "izrael-infók": "1527064889552801980",
+  "izrael-parancsok": "1527064889552801981",
+  "izrael-kémkedés": "1527064889552801982"
+ },
+ "Oroszorszag": {
+  "oroszorszag-diplomácia": "1527064889552801984",
+  "oroszorszag-belügyek": "1527064889716375633",
+  "oroszorszag-infók": "1527064889716375634",
+  "oroszorszag-parancsok": "1527064889716375635",
+  "oroszorszag-kémkedés": "1527064889716375636"
+ },
+ "Kína": {
+  "kína-diplomácia": "1527064889716375638",
+  "kína-belügyek": "1527064889716375639",
+  "kína-infók": "1527064889716375640",
+  "kína-parancsok": "1527064889716375641",
+  "kína-kémkedés": "1527064889716375642"
+ },
+ "Törökország": {
+  "törökország-diplomácia": "1527064889904992389",
+  "törökország-belügyek": "1527064889904992390",
+  "törökország-infók": "1527064889904992391",
+  "törökország-parancsok": "1527064889904992392",
+  "törökország-kémkedés": "1527064889904992393"
+ },
+ "UK": {
+  "uk-diplomácia": "1527064889904992395",
+  "uk-belügyek": "1527064889904992396",
+  "uk-infók": "1527064889904992397",
+  "uk-parancsok": "1527064890097926247",
+  "uk-kémkedés": "1527064890097926248"
+ },
+ "Németország": {
+  "németország-diplomácia": "1527064890097926250",
+  "németország-belügyek": "1527064890097926251",
+  "németország-infók": "1527064890097926252",
+  "németország-parancsok": "1527064890097926253",
+  "németország-kémkedés": "1527064890097926254"
+ },
+ "Japán": {
+  "japán-diplomácia": "1527064890097926256",
+  "japán-belügyek": "1527064890269761607",
+  "japán-infók": "1527064890269761608",
+  "japán-parancsok": "1527064890269761609",
+  "japán-kémkedés": "1527064890269761610"
+ },
+ "Jugoszlávia": {
+  "jugoszlávia-diplomácia": "1527064890269761612",
+  "jugoszlávia-belügyek": "1527064890269761613",
+  "jugoszlávia-infók": "1527064890269761614",
+  "jugoszlávia-parancsok": "1527064890269761615",
+  "jugoszlávia-kémkedés": "1527064890483806338"
+ },
+ "Svédország": {
+  "svédország-diplomácia": "1527064890483806340",
+  "svédország-belügyek": "1527064890483806341",
+  "svédország-infók": "1527064890483806342",
+  "svédország-parancsok": "1527064890483806343",
+  "svédország-kémkedés": "1527064890483806344"
+ },
+ "Irán": {
+  "irán-diplomácia": "1527064890483806346",
+  "irán-belügyek": "1527064890483806347",
+  "irán-infók": "1527064890618019922",
+  "irán-parancsok": "1527064890618019923",
+  "irán-kémkedés": "1527064890618019924"
+ },
+ "Szíria": {
+  "szíria-diplomácia": "1527064890618019926",
+  "szíria-belügyek": "1527064890618019927",
+  "szíria-infók": "1527064890618019928",
+  "szíria-parancsok": "1527064890618019929",
+  "szíria-kémkedés": "1527064890618019930"
+ },
+ "Ausztrália": {
+  "ausztrália-diplomácia": "1527064890899169472",
+  "ausztrália-belügyek": "1527064890899169473",
+  "ausztrália-infók": "1527064890899169474",
+  "ausztrália-parancsok": "1527064890899169475",
+  "ausztrália-kémkedés": "1527064890899169476"
+ },
+ "Mexikó": {
+  "mexikó-diplomácia": "1527064890899169478",
+  "mexikó-belügyek": "1527064890899169479",
+  "mexikó-infók": "1527064890899169480",
+  "mexikó-parancsok": "1527064890899169481",
+  "mexikó-kémkedés": "1527064891112951979"
+ },
+ "Lengyelország": {
+  "lengyelország-diplomácia": "1527064891112951981",
+  "lengyelország-belügyek": "1527064891112951982",
+  "lengyelország-infók": "1527064891112951983",
+  "lengyelország-parancsok": "1527064891112951984",
+  "lengyelország-kémkedés": "1527064891112951985"
+ },
+ "Fehéroroszország": {
+  "fehéroroszország-diplomácia": "1527064891112951987",
+  "fehéroroszország-belügyek": "1527064891112951988",
+  "fehéroroszország-infók": "1527064891251494962",
+  "fehéroroszország-parancsok": "1527064891251494963",
+  "fehéroroszország-kémkedés": "1527064891251494964"
+ },
+ "Olaszország": {
+  "olaszország-diplomácia": "1527064891251494966",
+  "olaszország-belügyek": "1527064891251494967",
+  "olaszország-infók": "1527064891251494968",
+  "olaszország-parancsok": "1527064891251494969",
+  "olaszország-kémkedés": "1527064891251494970"
+ },
+ "Görögország": {
+  "görögország-diplomácia": "1527064891393835179",
+  "görögország-belügyek": "1527064891393835180",
+  "görögország-infók": "1527064891393835181",
+  "görögország-parancsok": "1527064891393835182",
+  "görögország-kémkedés": "1527064891393835183"
+ },
+ "Peru": {
+  "peru-diplomácia": "1527064891393835185",
+  "peru-belügyek": "1527064891393835186",
+  "peru-infók": "1527064891393835187",
+  "peru-parancsok": "1527064891393835188",
+  "peru-kémkedés": "1527064891683246172"
+ }
+}

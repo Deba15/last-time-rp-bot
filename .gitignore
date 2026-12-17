@@ -1,0 +1,20 @@
+# titkok
+.env
+
+# futási adatok, mentések
+*.db
+*.db.bak*
+backups/
+_mentes_*/
+backup_round_*.json
+*.log
+__pycache__/
+*.pyc
+.venv/
+
+# régi fájlváltozatok
+*_elott
+
+# teszt kimenetek
+teszt/futas2/
+teszt/eredmeny*.json

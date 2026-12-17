@@ -1,0 +1,96 @@
+from typing import AsyncGenerator
+from contextlib import asynccontextmanager
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from config import Config
+from database.models import Base
+
+engine = create_async_engine(Config.DATABASE_URL, echo=False)
+SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+
+
+def _migrate_sqlite_columns(sync_conn) -> None:
+    """Safely add new columns to existing SQLite tables without data loss."""
+    result = sync_conn.execute(text("PRAGMA table_info(countries)"))
+    existing_cols = {row[1] for row in result.fetchall()}
+    if not existing_cols:
+        return
+
+    migrations = [
+        ("intel_level", "INTEGER DEFAULT 1"),
+        ("counter_intel_level", "INTEGER DEFAULT 1"),
+        ("construction_used_this_round", "FLOAT DEFAULT 0.0"),
+        ("spy_cooldowns", "JSON DEFAULT '{}'"),
+        ("military_budget_ratio", "FLOAT DEFAULT 0.03"),
+        ("civil_budget_ratio", "FLOAT DEFAULT 0.03"),
+        ("research_budget_ratio", "FLOAT DEFAULT 0.02"),
+        ("infrastructure_budget_ratio", "FLOAT DEFAULT 0.02"),
+        ("education_budget_ratio", "FLOAT DEFAULT 0.03"),
+        ("healthcare_budget_ratio", "FLOAT DEFAULT 0.03"),
+        ("status", "VARCHAR DEFAULT 'active'"),
+        ("occupier_country_id", "INTEGER"),
+        ("exiled_in_country_id", "INTEGER"),
+        ("resistance_strength", "FLOAT DEFAULT 0.0"),
+        ("overlord_id", "INTEGER"),
+        ("subject_type", "VARCHAR"),
+        ("autonomy", "FLOAT DEFAULT 0.0"),
+        ("tribute_rate", "FLOAT DEFAULT 0.0"),
+    ]
+    for col_name, col_def in migrations:
+        if col_name not in existing_cols:
+            sync_conn.execute(text(f"ALTER TABLE countries ADD COLUMN {col_name} {col_def}"))
+
+    prov_cols = {row[1] for row in sync_conn.execute(text("PRAGMA table_info(provinces)")).fetchall()}
+    if prov_cols and "coal" not in prov_cols:
+        sync_conn.execute(text("ALTER TABLE provinces ADD COLUMN coal FLOAT DEFAULT 0.0"))
+
+    sec_tbl = sync_conn.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sectors'")
+    ).first()
+    if sec_tbl:
+        sync_conn.execute(
+            text(
+                """
+                DELETE FROM sectors
+                WHERE id NOT IN (
+                    SELECT MIN(id)
+                    FROM sectors
+                    GROUP BY country_id, name
+                )
+                """
+            )
+        )
+        sync_conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_country_sector ON sectors(country_id, name)"
+            )
+        )
+
+    mon_tbl = sync_conn.execute(
+        text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='monetary_states'")
+    ).first()
+    if mon_tbl:
+        sync_conn.execute(
+            text("UPDATE monetary_states SET auto_monetize_deficit = 0 WHERE money_printed_total = 0")
+        )
+
+
+async def init_db() -> None:
+    """Initialize the database and create tables if they do not exist."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_migrate_sqlite_columns)
+
+
+@asynccontextmanager
+async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    """Provide a transactional scope around a series of operations."""
+    async with SessionLocal() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+        finally:
+            await session.close()
