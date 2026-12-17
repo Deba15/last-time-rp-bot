@@ -6,6 +6,7 @@ import hashlib
 import logging
 import math
 import asyncio
+import time
 from typing import Optional
 from aiohttp import web
 from discord.ext import commands
@@ -13,6 +14,7 @@ from sqlalchemy import select, desc, func, text
 
 from database.engine import get_session, init_db
 from database.models import Country, GameState, Modifier, InternalAffair, RoundLog, Treaty, State
+from utils import country_profile as profile
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,10 @@ COOKIE_NAME = "rp_admin_session"
 
 _ADMIN_WRITE_LOCK = asyncio.Lock()
 _ROUND_CLOSE_LOCK = asyncio.Lock()
+
+BOT_KEY = web.AppKey("bot", commands.Bot)
+_PLAYER_CACHE: dict[int, tuple[float, dict]] = {}
+_PLAYER_LOCK = asyncio.Lock()
 
 ALLOWED_MODIFIER_TYPES = {
     "GROWTH",
@@ -432,7 +438,7 @@ def _map_json(name: str) -> str:
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
     public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas")
-    if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/")):
+    if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/", "/api/player/")):
         return await handler(request)
     if not _is_authenticated(request):
         raise web.HTTPFound("/login")
@@ -505,6 +511,47 @@ async def handle_api_states(request: web.Request) -> web.Response:
     async with get_session() as session:
         states_data = await _collect_states_payload(session)
         return web.json_response({"states": states_data})
+
+
+async def _player_info(request: web.Request) -> dict:
+    """Az ország játékosának neve és profilképe Discordról, gyorsítótárazva."""
+    tag = request.match_info["tag"].upper()
+    async with get_session() as session:
+        uid = await session.scalar(select(Country.discord_user_id).where(Country.tag == tag))
+    if uid is None:
+        raise web.HTTPNotFound()
+
+    async with _PLAYER_LOCK:
+        cached = _PLAYER_CACHE.get(uid)
+        if cached and cached[0] > time.monotonic():
+            return cached[1]
+        info, ttl = {"name": None, "image": None, "type": None}, 60
+        bot = request.app.get(BOT_KEY)
+        if bot is not None:
+            try:
+                user = bot.get_user(uid) or await asyncio.wait_for(bot.fetch_user(uid), 10)
+                info["name"], ttl = user.display_name, 1800
+                asset = user.display_avatar.with_size(128).with_static_format("png")
+                info["image"] = await asyncio.wait_for(asset.read(), 10)
+                info["type"] = "image/gif" if info["image"][:3] == b"GIF" else "image/png"
+            except Exception as exc:  # a panel profilkép nélkül is használható
+                logger.warning("Nem sikerült lekérni a játékos profilját (%s): %s", tag, exc)
+                ttl = 60
+        _PLAYER_CACHE[uid] = (time.monotonic() + ttl, info)
+        return info
+
+
+async def handle_player(request: web.Request) -> web.Response:
+    info = await _player_info(request)
+    return web.json_response({"name": info["name"], "avatar": info["image"] is not None})
+
+
+async def handle_player_avatar(request: web.Request) -> web.Response:
+    # saját címről szolgáljuk ki, mert a Discord kép-linkje tartalmazná a játékos azonosítóját
+    info = await _player_info(request)
+    if info["image"] is None:
+        raise web.HTTPNotFound()
+    return web.Response(body=info["image"], content_type=info["type"], headers={"Cache-Control": "public, max-age=900"})
 
 
 async def handle_state_transfer(request: web.Request) -> web.Response:
@@ -710,6 +757,9 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         admin_th = "<th>Discord ID</th><th>Művelet</th>" if is_admin else ""
         colspan = 13 if is_admin else 11
 
+        countries_json = json.dumps(
+            {c.tag: profile.country_payload(c, pol_map.get(c.id, {}).get("party")) for c in all_countries}, ensure_ascii=False
+        ).replace("</", "<\\/")
         states_json = json.dumps(states_payload, ensure_ascii=False).replace("</", "<\\/")
 
         body = f"""
@@ -728,6 +778,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             </div>
             <select id="mapColorMode" aria-label="Térképmód" onchange="drawMap()" style="max-width:210px;">
               <option value="owner">Politikai térkép</option>
+              <option value="players">Foglalt és szabad országok</option>
               <option value="subject">Alárendeltség</option>
               <option value="occupation">Megszállások</option>
               <option value="resources">Nyersanyagok</option>
@@ -751,7 +802,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             <div id="mapTooltip"></div>
           </div>
           <div id="selectedStateBar">
-            <span class="muted">Kattints egy régióra a részletekért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
+            <span class="muted">Kattints egy országra az adatlapjáért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
           </div>
         </div>
 
@@ -833,9 +884,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           </div>
         </div>
 
+        <style>{profile.PANEL_CSS}</style>
+        {profile.PANEL_HTML}
         <script>
         const IS_ADMIN = {'true' if is_admin else 'false'};
         const ALL_STATES = {states_json};
+        const COUNTRIES = {countries_json};
+        const PROFILE = {profile.catalog_json()};
         const TRANSFER_OPTIONS_HTML = {json.dumps(''.join(transfer_country_opts))};
         const CONT_NAMES = {{1:'Európa',2:'Észak-Amerika',3:'Dél-Amerika',4:'Óceánia',5:'Afrika',6:'Ázsia',7:'Közel-Kelet'}};
         const TERR_NAMES = {json.dumps(TERRAIN_LABELS_HU, ensure_ascii=False)};
@@ -943,6 +998,12 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           }}
           const own = toRgb(tagColor(st.tag));
           const WHITE = [255, 255, 255];
+          if (mode === 'players') {{
+            // foglalt: saját szín; foglalt ország alattvalója: az úr világosabb színe; szabad: csíkos papírszín
+            if ((COUNTRIES[st.tag] || {{}}).player) return [own, null];
+            if (st.lord && (COUNTRIES[st.lord] || {{}}).player) return [mix(toRgb(tagColor(st.lord)), WHITE, 0.5), null];
+            return [[226, 218, 196], [190, 180, 156]];
+          }}
           if (mode === 'subject') {{
             // HOI4 diplomáciai nézet: az úr színe a teljes tömbön, a gyarmat világosabb, a báb csíkos
             if (st.lord) {{
@@ -982,6 +1043,20 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             lg.innerHTML = keys.map(k => {{ const [n, c] = groupInfo(k, mode); return `<span>${{sw(c)}}${{n}} (${{(pop[k] / 1e6).toFixed(1)}} M)</span>`; }}).join('')
               + (more ? `<span>és további ${{more}} nép a térképen.</span>` : '')
               + '<span>Minden régió a legnagyobb csoportja színét kapja (1921-es becslés).</span>';
+            lg.style.display = 'flex';
+            return;
+          }}
+          if (mode === 'players') {{
+            const onMap = new Map(ALL_STATES.filter(s => COUNTRIES[s.tag]).map(s => [s.tag, s]));
+            let taken = 0, subject = 0;
+            for (const [t, s] of onMap) {{
+              if (COUNTRIES[t].player) taken++;
+              else if (s.lord && COUNTRIES[s.lord].player) subject++;
+            }}
+            const box = bg => `<span style="display:inline-block;width:12px;height:12px;vertical-align:-2px;margin-right:4px;background:${{bg}};border:1px solid #555"></span>`;
+            lg.innerHTML = `<span>${{box('#8a2b24')}}Foglalt, saját színnel: ${{taken}}</span>`
+              + `<span>${{box('#c59591')}}Foglalt ország alattvalója, világosabb színnel: ${{subject}}</span>`
+              + `<span>${{box('repeating-linear-gradient(135deg,#e2dac4 0 3px,#beb49c 3px 5px)')}}Szabad: ${{onMap.size - taken - subject}}</span>`;
             lg.style.display = 'flex';
             return;
           }}
@@ -1099,11 +1174,25 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               clusters.push({{ n, x: mx, y: my, ang, len: 3.2 * Math.sqrt(tr + det), thick: 2.6 * Math.sqrt(Math.max(1, tr - det)) }});
             }}
             clusters.sort((a, b) => b.n - a.n);
-            const cn = list[0].cname;
+            const cn = (COUNTRIES[tag] || {{}}).official || list[0].cname;
             const name = ((mode === 'ethnic' || mode === 'religion') ? groupInfo(tag, mode)[0]
               : (!cn || cn === tag) ? (HOI4_NAMES[tag] || tag) : cn).toUpperCase();
-            clusters.forEach((c, k) => {{ if (k === 0 || c.n > clusters[0].n * 0.3) mapLabels.push({{ ...c, text: name }}); }});
+            const lines = splitLabel(name);
+            clusters.forEach((c, k) => {{ if (k === 0 || c.n > clusters[0].n * 0.3) mapLabels.push({{ ...c, text: name, lines }}); }});
           }}
+        }}
+
+        // hosszú hivatalos név két, nagyjából egyforma sorra bontva
+        function splitLabel(name) {{
+          if (name.length < 14 || !name.includes(' ')) return null;
+          const words = name.split(' ');
+          let best = null;
+          for (let i = 1; i < words.length; i++) {{
+            const pair = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+            const len = Math.max(pair[0].length, pair[1].length);
+            if (!best || len < best.len) best = {{ len, pair }};
+          }}
+          return best.pair;
         }}
 
         function drawLabels(ctx) {{
@@ -1113,7 +1202,12 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             ctx.font = `bold 20px "Cormorant Garamond", Georgia, serif`;
             if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
             const w20 = ctx.measureText(lb.text).width;
-            let size = Math.min(20 * (L * 0.85) / w20, T * 0.75, 72);
+            let size = Math.min(20 * (L * 0.85) / w20, T * 0.75, 72), lines = [lb.text];
+            if (lb.lines) {{
+              const w2 = Math.max(...lb.lines.map(t => ctx.measureText(t).width));
+              const size2 = Math.min(20 * (L * 0.85) / w2, T * 0.42, 72);
+              if (size2 > size) {{ size = size2; lines = lb.lines; }}
+            }}
             if (size < 7.5) continue;
             for (const off of [-MAP_W, 0, MAP_W]) {{
               const sx = (lb.x + off - view.x) * view.s, sy = (lb.y - view.y) * view.s;
@@ -1123,7 +1217,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               ctx.font = `bold ${{size.toFixed(1)}}px "Cormorant Garamond", Georgia, serif`;
               if ('letterSpacing' in ctx) ctx.letterSpacing = `${{(size * 0.12).toFixed(1)}}px`;
               ctx.fillStyle = 'rgba(15, 12, 8, 0.62)';
-              ctx.fillText(lb.text, 0, 0);
+              lines.forEach((t, i) => ctx.fillText(t, 0, (i - (lines.length - 1) / 2) * size * 0.95));
               ctx.restore();
             }}
           }}
@@ -1213,31 +1307,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           selectedStateId = st.id;
           highlightedTag = st.tag;
           drawMap();
-          const bar = document.getElementById('selectedStateBar');
-          const occTxt = st.occ
-            ? ` | <span class="badge badge-war">Megszállva: ${{st.occ.tag}} (${{st.occ.progress}}%)</span>`
-            : '';
-          const adminForm = IS_ADMIN ? `
-            <form method="post" action="/state/transfer" style="display:flex;gap:6px;align-items:center;margin:0;">
-              <input type="hidden" name="state_id" value="${{st.id}}">
-              <select name="target_tag" style="width:auto;padding:4px 8px;">${{TRANSFER_OPTIONS_HTML}}</select>
-              <button type="submit" class="btn btn-sm">Átadás</button>
-            </form>` : '';
+          openCountryPanel(st);
+        }}
 
-          bar.innerHTML = `
-            <div>
-              <span class="swatch" style="background:${{tagColor(st.tag)}}"></span>
-              <strong>${{st.n}}</strong> <code>(${{st.k}} • #${{st.hid}})</code> —
-              Tulajdonos: <strong style="color:var(--accent)">${{st.tag}} (${{st.cname}})</strong>${{occTxt}}
-              <br><small style="color:var(--muted)">
-                Kontinens: ${{CONT_NAMES[st.cont] || st.cont}} | Lakosság: ${{(st.pop/1e6).toFixed(2)}} M |
-                Fejlettség: ${{st.dev}} | Infra: ${{st.inf}} | Nyersanyag: ${{formatRes(st.res)}}
-              </small>
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <button type="button" class="btn btn-sm btn-ghost" onclick="focusCountryStates('${{st.tag}}')">Összes ${{st.tag}} régió ↓</button>
-              ${{adminForm}}
-            </div>`;
+        function clearSelection() {{
+          selectedStateId = null;
+          highlightedTag = null;
+          drawMap();
         }}
 
         function focusCountryStates(tag) {{
@@ -1280,11 +1356,16 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           }}
           const st = stateAt(mx, my);
           if (!st) {{ tooltip.style.display = 'none'; return; }}
+          const cInfo = COUNTRIES[st.tag];
+          const playLine = !cInfo ? '' : cInfo.player ? '<div style="color:var(--red);font-weight:600;">Foglalt ország</div>'
+            : st.lord && COUNTRIES[st.lord].player ? '<div style="color:var(--amber);font-weight:600;">Foglalt ország alattvalója</div>'
+            : '<div style="color:var(--green);font-weight:600;">Szabad ország</div>';
           const occLine = st.occ ? `<div style="color:var(--red);font-weight:600;">Megszálló: ${{st.occ.tag}} (${{st.occ.progress}}%)</div>` : '';
           tooltip.innerHTML = `
             <div style="font-weight:800;">${{st.n}} <span style="color:var(--muted)">(${{st.k}})</span></div>
             <div>Tulajdonos: <strong style="color:var(--accent)">${{st.tag}} (${{st.cname}})</strong></div>
             ${{st.lord ? `<div>${{st.lordn}} (${{st.lord}}) ${{SUB_LABEL[st.sub] || 'alattvalója'}}</div>` : ''}}
+            ${{playLine}}
             ${{occLine}}
             ${{ETHNO_S[st.hid] ? `<div>Etnikum: <strong>${{groupInfo(ETHNO_S[st.hid][0], 'ethnic')[0]}}</strong> • Vallás: <strong>${{groupInfo(ETHNO_S[st.hid][1], 'religion')[0]}}</strong></div>` : ''}}
             <div style="color:var(--muted);font-size:0.78rem;">${{CONT_NAMES[st.cont] || ''}} • ${{(st.pop / 1e6).toFixed(2)}} M fő • ${{formatRes(st.res)}}</div>
@@ -1385,6 +1466,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           }}
         }}
 
+        {profile.PANEL_JS}
         window.addEventListener('resize', render);
         initMap();
         renderStatesTable(1);
@@ -1467,6 +1549,8 @@ async def handle_country_edit(request: web.Request) -> web.Response:
                         c_edit.government_type = str(data.get("government_type", c_edit.government_type)).strip()[:40]
                         c_edit.economic_system = str(data.get("economic_system", c_edit.economic_system)).strip()[:40]
 
+                        profile.apply_profile_form(c_edit, data)
+
                         c_edit.gdp = _parse_finite_float(data.get("gdp"), c_edit.gdp or 0.0, min_val=0.0, max_val=1e16)
                         c_edit.treasury = _parse_finite_float(
                             data.get("treasury"), c_edit.treasury or 0.0, min_val=-1e16, max_val=1e16
@@ -1538,6 +1622,20 @@ async def handle_country_edit(request: web.Request) -> web.Response:
                                 text("UPDATE political_profiles SET political_power = :pp WHERE country_id = :cid"),
                                 {"pp": pp_val, "cid": c_edit.id},
                             )
+                        if "ruling_party" in data and await _table_exists(write_session, "political_profiles"):
+                            party_args = {"party": str(data["ruling_party"]).strip()[:80] or "Nemzeti Kormány", "cid": c_edit.id}
+                            updated = await write_session.execute(
+                                text("UPDATE political_profiles SET ruling_party = :party WHERE country_id = :cid"), party_args
+                            )
+                            if updated.rowcount == 0:  # még nem futott kör, nincs politikai profilja
+                                await write_session.execute(
+                                    text("""
+                                        INSERT INTO political_profiles
+                                            (country_id, political_power, ruling_party, opposition_strength, last_emergency_round)
+                                        VALUES (:cid, 50.0, :party, 0.2, -10)
+                                    """),
+                                    party_args,
+                                )
                     except (ValueError, TypeError):
                         raise web.HTTPFound(f"/country/{tag}?msg=Hibas+bemeneti+adat")
 
@@ -1555,16 +1653,17 @@ async def handle_country_edit(request: web.Request) -> web.Response:
             )
         ).all()
 
-        pp_field = ""
+        pp_field = party_field = ""
         if await _table_exists(session, "political_profiles"):
             row = (
                 await session.execute(
-                    text("SELECT political_power FROM political_profiles WHERE country_id = :cid"),
+                    text("SELECT political_power, ruling_party FROM political_profiles WHERE country_id = :cid"),
                     {"cid": country.id},
                 )
             ).first()
             if row is not None:
                 pp_field = f'<div><label>Politikai erő (PP)</label><input type="number" step="0.5" name="political_power" value="{float(row[0]):.1f}"></div>'
+            party_field = f'<div><label>Kormánypárt</label><input type="text" name="ruling_party" form="countryForm" maxlength="80" value="{_esc(row[1] if row else '')}"></div>'
 
         mod_rows = []
         for m in mods:
@@ -1615,6 +1714,22 @@ async def handle_country_edit(request: web.Request) -> web.Response:
           </div>
           <p style="color:var(--muted);margin-bottom:0;">A mentés gomb a fenti űrlapon menti ezt is. 100-as autonómiánál az alattvaló békésen kiválhat.</p>
         </div>"""
+        profile_card = f"""
+        <div class="card">
+          <h3 style="margin-top:0;">Adatlap a térképen</h3>
+          <div class="form-grid">
+            <div><label>Hivatalos név (a térképen)</label><input type="text" name="official_name" form="countryForm" maxlength="120" value="{_esc(country.official_name)}" placeholder="pl. Magyar Királyság"></div>
+            <div><label>Vezető neve</label><input type="text" name="leader_name" form="countryForm" maxlength="80" value="{_esc(country.leader_name)}"></div>
+            <div><label>Vezető címe</label><input type="text" name="leader_title" form="countryForm" maxlength="80" value="{_esc(country.leader_title)}" placeholder="pl. Kormányzó"></div>
+            <div><label>Vezető képe (https link)</label><input type="url" name="leader_image" form="countryForm" maxlength="500" pattern="https://.*" value="{_esc(country.leader_image)}"></div>
+            <div><label>Ideológia</label><select name="ideology" form="countryForm">{profile.options_html(profile.IDEOLOGIES, country.ideology, "A játékbeli rendszer szerint")}</select></div>
+            {party_field}
+            <div><label>Államforma</label><select name="state_form" form="countryForm">{profile.options_html(profile.STATE_FORMS, country.state_form, "Nincs megadva")}</select></div>
+            <div><label>Államvallás</label><select name="state_religion" form="countryForm">{profile.options_html(profile.RELIGIONS, country.state_religion, "Nincs megadva")}</select></div>
+          </div>
+          <p style="color:var(--muted);margin-bottom:10px;">Ezek csak a megjelenítést változtatják, a szimulációt nem.</p>
+          <button class="btn" type="submit" form="countryForm">Adatlap mentése</button>
+        </div>"""
         body = f"""
         <div style="margin-bottom:12px;"><a href="/" style="color:var(--accent);text-decoration:none;">← Vissza az országlistához és térképhez</a></div>
         <div class="card">
@@ -1623,8 +1738,8 @@ async def handle_country_edit(request: web.Request) -> web.Response:
             <div class="form-grid">
               <div><label>Ország neve</label><input type="text" name="name" value="{_esc(country.name)}"></div>
               <div><label>Játékos Discord ID</label><input type="text" name="discord_user_id" value="{_esc(country.discord_user_id or '')}" placeholder="Üres = NPC"></div>
-              <div><label>Államforma</label><input type="text" name="government_type" value="{_esc(country.government_type)}"></div>
-              <div><label>Gazdasági rendszer</label><input type="text" name="economic_system" value="{_esc(country.economic_system)}"></div>
+              <div><label>Játékbeli rendszer (bónuszokhoz)</label><select name="government_type">{profile.options_html(profile.GAME_SYSTEMS, country.government_type)}</select></div>
+              <div><label>Gazdasági rendszer</label><select name="economic_system">{profile.options_html(profile.ECONOMIES, country.economic_system)}</select></div>
 
               <div><label>GDP ($)</label><input type="number" step="any" name="gdp" value="{country.gdp or 0}"></div>
               <div><label>Kincstár ($)</label><input type="number" step="any" name="treasury" value="{country.treasury or 0}"></div>
@@ -1651,6 +1766,8 @@ async def handle_country_edit(request: web.Request) -> web.Response:
             </div>
           </form>
         </div>
+
+        {profile_card}
 
         {subject_card}
 
@@ -2006,11 +2123,15 @@ async def handle_affair_status(request: web.Request) -> web.Response:
     raise web.HTTPFound("/affairs?msg=Ugy+statusza+frissitve")
 
 
-def create_web_app() -> web.Application:
+def create_web_app(bot: Optional[commands.Bot] = None) -> web.Application:
     app = web.Application(middlewares=[auth_middleware])
+    if bot is not None:
+        app[BOT_KEY] = bot
     app.router.add_get("/health", handle_health)
     app.router.add_get("/api/state", handle_api_state)
     app.router.add_get("/api/states", handle_api_states)
+    app.router.add_get("/api/player/{tag}", handle_player)
+    app.router.add_get("/api/player/{tag}/avatar", handle_player_avatar)
     app.router.add_get("/login", handle_login)
     app.router.add_post("/login", handle_login)
     app.router.add_get("/", handle_dashboard)
@@ -2041,7 +2162,7 @@ class WebAdminCog(commands.Cog):
         self.runner: Optional[web.AppRunner] = None
 
     async def cog_load(self) -> None:
-        app = create_web_app()
+        app = create_web_app(self.bot)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, WEB_HOST, WEB_PORT)

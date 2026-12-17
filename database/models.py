@@ -41,6 +41,14 @@ class Country(Base):
     subject_type: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     autonomy: Mapped[float] = mapped_column(Float, default=0.0)  # 0–100, 100-nál kiválhat
     tribute_rate: Mapped[float] = mapped_column(Float, default=0.0)  # a bevétel ennyi része megy az úrnak
+    # országpanel (térkép): csak megjelenítés, kulcsok a utils/country_profile.py-ban
+    official_name: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    leader_name: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    leader_title: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    leader_image: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    state_form: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    ideology: Mapped[Optional[str]] = mapped_column(String, nullable=True)  # üres: government_type szerint
+    state_religion: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tag: Mapped[str] = mapped_column(String, unique=True, index=True)
     name: Mapped[str] = mapped_column(String)
