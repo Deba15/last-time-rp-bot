@@ -118,6 +118,9 @@ TECH_TREE = {k: {"name": v["name"], "short": v["short"], "levels": {}} for k, v 
 MAX_TECH_LEVEL = 8
 
 WEB_PATH = "/kutatas"
+# Egy évnyi kutatás szorzója. 1 kör = 1 év mellett egy középhatalom kb. 200 RP-t termel évente,
+# így 1921–1949 között nagyjából 50–70 technológiát fejleszt ki a 173-ból.
+RP_PER_YEAR = 5.0
 
 
 # =====================================================================
@@ -156,7 +159,7 @@ def get_max_research_slots(country: Country) -> int:
 
 
 async def calculate_daily_rp(session: AsyncSession, country: Country, profile: Optional[ResearchProfile] = None) -> float:
-    """Körönkénti kutatási pont (RP)."""
+    """Körönkénti kutatási pont (RP): éves termelés × a kör hossza években (game_years_per_round)."""
     tech_base = 18.0 + ((country.technology_level or 1.0) * 4.5)
     infra_bonus = (country.infrastructure_level or 1.0) * 2.0
     budget_mult = 1.0
@@ -174,7 +177,10 @@ async def calculate_daily_rp(session: AsyncSession, country: Country, profile: O
     fx = sum_effects(await researched_set(session, country.id))
     science_mult = 1.0 + fx.get("rp", 0.0)
     stab_mult = 0.75 + ((country.stability or 0.5) * 0.5)
-    return round((tech_base + infra_bonus) * budget_mult * mod_mult * stab_mult * science_mult, 1)
+    gs = await session.scalar(select(GameState).limit(1))
+    years = float(gs.game_years_per_round or 1.0) if gs else 1.0
+    yearly = (tech_base + infra_bonus) * budget_mult * mod_mult * stab_mult * science_mult * RP_PER_YEAR
+    return round(yearly * years, 1)
 
 
 async def get_research_bonuses(session: AsyncSession, country_id: int) -> Dict[str, Any]:
