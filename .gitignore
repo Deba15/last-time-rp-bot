@@ -19,5 +19,3 @@ __pycache__/
 teszt/futas2/
 teszt/eredmeny*.json
 
-# HOI4-grafika, helyben generálva: tools/tech_ikonok.py
-data/tech_icons/
