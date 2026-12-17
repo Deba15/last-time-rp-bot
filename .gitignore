@@ -19,3 +19,6 @@ __pycache__/
 teszt/futas2/
 teszt/eredmeny*.json
 
+
+# generált exportok
+export/

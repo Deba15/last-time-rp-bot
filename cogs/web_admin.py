@@ -109,6 +109,12 @@ def _esc(val) -> str:
     return html.escape(str(val if val is not None else ""))
 
 
+def _hu_key(text: str) -> str:
+    """Rendezőkulcs: az ékezetes betű az alapbetűje mellé kerül (Dánia a Dominikai Köztársaság elé)."""
+    import unicodedata
+    return "".join(ch for ch in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(ch))
+
+
 def _fmt_money(val: Optional[float], sym: str = "$") -> str:
     if val is None:
         return f"{sym}0"
@@ -374,6 +380,7 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     .log-item {{ padding: 8px 0; border-bottom: 1px dotted var(--border-strong); font-size: 0.9rem; }}
     .log-item:last-child {{ border-bottom: none; }}
     .muted {{ color: var(--muted); }}
+    th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
     .map-wrap {{ position: relative; background: #2c4f66; border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 3px; margin: 4px; overflow: hidden; }}
     #worldMap {{ display: block; width: 100%; aspect-ratio: 5632 / 1800; height: auto; max-height: 80vh; min-height: 380px; cursor: grab; }}
     #worldMap:active {{ cursor: grabbing; }}
@@ -461,16 +468,11 @@ async def handle_login(request: web.Request) -> web.Response:
         error = "Hibás admin jelszó!"
 
     err_html = f'<p style="color:#ef4444;font-weight:600;">{_esc(error)}</p>' if error else ""
-    warn_default = (
-        '<p style="color:var(--amber);font-weight:500;font-size:0.88rem;">Alapértelmezett jelszó aktív! Éles szerveren állítsd be a <code>WEB_ADMIN_PASSWORD</code> változót a <code>.env</code> fájlban.</p>'
-        if WEB_PASSWORD == "rpadmin2026" else ""
-    )
     html_body = f"""
     <div class="card" style="max-width:420px;margin:60px auto;border-bottom:1px solid var(--ink);">
       <h2 style="margin-top:0;">Játékvezetői belépés</h2>
       <p style="color:var(--muted);font-size:0.88rem;">A térképet bárki megnézheti. Országot szerkeszteni, régiót átadni és kört zárni csak a játékvezető tud.</p>
       {err_html}
-      {warn_default}
       <form method="post" action="/login">
         <label>Jelszó</label>
         <input type="password" name="password" autofocus required>
@@ -695,19 +697,19 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                 </tr>""")
 
         toggle_link = (
-            '<a class="btn btn-sm" href="/?active=0">Összes ország mutatása (90)</a>'
+            f'<a class="btn btn-sm" href="/?active=0">Összes ország mutatása ({total_countries})</a>'
             if only_active else
             '<a class="btn btn-sm" href="/?active=1">Csak aktív országok</a>'
         )
 
         # Ország-opciók a State szűrőhöz és admin átadáshoz
-        owner_filter_opts = ['<option value="">Összes tulajdonos (mind a 90 ország)</option>', '<option value="NINCS">Gazdátlan területek</option>']
+        owner_filter_opts = ['<option value="">Minden ország</option>', '<option value="NINCS">Gazdátlan területek</option>']
         transfer_country_opts = ['<option value="NINCS">— Gazdátlan —</option>']
-        for c in sorted(all_countries, key=lambda x: x.tag):
+        for c in sorted(all_countries, key=lambda x: _hu_key(x.name or x.tag)):
             cnt = state_count_by_cid.get(c.id, 0)
-            owner_filter_opts.append(
-                f'<option value="{_esc(c.tag)}">{_esc(c.tag)} — {_esc(c.name)} ({cnt} state)</option>'
-            )
+            if cnt:
+                owner_filter_opts.append(f'<option value="{_esc(c.tag)}">{_esc(c.name)} ({cnt})</option>')
+        for c in sorted(all_countries, key=lambda x: x.tag):
             transfer_country_opts.append(
                 f'<option value="{_esc(c.tag)}">{_esc(c.tag)} — {_esc(c.name)}</option>'
             )
@@ -715,6 +717,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         admin_panel_html = ""
         if is_admin:
             admin_panel_html = f"""
+            {'<div class="flash" style="border-left-color:var(--amber);background:#f3e6c8;color:#5a3f0f">A webes jelszó még az alapértelmezett. Állíts be sajátot a <code>.env</code> fájlban (<code>WEB_ADMIN_PASSWORD</code>), mielőtt a weboldal kívülről is elérhető lesz.</div>' if WEB_PASSWORD == "rpadmin2026" else ''}
             <div class="card">
               <h3 style="margin-top:0;">Játékállapot és körök</h3>
               <form method="post" action="/gamestate/update" class="form-grid" style="align-items:end;">
@@ -746,14 +749,15 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         )
 
         occupied_count = sum(1 for s in states_payload if s["occ"])
-        dateline_html = (
-            f'<div class="dateline"><span>Az év <b>{game_year:.0f}</b>, <b>{cur_round}.</b> kör</span>'
-            f'<span>Korszak: <b>{_esc(era_name)}</b></span>'
-            f'<span><b>{active_count}</b> játékos ország a <b>{total_countries}</b>-ból</span>'
-            f'<span><b>{len(states_payload)}</b> régió, ebből <b>{occupied_count}</b> megszállva</span>'
-            f'<span><b>{len(treaties)}</b> szerződés</span>'
-            f'<a href="/affairs">{pending_affairs} függő ügy</a></div>'
-        )
+        dl = [f'<span><b>{game_year:.0f}</b>, {cur_round}. kör</span>',
+              f'<span><b>{total_countries}</b> ország' + (f', ebből <b>{active_count}</b> játékosé' if active_count else '') + '</span>',
+              f'<span><b>{len(states_payload)}</b> régió' + (f', <b>{occupied_count}</b> megszállva' if occupied_count else '') + '</span>']
+        if treaties:
+            dl.append(f'<span><b>{len(treaties)}</b> érvényes szerződés</span>')
+        if pending_affairs:
+            dl.append(f'<a href="/affairs"><b>{pending_affairs}</b> ügy vár döntésre</a>')
+        dateline_html = '<div class="dateline">' + "".join(dl) + '</div>'
+
         admin_th = "<th>Discord ID</th><th>Művelet</th>" if is_admin else ""
         colspan = 13 if is_admin else 11
 
@@ -787,13 +791,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             </select>
             <select id="resFilter" aria-label="Nyersanyag" onchange="drawMap()" style="max-width:170px;display:none;">
               <option value="all">Minden nyersanyag</option>
-              <option value="steel">🔩 Acél</option>
-              <option value="oil">🛢️ Olaj</option>
-              <option value="aluminium">🪙 Alumínium</option>
-              <option value="rubber">🌳 Gumi</option>
-              <option value="tungsten">⚙️ Volfrám</option>
-              <option value="chromium">🛡️ Króm</option>
-              <option value="coal">⛏️ Szén</option>
+              <option value="steel">Acél</option>
+              <option value="oil">Olaj</option>
+              <option value="aluminium">Alumínium</option>
+              <option value="rubber">Gumi</option>
+              <option value="tungsten">Volfrám</option>
+              <option value="chromium">Króm</option>
+              <option value="coal">Szén</option>
             </select>
           </div>
           <div id="resLegend" style="display:none;flex-wrap:wrap;gap:12px;margin:0 0 8px;font-size:0.82rem;color:var(--muted);"></div>
@@ -809,7 +813,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         <div class="card" id="states-section">
           <div class="toolbar">
             <h3 style="margin:0;margin-right:auto;">Régiók <span class="count"><span id="stateMatchCount">{len(states_payload)}</span> találat</span></h3>
-            <input type="text" id="stateSearch" aria-label="Régió keresése" placeholder="Régiónév, azonosító vagy országkód" oninput="renderStatesTable(1)">
+            <input type="text" id="stateSearch" aria-label="Régió keresése" placeholder="Régió vagy ország neve" oninput="renderStatesTable(1)">
             <select id="stateOwnerFilter" onchange="renderStatesTable(1)">
               {''.join(owner_filter_opts)}
             </select>
@@ -829,13 +833,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             <table>
               <thead>
                 <tr>
-                  <th>HOI4 ID / Kulcs</th>
-                  <th>Régió neve</th>
+                  <th>Régió</th>
                   <th>Tulajdonos</th>
-                  <th>Kontinens &amp; Terep</th>
-                  <th>Lakosság</th>
-                  <th>Fejlettség / Infra</th>
-                  <th>Nyersanyagok</th>
+                  <th>Hol</th>
+                  <th class="num">Lakosság</th>
+                  <th class="num">Fejlettség</th>
+                  <th class="num">Infrastruktúra</th>
+                  <th>Nyersanyag</th>
                   {'<th>Átadás (admin)</th>' if is_admin else ''}
                 </tr>
               </thead>
@@ -1025,8 +1029,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         const RES_KEYS = ['steel', 'oil', 'aluminium', 'rubber', 'tungsten', 'chromium', 'coal'];
         const RES_COLORS = {{steel: '#8fa3b8', oil: '#1f1f1f', aluminium: '#d9d9d9', rubber: '#3fa34d',
                              tungsten: '#9b59b6', chromium: '#e67e22', coal: '#c0702a'}};
-        const RES_LABELS = {{steel: '🔩 Acél', oil: '🛢️ Olaj', aluminium: '🪙 Alumínium', rubber: '🌳 Gumi',
-                             tungsten: '⚙️ Volfrám', chromium: '🛡️ Króm', coal: '⛏️ Szén'}};
+        const RES_LABELS = {{steel: 'Acél', oil: 'Olaj', aluminium: 'Alumínium', rubber: 'Gumi',
+                             tungsten: 'Volfrám', chromium: 'Króm', coal: 'Szén'}};
         const RES_MAX = {{}};
         function updateResUi(mode) {{
           const on = mode === 'resources';
@@ -1072,7 +1076,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             const keys = Object.keys(subs).sort((a, b) => subs[b].pop - subs[a].pop);
             const sw = c => `<span style="display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px;background:${{c}};border:1px solid #555"></span>`;
             const nm = t => {{ const s = ALL_STATES.find(x => x.tag === t); return s && s.cname !== t ? s.cname : (HOI4_NAMES[t] || t); }};
-            lg.innerHTML = keys.map(k => `<span>${{sw(tagColor(k))}}${{nm(k)}}: ${{subs[k].n}} alattvaló, ${{(subs[k].pop / 1e6).toFixed(1)}} M fő</span>`).join('')
+            lg.innerHTML = keys.map(k => `<span>${{sw(tagColor(k))}}${{nm(k)}}: ${{subs[k].n}} alattvaló, ${{fmtPop(subs[k].pop)}} lakos</span>`).join('')
               + '<span>Világos: gyarmat. Csíkos: báb. Szürke: független ország alattvalók nélkül.</span>';
             lg.style.display = 'flex';
             return;
@@ -1291,16 +1295,16 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           render();
         }}
 
+        const RES_HU = [['steel', 'acél'], ['oil', 'olaj'], ['coal', 'szén'], ['aluminium', 'alumínium'],
+                        ['tungsten', 'volfrám'], ['chromium', 'króm'], ['rubber', 'gumi']];
+        function fmtNum(v) {{ return Number(v).toLocaleString('hu-HU', {{ maximumFractionDigits: 1 }}); }}
+        function fmtPop(p) {{
+          if (p >= 1e6) return (p / 1e6).toLocaleString('hu-HU', {{ maximumFractionDigits: 2 }}) + ' millió';
+          return Math.round(p / 1e3).toLocaleString('hu-HU') + ' ezer';
+        }}
         function formatRes(res) {{
-          const parts = [];
-          if (res.steel > 0) parts.push(`🔩${{res.steel}}`);
-          if (res.oil > 0) parts.push(`🛢️${{res.oil}}`);
-          if (res.aluminium > 0) parts.push(`🪶${{res.aluminium}}`);
-          if (res.tungsten > 0) parts.push(`⚙️${{res.tungsten}}`);
-          if (res.chromium > 0) parts.push(`🛡️${{res.chromium}}`);
-          if (res.rubber > 0) parts.push(`🌳${{res.rubber}}`);
-          if (res.coal > 0) parts.push(`⛏️${{res.coal}}`);
-          return parts.length ? parts.join(' ') : '<span style="color:var(--muted)">—</span>';
+          const parts = RES_HU.filter(([k]) => res[k] > 0).map(([k, n]) => `${{n}} ${{fmtNum(res[k])}}`);
+          return parts.length ? parts.join(', ') : '<span class="muted">nincs</span>';
         }}
 
         function selectState(st) {{
@@ -1362,13 +1366,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             : '<div style="color:var(--green);font-weight:600;">Szabad ország</div>';
           const occLine = st.occ ? `<div style="color:var(--red);font-weight:600;">Megszálló: ${{st.occ.tag}} (${{st.occ.progress}}%)</div>` : '';
           tooltip.innerHTML = `
-            <div style="font-weight:800;">${{st.n}} <span style="color:var(--muted)">(${{st.k}})</span></div>
-            <div>Tulajdonos: <strong style="color:var(--accent)">${{st.tag}} (${{st.cname}})</strong></div>
+            <div style="font-weight:700;font-size:0.95rem;">${{st.n}}</div>
+            <div><strong style="color:var(--accent)">${{st.cname}}</strong></div>
             ${{st.lord ? `<div>${{st.lordn}} (${{st.lord}}) ${{SUB_LABEL[st.sub] || 'alattvalója'}}</div>` : ''}}
             ${{playLine}}
             ${{occLine}}
             ${{ETHNO_S[st.hid] ? `<div>Etnikum: <strong>${{groupInfo(ETHNO_S[st.hid][0], 'ethnic')[0]}}</strong> • Vallás: <strong>${{groupInfo(ETHNO_S[st.hid][1], 'religion')[0]}}</strong></div>` : ''}}
-            <div style="color:var(--muted);font-size:0.78rem;">${{CONT_NAMES[st.cont] || ''}} • ${{(st.pop / 1e6).toFixed(2)}} M fő • ${{formatRes(st.res)}}</div>
+            <div style="color:var(--muted);font-size:0.78rem;">${{fmtPop(st.pop)}} lakos · ${{formatRes(st.res)}}</div>
           `;
           tooltip.style.left = Math.min(rect.width - 260, mx + 14) + 'px';
           tooltip.style.top = Math.min(rect.height - 95, my + 14) + 'px';
@@ -1436,22 +1440,19 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               </td>` : '';
             return `
               <tr onclick="selectState(ALL_STATES.find(x => x.id === ${{st.id}}))" style="cursor:pointer;">
-                <td><code>#${{st.hid}}</code> <small style="color:var(--muted)">${{st.k}}</small></td>
-                <td><strong>${{st.n}}</strong> ${{st.cat ? `<small style="color:var(--muted)">(${{CAT_HU[st.cat] || st.cat}})</small>` : ""}}</td>
-                <td>
-                  <span class="swatch" style="background:${{tagColor(st.tag)}}"></span>
-                  <strong>${{st.tag}}</strong> — ${{st.cname}}${{occBadge}}
-                </td>
-                <td>${{CONT_NAMES[st.cont] || st.cont}} • <small style="color:var(--muted)">${{TERR_NAMES[st.terr] || st.terr}}</small></td>
-                <td>${{(st.pop / 1e6).toFixed(2)}} M fő</td>
-                <td>Fejl.: ${{st.dev}} | Infra: ${{st.inf}}</td>
+                <td><strong>${{st.n}}</strong>${{IS_ADMIN ? ` <small class="muted">#${{st.hid}}</small>` : ''}}${{st.cat ? `<br><small class="muted">${{CAT_HU[st.cat] || st.cat}}</small>` : ""}}</td>
+                <td><span class="swatch" style="background:${{tagColor(st.tag)}}"></span>${{st.cname}}${{occBadge}}</td>
+                <td>${{CONT_NAMES[st.cont] || st.cont}}<br><small class="muted">${{TERR_NAMES[st.terr] || st.terr}}</small></td>
+                <td class="num">${{fmtPop(st.pop)}}</td>
+                <td class="num">${{fmtNum(st.dev)}}</td>
+                <td class="num">${{fmtNum(st.inf)}}</td>
                 <td>${{formatRes(st.res)}}</td>
                 ${{adminCell}}
               </tr>`;
           }}).join('') || `<tr><td colspan="${{IS_ADMIN ? 8 : 7}}">Nincs a szűrésnek megfelelő régió.</td></tr>`;
 
           document.getElementById('statePageInfo').textContent =
-            `Oldal: ${{statePage}} / ${{totalPages}} (${{filteredStates.length}} találatból ${{slice.length}} megjelenítve)`;
+            filteredStates.length ? `${{start + 1}}–${{start + slice.length}}, összesen ${{filteredStates.length}}` : '';
         }}
 
         function changeStatePage(delta) {{
@@ -1762,7 +1763,7 @@ async def handle_country_edit(request: web.Request) -> web.Response:
               </label>
             </div>
             <div style="margin-top:16px;">
-              <button class="btn" type="submit">💾 Változtatások mentése</button>
+              <button class="btn" type="submit">Változtatások mentése</button>
             </div>
           </form>
         </div>
@@ -1880,10 +1881,6 @@ async def handle_research(request: web.Request) -> web.Response:
 
     opts = "".join(f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)} ({_esc(c.tag)})</option>'
                    for c in countries)
-    prog = branch_progress(have)
-    summary = "".join(f'<div><span class="stat-label">{_esc(BRANCHES[b]["short"])}</span>'
-                      f'<div class="stat-val">{d}<span class="muted" style="font-size:.9rem;font-weight:500"> / {t}</span></div></div>'
-                      for b, (d, t) in prog.items())
 
     async with get_session() as session:
         from cogs.research import calculate_daily_rp, get_max_research_slots
@@ -2017,7 +2014,6 @@ async def handle_research(request: web.Request) -> web.Response:
           <select id="orszag" name="orszag" onchange="this.form.submit()" style="width:auto;min-width:260px">{opts}</select>
         </form>
       </div>
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">{summary}</div>
       <div class="hz-frame">
         <div class="hz-side"><h3>Technológiák</h3>{"".join(tabs)}</div>
         <div class="hz-scroll">{"".join(panes)}</div>

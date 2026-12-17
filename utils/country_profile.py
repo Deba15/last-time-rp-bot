@@ -238,7 +238,7 @@ PANEL_CSS = """
 """
 
 
-# A lap fő szkriptje után fut; onnan használja: tagColor, formatRes, CONT_NAMES,
+# A lap fő szkriptje után fut; onnan használja: tagColor, formatRes, fmtPop, fmtNum, CONT_NAMES,
 # IS_ADMIN, TRANSFER_OPTIONS_HTML, SUB_LABEL, clearSelection.
 PANEL_JS = r"""
 const cpPanel = document.getElementById('countryPanel');
@@ -266,8 +266,8 @@ function cpRegion(st) {
   return `<section class="cp-region cp-in" style="--i:7"><h3>Kijelölt régió: ${cpEsc(st.n)}</h3>
     <dl>${st.occ ? `<dt>Megszálló</dt><dd class="neg">${cpEsc(st.occ.name)} (${st.occ.progress}%)</dd>` : ''}
       <dt>Kontinens</dt><dd>${cpEsc(CONT_NAMES[st.cont] || st.cont)}</dd>
-      <dt>Lakosság</dt><dd>${(st.pop / 1e6).toFixed(2)} M fő</dd>
-      <dt>Fejlettség</dt><dd>${st.dev}, infrastruktúra: ${st.inf}</dd>
+      <dt>Lakosság</dt><dd>${fmtPop(st.pop)} fő</dd>
+      <dt>Fejlettség</dt><dd>${fmtNum(st.dev)}, infrastruktúra: ${fmtNum(st.inf)}</dd>
       <dt>Nyersanyag</dt><dd>${formatRes(st.res)}</dd></dl>
     <div class="cp-actions"><button type="button" class="btn btn-sm btn-ghost" id="cpRegions">Az ország régiói</button>${edit}${admin}</div></section>`;
 }

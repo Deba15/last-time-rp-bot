@@ -192,6 +192,7 @@ class HOI4Importer:
                     rubber=self._parse_decimal(row.get("rubber_prov", "0")),
                     steel=self._parse_decimal(row.get("steel_prov", "0")),
                     tungsten=self._parse_decimal(row.get("tungsten_prov", "0")),
+                    coal=self._parse_decimal(row.get("coal_prov", "0")),
                 )
                 session.add(province)
                 existing_provs[prov_id] = province
