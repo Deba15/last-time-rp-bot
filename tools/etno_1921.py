@@ -150,7 +150,7 @@ NEP = {
     "PUE": ("Puerto Ricó-i", "catholic"), "JAM": ("jamaicai", "protestant"), "BAH": ("bahamai", "protestant"),
     "BLZ": ("belize-i", "catholic"), "GYA": ("indo-karibi", "hindu"), "SUR": ("suriname-i", "hindu"),
     "TRI": ("trinidadi", "catholic"), "CAY": ("karibi", "protestant"), "BRD": ("karibi", "protestant"),
-    "NAV": ("navahó", "animist"), "KAN": ("kannada", "hindu"), "GUJ": ("gudzsaráti", "hindu"),
+    "NAV": ("baszk", "catholic"), "KAN": ("kannada", "hindu"), "GUJ": ("gudzsaráti", "hindu"),
     "BLI": ("balinéz", "hindu"), "TML": ("timori", "animist"), "VGE": ("volgai német", "protestant"),
     "CIN": ("csecsen–ingus", "sunni"), "KHA": ("hakasz", "animist"), "MEL": ("mari", "orthodox"),
     "NOA": ("oszét", "orthodox"), "CAR": ("bantu–ubangi", "animist"), "VOL": ("moszi", "animist"),
@@ -186,7 +186,7 @@ SZIN = {"ARA": "#5f8a3a", "MAG": "#9aa84a", "UYG": "#4fa3a5", "HUI": "#7fb06a", 
         "RAJ": "#d9a05a", "KAN": "#c9904a", "GUJ": "#e6b85c", "VGE": "#5a6f8a", "SOK": "#2f7a4a",
         "USA": "#3d6fb0", "AFR": "#6b4a2e", "HSP": "#c98a3a", "ALN": "#7a9a8a", "FNT": "#9a5a3a",
         "NFL": "#5f8fb0", "AFK": "#8a5a7a", "HKA": "#d07a4a", "LAD": "#5aa07a", "ZAP": "#b0603a",
-        "AFB": "#a0704a", "CAB": "#c2b45a", "AMZ": "#2f6a3a", "CMB": "#c0a050", "GRN": "#cfe0ea"}
+        "AFB": "#a0704a", "NAV": "#b5413a", "CAB": "#c2b45a", "AMZ": "#2f6a3a", "CMB": "#c0a050", "GRN": "#cfe0ea"}
 
 
 def cores_by_state():

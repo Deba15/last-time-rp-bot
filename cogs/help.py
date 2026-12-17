@@ -29,9 +29,9 @@ CATEGORY_CONFIG = [
     {
         "key": "trade_diplo",
         "label": "🤝 Diplomácia & kereskedelem",
-        "title": "🤝 Diplomácia, szerződések és világpiac",
+        "title": "🤝 Diplomácia, szerződések, gyarmatok és világpiac",
         "color": discord.Color.teal(),
-        "roots": ["diplomacia", "diplomacy", "kereskedelem", "trade"],
+        "roots": ["diplomacia", "diplomacy", "kereskedelem", "trade", "alattvalo"],
     },
     {
         "key": "politics",

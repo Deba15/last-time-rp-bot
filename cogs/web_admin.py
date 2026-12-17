@@ -367,7 +367,7 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     .log-item:last-child {{ border-bottom: none; }}
     .muted {{ color: var(--muted); }}
     .map-wrap {{ position: relative; background: #2c4f66; border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 3px; margin: 4px; overflow: hidden; }}
-    #worldMap {{ display: block; width: 100%; height: 640px; cursor: grab; }}
+    #worldMap {{ display: block; width: 100%; aspect-ratio: 5632 / 1800; height: auto; max-height: 80vh; min-height: 380px; cursor: grab; }}
     #worldMap:active {{ cursor: grabbing; }}
     #mapTooltip {{ position: absolute; pointer-events: none; background: #f6f0e1; color: var(--text); border: 1px solid var(--ink); padding: 8px 12px; font-size: 0.84rem; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); display: none; z-index: 20; max-width: 290px; }}
     #selectedStateBar {{ margin-top: 12px; padding: 8px 0; border-top: 1px dotted var(--border-strong); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.9rem; }}
@@ -379,7 +379,7 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
       .dateline {{ padding: 6px 14px; }}
       .dateline a {{ margin-left: 0; }}
       .container {{ padding: 0 12px; }}
-      #worldMap {{ height: 420px; }}
+      #worldMap {{ min-height: 300px; }}
       .toolbar input, .toolbar select {{ max-width: none; }}
       .seg {{ display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }}
       .seg .btn {{ border-bottom: 1px solid var(--ink); }}
@@ -447,7 +447,7 @@ async def handle_login(request: web.Request) -> web.Response:
 
     err_html = f'<p style="color:#ef4444;font-weight:600;">{_esc(error)}</p>' if error else ""
     warn_default = (
-        '<p style="color:#f59e0b;font-size:0.85rem;">Alapértelmezett jelszó aktív! Éles szerveren állítsd be a <code>WEB_ADMIN_PASSWORD</code> változót a <code>.env</code> fájlban.</p>'
+        '<p style="color:var(--amber);font-weight:500;font-size:0.88rem;">Alapértelmezett jelszó aktív! Éles szerveren állítsd be a <code>WEB_ADMIN_PASSWORD</code> változót a <code>.env</code> fájlban.</p>'
         if WEB_PASSWORD == "rpadmin2026" else ""
     )
     html_body = f"""
@@ -1171,6 +1171,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         }}
 
         // Nézetek a HOI4 térkép pixelkoordinátáiban: [x0, y0, x1, y1]
+        const CAT_HU = {{ megalopolis: 'világváros', metropolis: 'nagyváros', large_city: 'nagy város', city: 'város', large_town: 'kisváros', town: 'mezőváros', rural: 'vidék', pastoral: 'pásztorvidék', large_island: 'nagy sziget', small_island: 'kis sziget', wasteland: 'pusztaság', enclave: 'enklávé', tiny_island: 'apró sziget' }};
         const REGION_VIEWS = {{
           world: [0, 100, 5632, 1850], europe: [2600, 250, 3550, 800], mideast: [3200, 650, 3850, 1200],
           asia: [3700, 150, 5450, 1550], africa: [2500, 780, 3750, 1920], americas: [600, 60, 2250, 2000]
@@ -1346,7 +1347,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             return `
               <tr onclick="selectState(ALL_STATES.find(x => x.id === ${{st.id}}))" style="cursor:pointer;">
                 <td><code>#${{st.hid}}</code> <small style="color:var(--muted)">${{st.k}}</small></td>
-                <td><strong>${{st.n}}</strong> <small style="color:var(--muted)">(${{st.cat}})</small></td>
+                <td><strong>${{st.n}}</strong> ${{st.cat ? `<small style="color:var(--muted)">(${{CAT_HU[st.cat] || st.cat}})</small>` : ""}}</td>
                 <td>
                   <span class="swatch" style="background:${{tagColor(st.tag)}}"></span>
                   <strong>${{st.tag}}</strong> — ${{st.cname}}${{occBadge}}

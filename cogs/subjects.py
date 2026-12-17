@@ -47,7 +47,7 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
                 lord = await session.get(Country, c.overlord_id)
                 embed.add_field(
                     name="Ura", inline=False,
-                    value=f"{lord.name if lord else '?'} ({lord.tag if lord else '?'}) {subject_label(c)}ja\n"
+                    value=f"{lord.name if lord else '?'} ({lord.tag if lord else '?'}) { {'colony': 'gyarmata', 'puppet': 'bábállama'}.get(c.subject_type, 'alattvalója')}\n"
                           f"Autonómia: `{c.autonomy or 0:.0f}/100` · az adóbevétel `{(c.tribute_rate or 0) * 100:.0f}%`-a megy az úrnak",
                 )
             subs = sorted(await subjects_of(session, c.id), key=lambda s: -(s.total_population or 0))
@@ -58,7 +58,7 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
                     text = "\n".join(lines[:12]) + f"\n… és még {len(lines) - 12}"
                 embed.add_field(name=f"Alattvalók ({len(subs)})", value=text, inline=False)
             if not c.overlord_id and not subs:
-                embed.description = "Független ország, alattvalói nincsenek."
+                embed.description = "Független ország, nincsenek alattvalói."
             await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="fuggetlenseg",
@@ -77,8 +77,8 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
                                      description=f"{me.name} békésen kivált {lord.name} fennhatósága alól."))
                 await session.commit()
                 return await interaction.response.send_message(
-                    f"🏳️ **{me.name}** kikiáltotta függetlenségét. {lord.name} nem tudta megakadályozni: "
-                    f"az autonómia elérte a 100-at, a kiválás háború nélkül megtörtént.")
+                    f"🏳️ **{me.name}** kikiáltotta függetlenségét. Az autonómiája elérte a 100-at, "
+                    f"így {lord.name} háború nélkül elengedi.")
             war = War(name=f"{me.name} függetlenségi háborúja", attacker_id=me.id, defender_id=lord.id,
                       casus_belli="Függetlenségi háború", status="active", battle_turn=0, started_round=rnd,
                       min_turn_minutes=60, key_battles_enabled=True)
@@ -94,8 +94,8 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
             await session.commit()
             await interaction.response.send_message(
                 f"🔥 **{me.name}** fellázadt {lord.name} ellen! Az autonómia csak `{me.autonomy or 0:.0f}/100` volt, "
-                f"ezért a kiválás háborúval dől el (`#{war.id}`). Ha a felkelők nyernek, bármely békével függetlenek; "
-                f"ha veszítenek, autonómiájuk nullára esik."
+                f"ezért fegyverrel kell kivívni a függetlenséget (`#{war.id}` háború). Ha a felkelők nyernek, "
+                f"bármilyen békével függetlenek lesznek; ha veszítenek, az autonómiájuk nullára esik."
                 + (f"\nAz úr oldalán belépett: {joined}" if joined else ""))
 
     @app_commands.command(name="felszabadit", description="Saját alattvaló szabadon engedése")
