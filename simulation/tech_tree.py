@@ -178,12 +178,35 @@ EFFECT_LABELS = {
 }
 
 
+# A HOI4-fa egyszerűsítése: ezek kimaradnak (fejlesztő lépcsők, ritka különleges egységek,
+# támogató századok magas szintjei). A gyerekeik a kihagyott technológia előfeltételeit öröklik.
+EXCLUDE = {
+    "tech_military_police", "tech_military_police2", "tech_military_police3", "tech_military_police4",
+    "tech_maintenance_company", "tech_maintenance_company2", "tech_maintenance_company3", "tech_maintenance_company4",
+    "tech_field_hospital", "tech_field_hospital2", "tech_field_hospital3", "tech_field_hospital4",
+    "tech_logistics_company", "tech_logistics_company2", "tech_logistics_company3", "tech_logistics_company4",
+    "tech_signal_company", "tech_signal_company2", "tech_signal_company3", "tech_signal_company4",
+    "tech_engineers3", "tech_engineers4", "tech_recon3", "tech_recon4",
+    "rangers_tech2", "rangers_tech3", "tech_special_forces", "advanced_special_forces", "improved_special_forces",
+    "extreme_environment_training", "survival_training", "elite_forces", "night_vision2",
+    "paratroopers3", "marines3", "tech_mountaineers3", "amphibious_mechanized_infantry_2", "armored_car3",
+    "mechanised_infantry3", "infantry_weapons2", "improved_infantry_weapons_2", "advanced_infantry_weapons2",
+    "support_weapons4", "wartime_train", "railway_gun",
+    "artillery2", "artillery3", "artillery5", "rocket_artillery2", "rocket_artillery3",
+    "antiair1", "antiair3", "antiair4", "antitank1", "antitank3", "antitank4",
+    "amphibious_tank_2", "super_heavy_tank", "scout_plane2", "strategic_airlifter", "heavy_fighter3",
+    "tank_landing_craft", "concentrated_industry4", "concentrated_industry5", "dispersed_industry4",
+    "dispersed_industry5", "fuel_refining4", "fuel_refining5", "construction4", "construction5",
+    "excavation4", "excavation5", "modern_oil_processing", "modern_rubber_processing",
+}
+
+
 def _hoi4_effect(key: str, t: dict, n_branch: Dict[str, int]) -> Dict[str, float]:
     b = t["branch"]
     k = key
     if b == "infantry_weapons":
         if "antiair" in k:
-            return {"air_def": 0.05}
+            return {"air_def": 0.10}
         return {"inf": round(0.40 / max(1, n_branch[b] - 6), 4)}
     if b == "armor_mechanization":
         return {"arm": round(0.45 / n_branch[b], 4)}
@@ -223,15 +246,29 @@ def _hoi4_effect(key: str, t: dict, n_branch: Dict[str, int]) -> Dict[str, float
 
 def _load() -> Dict[str, dict]:
     raw = json.load(open(os.path.join(ROOT, "data", "tech_hoi4.json"), encoding="utf-8"))
+    src = raw["techs"]
+    # kihagyott technológiák kiiktatása: a gyerek a kihagyott szülő előfeltételeit örökli
+    def real_reqs(k, seen=()):
+        out = []
+        for r in src[k]["req"] + EXTRA_REQ.get(k, []):
+            if r in EXCLUDE:
+                if r not in seen:
+                    out += real_reqs(r, seen + (r,))
+            elif r in src:
+                out.append(r)
+        return sorted(set(out))
     techs: Dict[str, dict] = {}
     n_branch: Dict[str, int] = {}
-    for t in raw["techs"].values():
-        n_branch[t["branch"]] = n_branch.get(t["branch"], 0) + 1
-    for k, t in raw["techs"].items():
+    for k, t in src.items():
+        if k not in EXCLUDE:
+            n_branch[t["branch"]] = n_branch.get(t["branch"], 0) + 1
+    for k, t in src.items():
+        if k in EXCLUDE:
+            continue
         techs[k] = {
             "key": k, "branch": t["branch"], "name": HU.get(k, t["en"] or k), "en": t["en"],
             "year": t["year"], "hoi4_year": t["hoi4_year"], "cost": t["cost"],
-            "req": list(t["req"]) + CUSTOM_REQ.get(k, []) + EXTRA_REQ.get(k, []), "xor": list(t["xor"]),
+            "req": real_reqs(k) + CUSTOM_REQ.get(k, []), "xor": [x for x in t["xor"] if x not in EXCLUDE],
             "x": {"experimental_rockets": 0, "atomic_research": 3}.get(k, t["x"]), "y": t["y"],
             "fx": _hoi4_effect(k, t, n_branch), "custom": False,
             "folder": "custom_" + t["branch"] if k in CUSTOM_REQ else t["folder"],
@@ -394,7 +431,7 @@ def start_techs_1921(tag: str, overlord_tag: Optional[str] = None) -> Set[str]:
     src = START_1936.get(tag)
     limit = 1933 if tag in GREAT_POWERS else 1922
     if not src:
-        src = [k for k in START_1936.get(overlord_tag or "", []) if TECHS[k]["hoi4_year"] and TECHS[k]["hoi4_year"] <= 1918]
+        src = [k for k in START_1936.get(overlord_tag or "", []) if k in TECHS and TECHS[k]["hoi4_year"] and TECHS[k]["hoi4_year"] <= 1918]
         limit = 1918
     have = {k for k in src if k in TECHS and TECHS[k]["hoi4_year"] and TECHS[k]["hoi4_year"] <= limit}
     have.add("infantry_weapons")  # világháborús puskája 1921-ben mindenkinek van

@@ -407,6 +407,13 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     return web.Response(text=page, content_type="text/html")
 
 
+TECH_ICONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "tech_icons")
+TECH_ICON_FILES = set()
+if os.path.isdir(TECH_ICONS_DIR):
+    for _d, _sub, _files in os.walk(TECH_ICONS_DIR):
+        for _f in _files:
+            TECH_ICON_FILES.add(os.path.relpath(os.path.join(_d, _f), TECH_ICONS_DIR).replace(os.sep, "/"))
+
 MAP_ASSETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "map")
 _MAP_JSON_CACHE: dict = {}
 
@@ -425,7 +432,7 @@ def _map_json(name: str) -> str:
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
     public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas")
-    if request.path in public_paths or request.path.startswith("/map-assets/"):
+    if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/")):
         return await handler(request)
     if not _is_authenticated(request):
         raise web.HTTPFound("/login")
@@ -1768,69 +1775,43 @@ async def handle_research(request: web.Request) -> web.Response:
         slots = get_max_research_slots(c2)
     per_slot = max(1.0, rp_rate / max(1, max(len(running), slots)))
 
-    ICONS = {
-        "infantry_folder": '<path d="M4 15a8 8 0 0 1 16 0z"/><path d="M2 15h20"/><path d="M12 7V4"/>',
-        "support_folder": '<path d="M14.5 5.5l4 4-9 9-4-4z"/><path d="M4 20l2.5-2.5"/><path d="M16 4l4 4"/>',
-        "artillery_folder": '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
-        "armour_folder": '<rect x="3" y="11" width="18" height="6" rx="3"/><path d="M7 11V8h8v3"/><path d="M15 9h6"/><circle cx="7" cy="14" r="1"/><circle cx="12" cy="14" r="1"/><circle cx="17" cy="14" r="1"/>',
-        "air_techs_folder": '<path d="M2 13h20"/><path d="M11 4l3 9-3 7"/><path d="M5 10v6"/>',
-        "naval_folder": '<circle cx="12" cy="5" r="2"/><path d="M12 7v14"/><path d="M8 10h8"/><path d="M5 14a7 7 0 0 0 14 0"/>',
-        "industry_folder": '<path d="M3 20V10l5 3v-3l5 3V5h4v15z"/><path d="M3 20h18"/>',
-        "electronics_folder": '<circle cx="12" cy="13" r="2"/><path d="M8.5 9.5a5 5 0 0 0 0 7M15.5 9.5a5 5 0 0 1 0 7"/><path d="M5.5 6.5a9 9 0 0 0 0 13M18.5 6.5a9 9 0 0 1 0 13"/>',
-        "custom_rocketry_nuclear": '<path d="M12 2c4 3 4.5 9 2.2 14H9.8C7.5 11 8 5 12 2z"/><path d="M9.5 16l-2.5 4M14.5 16l2.5 4"/><circle cx="12" cy="9" r="1.5"/>',
-        "custom_economy_medicine": '<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/><path d="M7.5 15h9"/>',
-    }
+    def icon_url(k):
+        v = f"{country.tag}/{k}.png"
+        if v in TECH_ICON_FILES:
+            return "/tech-icons/" + v
+        return "/tech-icons/" + k + ".png" if f"{k}.png" in TECH_ICON_FILES else ""
 
-    def era(y):
-        if y <= 1924:
-            return "Háború utáni évek"
-        if y <= 1932:
-            return "Húszas évek"
-        if y <= 1938:
-            return "Fegyverkezés kora"
-        if y <= 1945:
-            return "Világháború"
-        return "Atomkor"
-
-    CW, RH, NW, NH, TOP, LEFT = 318, 78, 284, 58, 66, 22
+    CW, RH, NW, NH, TOP, LEFT = 166, 100, 150, 84, 14, 64
     tabs, panes = [], []
     for i, (fk, fname) in enumerate(FOLDERS.items()):
         pos = layout(fk)
         if not pos:
             continue
-        ncols = max(r for _, r in pos.values()) + 1   # vízszintes: idő
-        nrows = max(c for c, _ in pos.values()) + 1   # függőleges: párhuzamos ágak
-        width = LEFT + ncols * CW + 40
-        height = TOP + nrows * RH + 30
+        ncol = max(c for c, _ in pos.values()) + 1
+        nrow = max(r for _, r in pos.values()) + 1
+        width, height = LEFT + ncol * CW + 10, TOP + nrow * RH + 10
         done_n = sum(1 for k in pos if k in have)
-        tabs.append(f'<button type="button" class="btn btn-sm btn-ghost{" active" if i == 0 else ""}" '
-                    f'data-folder="{fk}" onclick="showFolder(\'{fk}\', this)">{_esc(fname)} <small>{done_n}/{len(pos)}</small></button>')
-        col_year = {}
+        tabs.append(f'<button type="button" class="hz-tab{" active" if i == 0 else ""}" data-folder="{fk}" '
+                    f'onclick="showFolder(\'{fk}\', this)">{_esc(fname)}<small>{done_n}/{len(pos)}</small></button>')
+        row_year = {}
         for k, (c, r) in pos.items():
-            col_year[r] = min(col_year.get(r, 9999), TECHS[k]["year"])
+            row_year[r] = min(row_year.get(r, 9999), TECHS[k]["year"])
         deco, lines, nodes = [], [], []
-        prev_era = None
-        for r in range(ncols):
-            y_ = col_year.get(r, 0)
-            x = LEFT + r * CW
-            e = era(y_)
-            if e != prev_era:
-                if prev_era is not None:
-                    deco.append(f'<div class="cv-divider" style="left:{x - 16}px"></div>')
-                deco.append(f'<div class="cv-era" style="left:{x - 6}px">{_esc(e)}</div>')
-                prev_era = e
-            deco.append(f'<div class="cv-year" style="left:{x}px">{y_}</div>')
+        for r in range(nrow):
+            yy = TOP + r * RH
+            deco.append(f'<div class="hz-row{" alt" if r % 2 else ""}" style="top:{yy - 8}px;height:{RH}px"></div>')
+            deco.append(f'<div class="hz-year" style="top:{yy + NH / 2 - 10}px">{row_year.get(r, "")}</div>')
         for k, (c, r) in pos.items():
             t = TECHS[k]
-            x, y = LEFT + r * CW, TOP + c * RH
+            x, y = LEFT + c * CW, TOP + r * RH
             for rq in t["req"]:
                 if rq in pos:
                     pc, pr = pos[rq]
-                    x1, y1 = LEFT + pr * CW + NW, TOP + pc * RH + NH / 2
-                    x2, y2 = x, y + NH / 2
-                    mx = x2 - 18
+                    x1, y1 = LEFT + pc * CW + NW / 2, TOP + pr * RH + NH
+                    x2, y2 = x + NW / 2, y
+                    my = y2 - 8
                     cls = "done" if rq in have else ""
-                    lines.append(f'<path class="{cls}" d="M{x1} {y1} H{mx} V{y2} H{x2}"/>')
+                    lines.append(f'<path class="{cls}" d="M{x1} {y1} V{my} H{x2} V{y2}"/>')
             pct = 0.0
             turns = ""
             if k in have:
@@ -1840,84 +1821,76 @@ async def handle_research(request: web.Request) -> web.Response:
                 pct = min(100, (p.progress_rp or 0) / p.required_rp * 100)
                 left_rp = max(0.0, p.required_rp - (p.progress_rp or 0))
                 n = max(1, -(-left_rp // per_slot))
-                st, note, turns = "running", f"Folyamatban: {pct:.0f}%", f"{n:.0f} kör"
+                st, note, turns = "running", f"Folyamatban: {pct:.0f}%, még kb. {n:.0f} kör", f"{n:.0f} kör"
             elif any(xk in have for xk in t["xor"]):
                 st, note = "blocked", "Kizárva: " + ", ".join(tech_name(xk) for xk in t["xor"] if xk in have)
             elif is_available(k, have):
                 cc = cost_and_rp(k, year, gdp)
                 early = f" (+{(cc['ahead_mult'] - 1) * 100:.0f}% korai)" if cc["years_ahead"] else ""
                 n = max(1, -(-cc["required_rp"] // per_slot))
-                st, note, turns = "avail", f"Kutatható: {cc['required_rp']:.0f} RP, {sym}{cc['cost']:,.0f}{early}", f"{n:.0f} kör"
+                st, note, turns = "avail", f"Kutatható: {cc['required_rp']:.0f} RP, {sym}{cc['cost']:,.0f}{early}, kb. {n:.0f} kör", f"{n:.0f} kör"
             else:
                 st, note = "locked", "Előbb kell: " + " vagy ".join(tech_name(rq) for rq in t["req"])
             tip = f"{t['name']} ({t['year']})\n{effect_text(t['fx'])}\n{note}"
             if t["xor"]:
                 tip += "\nKizárja: " + ", ".join(tech_name(xk) for xk in t["xor"])
-            xor_mark = '<span class="cv-xor" title="Választós: a párja kizáródik">⇄</span>' if t["xor"] else ""
-            fill = f'<span class="cv-fill" style="width:{pct:.0f}%"></span>' if st == "running" else ""
-            nodes.append(
-                f'<div class="cv-node {st}" style="left:{x}px;top:{y}px" title="{_esc(tip)}" tabindex="0">'
-                f'<span class="cv-icon"><svg viewBox="0 0 24 24" aria-hidden="true">{ICONS.get(fk, "")}</svg></span>'
-                f'<span class="cv-title">{_esc(t["name"])}</span>'
-                f'<span class="cv-turns">{turns}</span>'
-                f'<span class="cv-track">{fill}<span class="cv-fx">{_esc(effect_text(t["fx"]))}</span>{xor_mark}</span>'
-                f'</div>')
-        panes.append(f'<div class="cv-pane" data-pane="{fk}" style="{"" if i == 0 else "display:none"}">'
-                     f'<div class="cv-canvas" style="width:{width}px;height:{height}px">{"".join(deco)}'
-                     f'<svg class="cv-lines" width="{width}" height="{height}" aria-hidden="true">{"".join(lines)}</svg>'
+            img = icon_url(k)
+            img_html = f'<img src="{img}" alt="" loading="lazy">' if img else ""
+            xor_mark = '<span class="hz-xor">⇄</span>' if t["xor"] else ""
+            bar = f'<span class="hz-bar"><span style="width:{pct:.0f}%"></span></span>' if st == "running" else ""
+            badge = f'<span class="hz-turns">{turns}</span>' if turns else ""
+            check = '<span class="hz-check" aria-hidden="true">✓</span>' if st == "done" else ""
+            nodes.append(f'<div class="hz-node {st}" style="left:{x}px;top:{y}px" title="{_esc(tip)}" tabindex="0">'
+                         f'<span class="hz-name">{_esc(t["name"])}{xor_mark}</span>'
+                         f'<span class="hz-img">{img_html}</span>{badge}{check}{bar}</div>')
+        panes.append(f'<div class="hz-pane" data-pane="{fk}" style="{"" if i == 0 else "display:none"}">'
+                     f'<div class="hz-canvas" style="width:{width}px;height:{height}px">{"".join(deco)}'
+                     f'<svg class="hz-lines" width="{width}" height="{height}" aria-hidden="true">{"".join(lines)}</svg>'
                      f'{"".join(nodes)}</div></div>')
 
     body = f"""
     <style>
-      .cv-frame {{ border: 3px solid #1d4f5c; border-radius: 6px; box-shadow: 0 0 0 1px #0d2a33, 0 6px 18px rgba(0,0,0,.25); overflow: hidden; margin: 6px 0 10px; }}
-      .cv-bar {{ background: linear-gradient(#2f7f8f, #1b5361); color: #e9f6f4; text-align: center; padding: 6px 10px;
-        font-family: var(--font-head); font-variant: small-caps; letter-spacing: .08em; font-size: 1.35rem; font-weight: 700;
-        border-bottom: 2px solid #0d2a33; text-shadow: 0 1px 2px rgba(0,0,0,.5); }}
-      .cv-tabs {{ background: #173f4a; padding: 6px 8px; display: flex; gap: 4px; flex-wrap: wrap; }}
-      .cv-tabs .btn {{ background: transparent; color: #cfe6e3; border: 1px solid #2f6f7b; }}
-      .cv-tabs .btn:hover {{ background: #24606d; color: #fff; }}
-      .cv-tabs .btn.active {{ background: #e3c77c; color: #2b2010; border-color: #e3c77c; }}
-      .cv-tabs small {{ opacity: .8; }}
-      .cv-scroll {{ overflow: auto; max-height: 76vh;
-        background: #cbc3b0 radial-gradient(ellipse at 50% 40%, #d8d1c0 0%, #c4bba6 70%, #b3a990 100%); }}
-      .cv-canvas {{ position: relative; }}
-      .cv-lines {{ position: absolute; inset: 0; }}
-      .cv-lines path {{ fill: none; stroke: #6b5a40; stroke-width: 5; stroke-linejoin: round; opacity: .85; }}
-      .cv-lines path.done {{ stroke: #8c6a2e; }}
-      .cv-year {{ position: absolute; top: 36px; font-family: var(--font-head); font-weight: 700; color: #6d624f; font-size: 1.05rem; padding-left: 52px; }}
-      .cv-era {{ position: absolute; top: 6px; padding-left: 16px; font-family: var(--font-head); font-variant: small-caps;
-        font-size: 1.3rem; font-weight: 700; color: rgba(70,60,44,.7); letter-spacing: .05em; white-space: nowrap; }}
-      .cv-divider {{ position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid rgba(90,78,58,.35); box-shadow: 4px 0 0 rgba(90,78,58,.15); }}
-      .cv-node {{ position: absolute; width: {NW}px; height: {NH}px; border-radius: 7px; cursor: help;
-        background: linear-gradient(#9b7a45, #6e5228 55%, #5a4220); border: 2px solid #3a2a12;
-        box-shadow: inset 0 1px 0 rgba(255,235,190,.45), 0 2px 3px rgba(0,0,0,.35); color: #f6e7bd; }}
-      .cv-node:focus-visible {{ outline: 3px solid #2f7f8f; outline-offset: 2px; }}
-      .cv-icon {{ position: absolute; left: -10px; top: 50%; transform: translateY(-50%); width: 50px; height: 50px; border-radius: 50%;
-        background: radial-gradient(circle at 40% 35%, #4a4a58, #1f1f28); border: 3px solid #c9a45c;
-        box-shadow: 0 0 0 2px #3a2a12, 0 2px 4px rgba(0,0,0,.5); display: grid; place-items: center; }}
-      .cv-icon svg {{ width: 26px; height: 26px; fill: none; stroke: #f3ead2; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }}
-      .cv-title {{ position: absolute; left: 48px; right: 50px; top: 6px; font-family: var(--font-head); font-variant: small-caps;
-        font-weight: 700; font-size: .94rem; line-height: 1.05; color: #fbeec7; text-shadow: 0 1px 1px rgba(0,0,0,.6);
+      .hz-frame {{ display: grid; grid-template-columns: 190px 1fr; border: 2px solid #2b2d27; box-shadow: 0 0 0 1px #6d6a5c, 0 6px 16px rgba(0,0,0,.25);
+        background: #3a3c34; margin: 6px 0 10px; }}
+      .hz-side {{ background: linear-gradient(#45473e, #34362f); border-right: 2px solid #22241f; padding: 8px 6px; display: flex; flex-direction: column; gap: 4px; }}
+      .hz-side h3 {{ color: #e6dfc8; font-size: 1.15rem; margin: 2px 6px 8px; }}
+      .hz-tab {{ display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 6px 10px;
+        background: #55584c; color: #ece6d2; border: 1px solid #23251f; border-radius: 2px; font: 500 .86rem var(--font-body); cursor: pointer; text-align: left;
+        box-shadow: inset 0 1px 0 rgba(255,255,255,.12); }}
+      .hz-tab small {{ color: #c9c2a8; font-variant-numeric: tabular-nums; }}
+      .hz-tab:hover {{ background: #646859; }}
+      .hz-tab.active {{ background: #b59b55; color: #1f1c14; border-color: #e0c77c; }}
+      .hz-tab.active small {{ color: #3b321c; }}
+      .hz-tab:focus-visible {{ outline: 2px solid #e0c77c; outline-offset: 1px; }}
+      .hz-scroll {{ overflow: auto; max-height: 78vh; background: #bdb8a6; }}
+      .hz-canvas {{ position: relative; }}
+      .hz-row {{ position: absolute; left: 0; right: 0; background: rgba(255,255,255,.07); border-top: 1px solid rgba(60,58,48,.18); }}
+      .hz-row.alt {{ background: rgba(0,0,0,.035); }}
+      .hz-year {{ position: absolute; left: 10px; font-family: var(--font-head); font-weight: 700; font-size: 1.15rem; color: #4a473c; }}
+      .hz-lines {{ position: absolute; inset: 0; }}
+      .hz-lines path {{ fill: none; stroke: #5e5b4f; stroke-width: 3; }}
+      .hz-lines path.done {{ stroke: #3f6a33; }}
+      .hz-node {{ position: absolute; width: {NW}px; height: {NH}px; background: linear-gradient(#5a5d51, #3d4037); border: 2px solid #23251f;
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,.12), 0 2px 3px rgba(0,0,0,.35); cursor: help; overflow: hidden; }}
+      .hz-node:focus-visible {{ outline: 3px solid #e0c77c; outline-offset: 1px; }}
+      .hz-name {{ display: block; height: 22px; padding: 3px 6px 0; background: rgba(20,21,18,.72); color: #f0ead6; font-size: .74rem; font-weight: 600;
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-      .cv-turns {{ position: absolute; right: 8px; top: 6px; font-size: .72rem; font-weight: 600; color: #fbeec7; white-space: nowrap; }}
-      .cv-track {{ position: absolute; left: 44px; right: 6px; bottom: 6px; height: 22px; border-radius: 11px; overflow: hidden;
-        background: #3b2b14; box-shadow: inset 0 1px 3px rgba(0,0,0,.7); display: flex; align-items: center; padding: 0 10px 0 14px; gap: 6px; }}
-      .cv-fx {{ position: relative; font-size: .7rem; color: #e8d6a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }}
-      .cv-xor {{ position: relative; color: #ffd27a; font-weight: 700; }}
-      .cv-fill {{ position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(#6fb6e6, #3a83bf); }}
-      .cv-node.done {{ background: linear-gradient(#c9a45c, #9b7a3a 55%, #7d5f28); }}
-      .cv-node.done .cv-icon {{ border-color: #f2d58a; }}
-      .cv-node.done .cv-track {{ background: #5a4420; }}
-      .cv-node.avail {{ box-shadow: inset 0 1px 0 rgba(255,235,190,.45), 0 0 0 2px #e9d28f, 0 0 10px 2px rgba(247,222,140,.55); }}
-      .cv-node.running {{ background: linear-gradient(#5d9ccc, #2f6d9e 55%, #24557d); border-color: #173a57; }}
-      .cv-node.running .cv-icon {{ border-color: #cfe6f7; }}
-      .cv-node.running .cv-track {{ background: #16324a; }}
-      .cv-node.locked {{ filter: grayscale(.75) brightness(.92); opacity: .78; }}
-      .cv-node.blocked {{ filter: grayscale(1) brightness(.85); opacity: .55; }}
-      .cv-node.blocked .cv-title {{ text-decoration: line-through; }}
-      .cv-legend {{ display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .85rem; color: var(--muted); margin: 4px 0; }}
-      .cv-legend i {{ display: inline-block; width: 18px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: middle; border: 1px solid #3a2a12; }}
-      @media (prefers-reduced-motion: no-preference) {{ .cv-node {{ transition: transform .12s ease; }} .cv-node:hover {{ transform: translateY(-1px); }} }}
+      .hz-img {{ display: flex; align-items: center; justify-content: center; height: {NH - 26}px; padding: 2px 6px; }}
+      .hz-img img {{ max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)); }}
+      .hz-xor {{ color: #ffcf6e; margin-left: 4px; }}
+      .hz-turns {{ position: absolute; right: 3px; bottom: 3px; background: rgba(20,21,18,.75); color: #f0ead6; font-size: .68rem; font-weight: 600; padding: 0 5px; }}
+      .hz-check {{ position: absolute; right: 4px; bottom: 2px; color: #b9e39b; font-weight: 700; font-size: .95rem; text-shadow: 0 1px 2px #000; }}
+      .hz-bar {{ position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #1b2a35; }}
+      .hz-bar span {{ display: block; height: 100%; background: #5fa8e0; }}
+      .hz-node.done {{ background: linear-gradient(#5f7f4b, #3e5a30); border-color: #2b3f20; }}
+      .hz-node.avail {{ border-color: #e0c77c; box-shadow: inset 0 0 0 1px rgba(255,240,190,.35), 0 0 8px 1px rgba(224,199,124,.6); }}
+      .hz-node.running {{ background: linear-gradient(#4d7394, #2f4f6b); border-color: #8cc4ee; }}
+      .hz-node.locked {{ filter: grayscale(.85) brightness(.85); opacity: .8; }}
+      .hz-node.blocked {{ filter: grayscale(1) brightness(.7); opacity: .5; }}
+      .hz-node.blocked .hz-name {{ text-decoration: line-through; }}
+      .hz-legend {{ display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .85rem; color: var(--muted); margin: 4px 0; }}
+      .hz-legend i {{ display: inline-block; width: 18px; height: 12px; margin-right: 6px; vertical-align: middle; border: 1px solid #23251f; }}
+      @media (max-width: 760px) {{ .hz-frame {{ grid-template-columns: 1fr; }} .hz-side {{ flex-direction: row; flex-wrap: wrap; }} .hz-tab {{ width: auto; }} }}
     </style>
     <div class="card">
       <div class="toolbar" style="justify-content:space-between">
@@ -1928,20 +1901,19 @@ async def handle_research(request: web.Request) -> web.Response:
         </form>
       </div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">{summary}</div>
-      <div class="cv-frame">
-        <div class="cv-bar">Technológiai fa</div>
-        <div class="cv-tabs">{"".join(tabs)}</div>
-        <div class="cv-scroll">{"".join(panes)}</div>
+      <div class="hz-frame">
+        <div class="hz-side"><h3>Technológiák</h3>{"".join(tabs)}</div>
+        <div class="hz-scroll">{"".join(panes)}</div>
       </div>
-      <div class="cv-legend">
-        <span><i style="background:linear-gradient(#c9a45c,#7d5f28)"></i>kész</span>
-        <span><i style="background:linear-gradient(#9b7a45,#5a4220);box-shadow:0 0 0 2px #e9d28f"></i>most kutatható</span>
-        <span><i style="background:linear-gradient(#5d9ccc,#24557d)"></i>folyamatban</span>
-        <span><i style="background:#8f8a80;opacity:.8"></i>előfeltétel hiányzik</span>
-        <span><i style="background:#8f8a80;opacity:.45"></i>kizárva</span>
+      <div class="hz-legend">
+        <span><i style="background:linear-gradient(#5f7f4b,#3e5a30)"></i>kész</span>
+        <span><i style="background:#4b4e44;border-color:#e0c77c;box-shadow:0 0 5px #e0c77c"></i>most kutatható</span>
+        <span><i style="background:linear-gradient(#4d7394,#2f4f6b)"></i>folyamatban</span>
+        <span><i style="background:#7c7c76;opacity:.8"></i>előfeltétel hiányzik</span>
+        <span><i style="background:#555;opacity:.5"></i>kizárva</span>
         <span><b style="color:#b8860b">⇄</b> választós: a párja kizáródik</span>
       </div>
-      <p class="muted" style="font-size:.88rem">Vidd az egeret egy technológia fölé a hatásért és az árért. A körszám becslés az ország mostani kutatási sebességével.
+      <p class="muted" style="font-size:.88rem">Vidd az egeret egy technológia fölé a hatásért, az árért és a becsült körszámért.
         Kutatni Discordon lehet: <code>/research start</code>.</p>
     </div>
     <script>
@@ -2053,6 +2025,8 @@ def create_web_app() -> web.Application:
     app.router.add_post("/country/{tag}/modifier/delete", handle_modifier_delete)
     app.router.add_get("/affairs", handle_affairs_and_logs)
     app.router.add_get("/kutatas", handle_research)
+    if os.path.isdir(TECH_ICONS_DIR):
+        app.router.add_static("/tech-icons/", TECH_ICONS_DIR)
     app.router.add_post("/affairs/status", handle_affair_status)
     app.router.add_get("/logout", handle_logout)
     app.router.add_post("/logout", handle_logout)
