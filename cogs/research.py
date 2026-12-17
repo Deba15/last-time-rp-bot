@@ -22,7 +22,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.engine import engine, get_session
-from database.models import Base, Country, GameState, Modifier, RoundLog
+from database.models import (Base, Country, GameState, Modifier, ResearchedTech, ResearchProfile,
+                             ResearchProject, RoundLog, TechProject)
 from simulation.tech_tree import (
     BRANCHES,
     TECHS,
@@ -43,58 +44,8 @@ from cogs.country import country_autocomplete
 # ADATBÁZIS
 # =====================================================================
 
-class ResearchProfile(Base):
-    """Kutatási fókusz + ágszintek (1–8, a kutatott technológiák arányából; régi kód ezt olvassa)."""
-    __tablename__ = "research_profiles"
-
-    id = Column(Integer, primary_key=True)
-    country_id = Column(Integer, ForeignKey("countries.id"), unique=True, index=True, nullable=False)
-    infantry_weapons = Column(Integer, default=1)
-    armor_mechanization = Column(Integer, default=1)
-    aviation_radar = Column(Integer, default=1)
-    naval_engineering = Column(Integer, default=1)
-    industry_logistics = Column(Integer, default=1)
-    rocketry_nuclear = Column(Integer, default=1)
-    electronics_intel = Column(Integer, default=1)
-    economy_medicine = Column(Integer, default=1)
-    research_focus = Column(String, default="balanced")
-
-
-class ResearchProject(Base):
-    """Régi, ágszintes projekt-tábla. Már nem használjuk, csak a régi mentések miatt marad."""
-    __tablename__ = "research_projects"
-    __table_args__ = (UniqueConstraint("country_id", "branch", name="uq_country_research_branch"),)
-
-    id = Column(Integer, primary_key=True)
-    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
-    branch = Column(String, index=True, nullable=False)
-    target_level = Column(Integer, nullable=False)
-    progress_rp = Column(Float, default=0.0)
-    required_rp = Column(Float, nullable=False)
-    is_licensed = Column(Boolean, default=False)
-    is_active = Column(Boolean, default=True)
-
-
-class ResearchedTech(Base):
-    __tablename__ = "researched_techs"
-    __table_args__ = (UniqueConstraint("country_id", "tech_key", name="uq_country_tech"),)
-
-    id = Column(Integer, primary_key=True)
-    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
-    tech_key = Column(String, nullable=False)
-    researched_round = Column(Integer, default=0)
-
-
-class TechProject(Base):
-    __tablename__ = "tech_projects"
-    __table_args__ = (UniqueConstraint("country_id", "tech_key", name="uq_country_tech_project"),)
-
-    id = Column(Integer, primary_key=True)
-    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
-    tech_key = Column(String, nullable=False)
-    progress_rp = Column(Float, default=0.0)
-    required_rp = Column(Float, nullable=False)
-    is_licensed = Column(Boolean, default=False)
+# A modellek a database/models.py-ban vannak, hogy egy folyamatban csak egyszer regisztrálódjanak,
+# akkor is, ha egy másik cog a betöltés előtt importálja ezt a modult.
 
 
 FOCUS_LABELS = {

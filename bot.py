@@ -22,7 +22,7 @@ class GeopoliticsBot(commands.Bot):
         """Initializes database and loads cogs on startup."""
         await init_db()
         logger.info("Database initialized.")
-        for filename in os.listdir('./cogs'):
+        for filename in sorted(os.listdir('./cogs')):  # minden rendszeren azonos sorrend
             if filename.endswith('.py') and not filename.startswith('__'):
                 await self.load_extension(f'cogs.{filename[:-3]}')
         await self.tree.sync()
