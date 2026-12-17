@@ -464,62 +464,33 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 color=discord.Color.blue(),
             )
             try:
-                from cogs.research import ResearchProfile, ResearchProject, TECH_TREE, MAX_TECH_LEVEL, calculate_daily_rp
-                r_prof = await session.scalar(
-                    select(ResearchProfile).where(ResearchProfile.country_id == country.id)
+                from cogs.research import (TechProject, calculate_daily_rp, get_or_create_research_profile,
+                                           researched_set, FOCUS_LABELS)
+                from simulation.tech_tree import BRANCHES, branch_progress, tech_name
+                r_prof = await get_or_create_research_profile(session, country.id)
+                rp_per_round = await calculate_daily_rp(session, country, r_prof)
+                have = await researched_set(session, country.id)
+                embed.description = (
+                    f"Általános technológiai fejlettség: **{country.technology_level or 3.0:.2f} / 10.0**\n"
+                    f"Kutatás: **{rp_per_round:.1f} RP/kör**"
                 )
-                if r_prof:
-                    rp_per_round = await calculate_daily_rp(session, country, r_prof)
-                    embed.description = (
-                        f"Általános technológiai fejlettség: **{country.technology_level or 3.0:.2f} / 10.0**\n"
-                        f"Körönkénti K+F termelés: **`{rp_per_round:.1f} RP/kör`**"
-                    )
-                    branches = [
-                        ("infantry_weapons", r_prof.infantry_weapons),
-                        ("armor_mechanization", r_prof.armor_mechanization),
-                        ("aviation_radar", r_prof.aviation_radar),
-                        ("naval_engineering", r_prof.naval_engineering),
-                        ("industry_logistics", r_prof.industry_logistics),
-                        ("rocketry_nuclear", r_prof.rocketry_nuclear),
-                        ("electronics_intel", r_prof.electronics_intel),
-                        ("economy_medicine", r_prof.economy_medicine),
-                    ]
-                    b_lines = []
-                    for b_key, lvl in branches:
-                        b_meta = TECH_TREE.get(b_key, {})
-                        b_name = b_meta.get("name", b_key)
-                        lvl_title = b_meta.get("levels", {}).get(lvl, ("Alapszint", ""))[0]
-                        b_lines.append(f"• **{b_name}:** `{lvl}/{MAX_TECH_LEVEL}` — *{lvl_title}*")
-                    embed.add_field(
-                        name=f"🌳 Kutatási szakágak (fókusz: `{r_prof.research_focus}`)",
-                        value="\n".join(b_lines)[:1024],
-                        inline=False,
-                    )
-                else:
-                    embed.add_field(
-                        name="🌳 Kutatási szakágak",
-                        value=f"Minden szakág **1/{MAX_TECH_LEVEL}** alapszinten áll (`/research tree`).",
-                        inline=False,
-                    )
-
-                projects = (
-                    await session.scalars(
-                        select(ResearchProject).where(
-                            ResearchProject.country_id == country.id,
-                            ResearchProject.is_active == True,
-                        )
-                    )
-                ).all()
+                b_lines = [f"• {BRANCHES[b]['name']}: **{d}/{t}**" for b, (d, t) in branch_progress(have).items()]
+                embed.add_field(
+                    name=f"🌳 Kutatott technológiák (fókusz: {FOCUS_LABELS.get(r_prof.research_focus, r_prof.research_focus)})",
+                    value="\n".join(b_lines)[:1024],
+                    inline=False,
+                )
+                projects = (await session.scalars(
+                    select(TechProject).where(TechProject.country_id == country.id))).all()
                 if projects:
                     p_lines = []
                     for p in projects:
-                        b_short = TECH_TREE.get(p.branch, {}).get("short", p.branch)
                         bar = create_progress_bar(p.progress_rp or 0, p.required_rp or 100, length=8)
-                        lic = " *(Licenc)*" if p.is_licensed else ""
-                        p_lines.append(f"• **{b_short} ({p.target_level}. szint)**{lic}: {bar}")
-                    embed.add_field(name="⏳ Folyamatban lévő projektek", value="\n".join(p_lines), inline=False)
+                        lic = " *(licenc)*" if p.is_licensed else ""
+                        p_lines.append(f"• **{tech_name(p.tech_key)}**{lic}: {bar}")
+                    embed.add_field(name="⏳ Folyamatban", value="\n".join(p_lines)[:1024], inline=False)
                 else:
-                    embed.add_field(name="⏳ Folyamatban lévő projektek", value="Nincs aktív kutatási projekt.", inline=False)
+                    embed.add_field(name="⏳ Folyamatban", value="Nincs futó kutatás (`/research start`).", inline=False)
             except Exception:
                 embed.description = "A kutatási modul adatai jelenleg nem elérhetők."
 

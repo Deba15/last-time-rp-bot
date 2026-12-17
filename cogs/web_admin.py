@@ -269,7 +269,8 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     if is_admin:
         nav_links = """
             <a href="/">Térkép</a>
-            <a href="#states-section">Régiók</a>
+            <a href="/#states-section">Régiók</a>
+            <a href="/kutatas">Kutatás</a>
             <a href="/affairs">Ügyek és napló</a>
             <form method="post" action="/logout" class="nav-form">
                 <button type="submit" class="nav-logout">Kilépés</button>
@@ -278,7 +279,8 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     else:
         nav_links = f"""
             <a href="/">Térkép</a>
-            <a href="#states-section">Régiók</a>
+            <a href="/#states-section">Régiók</a>
+            <a href="/kutatas">Kutatás</a>
             <a href="/login" class="nav-cta">Játékvezetői belépés</a>
         """
 
@@ -422,7 +424,7 @@ def _map_json(name: str) -> str:
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
-    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health")
+    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas")
     if request.path in public_paths or request.path.startswith("/map-assets/"):
         return await handler(request)
     if not _is_authenticated(request):
@@ -1735,6 +1737,141 @@ async def handle_modifier_delete(request: web.Request) -> web.Response:
     raise web.HTTPFound(f"/country/{tag}?msg=Modosito+torolve")
 
 
+async def handle_research(request: web.Request) -> web.Response:
+    """Nyilvános kutatási fa: egy ország kutatott, futó és elérhető technológiái."""
+    from simulation.tech_tree import (TECHS, FOLDERS, BRANCHES, layout, effect_text, is_available,
+                                      cost_and_rp, branch_progress, tech_name)
+    from cogs.research import ResearchedTech, TechProject, current_game_year
+    tag = (request.query.get("orszag") or "").upper()
+    async with get_session() as session:
+        countries = (await session.scalars(select(Country).order_by(Country.name))).all()
+        country = next((c for c in countries if c.tag == tag), None)
+        if not country:
+            country = next((c for c in countries if c.discord_user_id), None) or next((c for c in countries if c.tag == "HUN"), countries[0])
+        have = set((await session.scalars(select(ResearchedTech.tech_key).where(ResearchedTech.country_id == country.id))).all())
+        running = {p.tech_key: p for p in (await session.scalars(select(TechProject).where(TechProject.country_id == country.id))).all()}
+        year = await current_game_year(session)
+    gdp = float(country.gdp or 0)
+    sym = country.currency_symbol or "$"
+
+    opts = "".join(f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)} ({_esc(c.tag)})</option>'
+                   for c in countries)
+    prog = branch_progress(have)
+    summary = "".join(f'<div><span class="stat-label">{_esc(BRANCHES[b]["short"])}</span>'
+                      f'<div class="stat-val">{d}<span class="muted" style="font-size:.9rem;font-weight:500"> / {t}</span></div></div>'
+                      for b, (d, t) in prog.items())
+
+    W, H, BW, BH = 178, 74, 160, 50
+    tabs, panes = [], []
+    for i, (fk, fname) in enumerate(FOLDERS.items()):
+        pos = layout(fk)
+        if not pos:
+            continue
+        ncol = max(c for c, _ in pos.values()) + 1
+        nrow = max(r for _, r in pos.values()) + 1
+        width, height = ncol * W + 20, nrow * H + 10
+        done_n = sum(1 for k in pos if k in have)
+        tabs.append(f'<button type="button" class="btn btn-sm btn-ghost{" active" if i == 0 else ""}" '
+                    f'data-folder="{fk}" onclick="showFolder(\'{fk}\', this)">{_esc(fname)} <small>{done_n}/{len(pos)}</small></button>')
+        lines, boxes = [], []
+        years_row = {}
+        for k, (c, r) in pos.items():
+            years_row[r] = min(years_row.get(r, 9999), TECHS[k]["year"])
+        for r, y in sorted(years_row.items()):
+            boxes.append(f'<div class="tt-year" style="top:{r * H + 14}px">{y}</div>')
+        for k, (c, r) in pos.items():
+            t = TECHS[k]
+            x, y = c * W + 46, r * H + 6
+            for rq in t["req"]:
+                if rq in pos:
+                    pc, pr = pos[rq]
+                    x1, y1 = pc * W + 46 + BW / 2, pr * H + 6 + BH
+                    x2, y2 = x + BW / 2, y
+                    my = (y1 + y2) / 2
+                    cls = "done" if rq in have else ""
+                    lines.append(f'<path class="{cls}" d="M{x1} {y1} C{x1} {my} {x2} {my} {x2} {y2}"/>')
+            if k in have:
+                st, note = "done", "Kész"
+            elif k in running:
+                p = running[k]
+                pct = min(100, (p.progress_rp or 0) / p.required_rp * 100)
+                st, note = "running", f"Folyamatban: {pct:.0f}%"
+            elif any(xk in have for xk in t["xor"]):
+                st, note = "blocked", "Kizárva: " + ", ".join(tech_name(xk) for xk in t["xor"] if xk in have)
+            elif is_available(k, have):
+                cc = cost_and_rp(k, year, gdp)
+                early = f" (+{(cc['ahead_mult'] - 1) * 100:.0f}% korai)" if cc["years_ahead"] else ""
+                st, note = "avail", f"Kutatható: {cc['required_rp']:.0f} RP, {sym}{cc['cost']:,.0f}{early}"
+            else:
+                st, note = "locked", "Előbb kell: " + " vagy ".join(tech_name(rq) for rq in t["req"])
+            tip = f"{t['name']} ({t['year']})\n{effect_text(t['fx'])}\n{note}"
+            if t["xor"]:
+                tip += "\nKizárja: " + ", ".join(tech_name(xk) for xk in t["xor"])
+            bar = ""
+            if st == "running":
+                bar = f'<span class="tt-bar" style="width:{pct:.0f}%"></span>'
+            xor_mark = ' <span class="tt-xor" aria-label="választós">⇄</span>' if t["xor"] else ""
+            boxes.append(f'<div class="tt-node {st}" style="left:{x}px;top:{y}px" title="{_esc(tip)}" tabindex="0">'
+                         f'<span class="tt-name">{_esc(t["name"])}{xor_mark}</span>{bar}</div>')
+        panes.append(f'<div class="tt-pane" data-pane="{fk}" style="{"" if i == 0 else "display:none"}">'
+                     f'<div class="tt-canvas" style="width:{width}px;height:{height}px">'
+                     f'<svg class="tt-lines" width="{width}" height="{height}" aria-hidden="true">{"".join(lines)}</svg>'
+                     f'{"".join(boxes)}</div></div>')
+
+    body = f"""
+    <style>
+      .tt-wrap {{ overflow: auto; border: 1px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 3px; margin: 4px;
+        background: #f3ecdb repeating-linear-gradient(0deg, transparent 0 73px, rgba(43,38,32,.06) 73px 74px); max-height: 78vh; }}
+      .tt-canvas {{ position: relative; }}
+      .tt-lines {{ position: absolute; inset: 0; }}
+      .tt-lines path {{ fill: none; stroke: #a8987a; stroke-width: 1.5; }}
+      .tt-lines path.done {{ stroke: var(--primary); stroke-width: 2; }}
+      .tt-year {{ position: absolute; left: 6px; font-family: var(--font-head); font-weight: 700; color: var(--muted); font-size: 1rem; }}
+      .tt-node {{ position: absolute; width: {BW}px; height: {BH}px; padding: 5px 8px; border: 1px solid var(--ink);
+        background: var(--card); font-size: .8rem; line-height: 1.25; display: flex; align-items: center; overflow: hidden; cursor: help; }}
+      .tt-node:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
+      .tt-node.done {{ background: var(--primary); border-color: var(--primary); color: #f6f0e1; }}
+      .tt-node.avail {{ background: #fbf7ec; border-width: 2px; box-shadow: 2px 2px 0 rgba(43,38,32,.2); }}
+      .tt-node.running {{ background: #f6e7c4; border: 2px solid var(--amber); }}
+      .tt-node.locked {{ background: transparent; border-style: dashed; border-color: var(--border-strong); color: var(--muted); }}
+      .tt-node.blocked {{ background: transparent; border-color: var(--border); color: #a49a88; text-decoration: line-through; }}
+      .tt-bar {{ position: absolute; left: 0; bottom: 0; height: 4px; background: var(--amber); }}
+      .tt-xor {{ color: var(--accent); font-weight: 600; }}
+      .tt-legend {{ display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .85rem; color: var(--muted); margin: 10px 0 4px; }}
+      .tt-legend i {{ display: inline-block; width: 14px; height: 10px; margin-right: 6px; vertical-align: middle; border: 1px solid var(--ink); }}
+      .seg-scroll {{ overflow-x: auto; max-width: 100%; }}
+    </style>
+    <div class="card">
+      <div class="toolbar" style="justify-content:space-between">
+        <h2 style="margin:0">Kutatási fa <span class="count">{_esc(country.name)}, {year}</span></h2>
+        <form method="get" action="/kutatas" style="margin:0">
+          <label for="orszag" style="position:absolute;left:-9999px">Ország</label>
+          <select id="orszag" name="orszag" onchange="this.form.submit()" style="width:auto;min-width:260px">{opts}</select>
+        </form>
+      </div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(120px,1fr))">{summary}</div>
+      <div class="seg-scroll"><div class="seg">{"".join(tabs)}</div></div>
+      <div class="tt-legend">
+        <span><i style="background:var(--primary);border-color:var(--primary)"></i>kész</span>
+        <span><i style="background:#fbf7ec;border-width:2px"></i>most kutatható</span>
+        <span><i style="background:#f6e7c4;border-color:var(--amber)"></i>folyamatban</span>
+        <span><i style="background:transparent;border-style:dashed"></i>előfeltétel hiányzik</span>
+        <span><i style="background:transparent;border-color:var(--border)"></i>kizárva</span>
+        <span><b class="tt-xor">⇄</b> választós: a párja kizáródik</span>
+      </div>
+      <div class="tt-wrap">{"".join(panes)}</div>
+      <p class="muted" style="font-size:.88rem">Vidd az egeret egy technológia fölé a hatásért és az árért. Kutatni Discordon lehet:
+        <code>/research start</code>. A sorok a technológia évét mutatják; aki korábban kutatja, többet fizet érte.</p>
+    </div>
+    <script>
+      function showFolder(f, btn) {{
+        document.querySelectorAll('[data-pane]').forEach(p => p.style.display = p.dataset.pane === f ? '' : 'none');
+        document.querySelectorAll('[data-folder]').forEach(b => b.classList.toggle('active', b === btn));
+      }}
+    </script>"""
+    return _render_page("Kutatás", body, is_admin=_is_authenticated(request))
+
+
 async def handle_affairs_and_logs(request: web.Request) -> web.Response:
     flash = request.query.get("msg", "")
     async with get_session() as session:
@@ -1834,6 +1971,7 @@ def create_web_app() -> web.Application:
     app.router.add_post("/country/{tag}/modifier/add", handle_modifier_add)
     app.router.add_post("/country/{tag}/modifier/delete", handle_modifier_delete)
     app.router.add_get("/affairs", handle_affairs_and_logs)
+    app.router.add_get("/kutatas", handle_research)
     app.router.add_post("/affairs/status", handle_affair_status)
     app.router.add_get("/logout", handle_logout)
     app.router.add_post("/logout", handle_logout)
