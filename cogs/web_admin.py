@@ -308,12 +308,13 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
             {kilepes}
         """
     else:
+        # játékosnak csak a térkép, a választások és a saját techfája
+        belepes = "" if jatekos else '<a href="/orszagom" class="nav-cta">Belépés Discorddal</a>'
         nav_links = f"""
             <a href="/">Térkép</a>
-            <a href="/#states-section">Régiók</a>
-            <a href="/kutatas">Kutatás</a>
             <a href="/valasztasok">Választások</a>
-            {sajat_link}
+            <a href="/kutatas">Techfám</a>
+            {belepes}
             {kilepes if jatekos else ""}
         """
 
@@ -754,7 +755,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               f'<span><b>{len(states_payload)}</b> régió' + (f', <b>{occupied_count}</b> megszállva' if occupied_count else '') + '</span>']
         if treaties:
             dl.append(f'<span><b>{len(treaties)}</b> érvényes szerződés</span>')
-        if pending_affairs:
+        if pending_affairs and is_admin:
             dl.append(f'<a href="/affairs"><b>{pending_affairs}</b> ügy vár döntésre</a>')
         dateline_html = '<div class="dateline">' + "".join(dl) + '</div>'
 
@@ -762,50 +763,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         colspan = 13 if is_admin else 11
 
         states_json = json.dumps(states_payload, ensure_ascii=False).replace("</", "<\\/")
-
-        body = f"""
-        {admin_panel_html}
-
-        <div class="card">
-          <div class="toolbar">
-            <h3 style="margin:0;margin-right:auto;">A világ térképe</h3>
-            <div class="seg" role="group" aria-label="Térképnézet">
-            <button type="button" class="btn btn-sm btn-ghost active" data-region="world" onclick="setRegion('world', this)">Világ</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="europe" onclick="setRegion('europe', this)">Európa</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="mideast" onclick="setRegion('mideast', this)">Közel-Kelet</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="asia" onclick="setRegion('asia', this)">Ázsia</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="africa" onclick="setRegion('africa', this)">Afrika</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="americas" onclick="setRegion('americas', this)">Amerika</button>
-            </div>
-            <select id="mapColorMode" aria-label="Térképmód" onchange="drawMap()" style="max-width:210px;">
-              <option value="owner">Politikai térkép</option>
-              <option value="subject">Alárendeltség</option>
-              <option value="occupation">Megszállások</option>
-              <option value="resources">Nyersanyagok</option>
-              <option value="ethnic">Etnikumok</option>
-              <option value="religion">Vallások</option>
-            </select>
-            <select id="resFilter" aria-label="Nyersanyag" onchange="drawMap()" style="max-width:170px;display:none;">
-              <option value="all">Minden nyersanyag</option>
-              <option value="steel">Acél</option>
-              <option value="oil">Olaj</option>
-              <option value="aluminium">Alumínium</option>
-              <option value="rubber">Gumi</option>
-              <option value="tungsten">Volfrám</option>
-              <option value="chromium">Króm</option>
-              <option value="coal">Szén</option>
-            </select>
-          </div>
-          <div id="resLegend" style="display:none;flex-wrap:wrap;gap:12px;margin:0 0 8px;font-size:0.82rem;color:var(--muted);"></div>
-          <div class="map-wrap">
-            <canvas id="worldMap"></canvas>
-            <div id="mapTooltip"></div>
-          </div>
-          <div id="selectedStateBar">
-            <span class="muted">Kattints egy régióra a részletekért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
-          </div>
-        </div>
-
+        # régió- és országtábla, háborúk, napló: csak a játékvezetőnek
+        admin_kartyak = (f"""
         <div class="card" id="states-section">
           <div class="toolbar">
             <h3 style="margin:0;margin-right:auto;">Régiók <span class="count"><span id="stateMatchCount">{len(states_payload)}</span> találat</span></h3>
@@ -884,6 +843,52 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           </div>
         </div>
 
+""") if is_admin else ""
+
+        body = f"""
+        {admin_panel_html}
+
+        <div class="card">
+          <div class="toolbar">
+            <h3 style="margin:0;margin-right:auto;">A világ térképe</h3>
+            <div class="seg" role="group" aria-label="Térképnézet">
+            <button type="button" class="btn btn-sm btn-ghost active" data-region="world" onclick="setRegion('world', this)">Világ</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="europe" onclick="setRegion('europe', this)">Európa</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="mideast" onclick="setRegion('mideast', this)">Közel-Kelet</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="asia" onclick="setRegion('asia', this)">Ázsia</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="africa" onclick="setRegion('africa', this)">Afrika</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-region="americas" onclick="setRegion('americas', this)">Amerika</button>
+            </div>
+            <select id="mapColorMode" aria-label="Térképmód" onchange="drawMap()" style="max-width:210px;">
+              <option value="owner">Politikai térkép</option>
+              <option value="subject">Alárendeltség</option>
+              <option value="occupation">Megszállások</option>
+              <option value="resources">Nyersanyagok</option>
+              <option value="ethnic">Etnikumok</option>
+              <option value="religion">Vallások</option>
+            </select>
+            <select id="resFilter" aria-label="Nyersanyag" onchange="drawMap()" style="max-width:170px;display:none;">
+              <option value="all">Minden nyersanyag</option>
+              <option value="steel">Acél</option>
+              <option value="oil">Olaj</option>
+              <option value="aluminium">Alumínium</option>
+              <option value="rubber">Gumi</option>
+              <option value="tungsten">Volfrám</option>
+              <option value="chromium">Króm</option>
+              <option value="coal">Szén</option>
+            </select>
+          </div>
+          <div id="resLegend" style="display:none;flex-wrap:wrap;gap:12px;margin:0 0 8px;font-size:0.82rem;color:var(--muted);"></div>
+          <div class="map-wrap">
+            <canvas id="worldMap"></canvas>
+            <div id="mapTooltip"></div>
+          </div>
+          <div id="selectedStateBar">
+            <span class="muted">Kattints egy régióra a részletekért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
+          </div>
+        </div>
+
+        {admin_kartyak}
         <script>
         const IS_ADMIN = {'true' if is_admin else 'false'};
         const ARCULAT = {arculat_json};
@@ -1287,15 +1292,17 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               </small>
             </div></div>
             <div style="display:flex;gap:8px;align-items:center;">
-              <button type="button" class="btn btn-sm btn-ghost" onclick="focusCountryStates('${{st.tag}}')">Az ország összes régiója</button>
+              <button type="button" class="btn btn-sm btn-ghost" onclick="focusCountryStates('${{st.tag}}')">${{IS_ADMIN ? 'Az ország összes régiója' : 'Kiemelés a térképen'}}</button>
               ${{adminForm}}
             </div>`;
         }}
 
         function focusCountryStates(tag) {{
-          document.getElementById('stateOwnerFilter').value = tag;
-          document.getElementById('stateSearch').value = '';
-          document.getElementById('stateContFilter').value = '';
+          if (document.getElementById('stateOwnerFilter')) {{
+            document.getElementById('stateOwnerFilter').value = tag;
+            document.getElementById('stateSearch').value = '';
+            document.getElementById('stateContFilter').value = '';
+          }}
           highlightedTag = tag;
           drawMap();
           renderStatesTable(1);
@@ -1370,6 +1377,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         let filteredStates = ALL_STATES;
 
         function renderStatesTable(resetPage) {{
+          if (!document.getElementById('statesTableBody')) return;
           if (resetPage) statePage = 1;
           const q = document.getElementById('stateSearch').value.trim().toLowerCase();
           const ownerF = document.getElementById('stateOwnerFilter').value;
@@ -2443,11 +2451,14 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         }.get(kod, "")
         hiba += f" (hibakód: {kod}" + (f": {magyarazat}" if magyarazat else "") + ")"
     if not jatekos and not (is_admin and request.query.get("orszag")):
-        return _render_page("Országom", _belepes_kartya(
-            "Országod adatai",
-            "Lépj be a Discord-fiókoddal. Ha a játékvezető már hozzád rendelt egy országot, itt látod a kincstárát, "
-            "a haderejét, a belügyeit és a kutatásait. A többi ország ezen számait csak a saját vezetőjük látja.",
+        return _render_page("Belépés", _belepes_kartya(
+            "Belépés Discorddal",
+            "Lépj be a Discord-fiókoddal, és látod az országod techfáját. Ehhez a játékvezetőnek már hozzád kell "
+            "rendelnie egy országot.",
             hiba), is_admin=is_admin)
+    if not is_admin:
+        # a játékosok a weben csak a térképet, a választásokat és a saját techfájukat látják
+        raise web.HTTPFound("/kutatas")
 
     async with get_session() as session:
         kert = (request.query.get("orszag") or "").upper()
