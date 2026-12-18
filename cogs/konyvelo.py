@@ -33,6 +33,27 @@ async def _jatekosok(session) -> List[Country]:
         Country.discord_user_id.isnot(None), Country.status != "dissolved").order_by(Country.name))).all())
 
 
+async def _rang_tagjai(bot: commands.Bot, rang: discord.Role) -> dict:
+    """A rang tagjai (botok nélkül), discord id -> megjelenített név.
+
+    REST-ből lapozva kérjük le a taglistát (GET /guilds/{id}/members, 1000-esével). Ehhez elég, ha a
+    Developer Portalon be van kapcsolva a Server Members Intent: a gateway-intent (.env) nem kell,
+    és a gyorsítótárra sem hagyatkozunk. Ha a portálon ki van kapcsolva, discord.Forbidden jön."""
+    if bot.intents.members and rang.guild.chunked:
+        return {m.id: m.display_name for m in rang.members if not m.bot}
+    tagok, utana = {}, None
+    while True:
+        lap = await bot.http.get_members(rang.guild.id, 1000, utana)
+        for m in lap:
+            user = m.get("user") or {}
+            if user.get("bot") or str(rang.id) not in (m.get("roles") or []):
+                continue
+            tagok[int(user["id"])] = m.get("nick") or user.get("global_name") or user.get("username") or user["id"]
+        if len(lap) < 1000:
+            return tagok
+        utana = int(lap[-1]["user"]["id"])
+
+
 @app_commands.guild_only()
 class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát figyelmeztetés csőd és inaktivitás esetén"):
     def __init__(self, bot: commands.Bot):
@@ -142,17 +163,14 @@ class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát
         await interaction.response.defer(ephemeral=True)
         cimzettek = {}  # discord id -> név a jelentéshez
         if rang is not None:
-            if not self.bot.intents.members:
+            try:
+                cimzettek = await _rang_tagjai(self.bot, rang)
+            except discord.Forbidden:
                 return await interaction.followup.send(
-                    "📨 Nem ment ki semmi: a bot nem látja a rangok tagjait.\n"
-                    "1. Developer Portal → a bot → **Bot** fül → **Server Members Intent** bekapcsolása.\n"
-                    "2. A szerver `.env` fájljába: `MEMBERS_INTENT=1`, aztán a bot újraindítása.\n"
+                    "📨 Nem ment ki semmi: a Discord nem adja ki a botnak a szerver taglistáját.\n"
+                    "Developer Portal → a bot → **Bot** fül → **Server Members Intent** bekapcsolása "
+                    "és **Save Changes**. Újraindítás nem kell.\n"
                     "Addig rang nélkül használd: akkor azok kapják meg, akiknek van országa.", ephemeral=True)
-            if interaction.guild and not interaction.guild.chunked:
-                await interaction.guild.chunk()
-            for m in rang.members:
-                if not m.bot:
-                    cimzettek[m.id] = m.display_name
             if not cimzettek:
                 return await interaction.followup.send(
                     f"📨 Nem ment ki semmi: a {rang.mention} rangnak nincs tagja.", ephemeral=True)
