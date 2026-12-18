@@ -33,7 +33,7 @@ HU = {
     "PGF": "Távol-keleti Ideiglenes Kormány", "PHI": "Fülöp-szigetek", "POL": "Lengyelország",
     "POR": "Portugália", "PRC": "Kínai Népköztársaság", "PRU": "Peru", "PUE": "Puerto Rico",
     "QAT": "Katar", "RAJ": "Brit India", "ROM": "Románia", "RWA": "Ruanda-Urundi",
-    "SAF": "Dél-afrikai Unió", "SAU": "Nedzsd Szultánság", "HEJ": "Hidzsázi Királyság", "SHM": "Dzsebel Sammar Emirátus",
+    "SAF": "Dél-afrikai Unió", "SAU": "Nedzsd Szultánság", "DNZ": "Danzigi Szabad Város", "MEM": "Memel-vidék", "HEJ": "Hidzsázi Királyság", "SHM": "Dzsebel Sammar Emirátus",
     "ASR": "Asíri Idríszida Emirátus", "IMO": "Ománi Imámság", "SHN": "Sanhszi klikk (Saan)",
     "SHX": "Sanhszi klikk", "SIA": "Sziám", "SIE": "Sierra Leone", "SIK": "Hszincsiangi klikk",
     "SOM": "Olasz Szomáliföld", "SOV": "Orosz SZSZK", "SPR": "Spanyolország", "SRL": "Ceylon",

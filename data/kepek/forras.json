@@ -134,6 +134,11 @@
   "licenc": "Public domain",
   "szerzo": "{{Creator:https://www.loc.gov/pictures/related/?fi=name&amp;q=Bain%20News%20Service; publisher; Bain News Service}}"
  },
+ "portre/DNZ.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Heinrich_Sahm.jpg",
+  "licenc": "Public domain",
+  "szerzo": "Unknown authorUnknown author"
+ },
  "portre/ECU.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Dr_Jose_Luis_Tamayoc_Foto_Oficial.jpg",
   "licenc": "Public domain",
@@ -724,6 +729,11 @@
   "licenc": "Public domain",
   "szerzo": "Madden and others"
  },
+ "zaszlo/DNZ.png": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Free_City_of_Danzig.svg",
+  "licenc": "Public domain",
+  "szerzo": "Mnmazur"
+ },
  "zaszlo/DOM.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Dominican_Republic.svg",
   "licenc": "Public domain",
@@ -993,6 +1003,11 @@
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_China_(1912%E2%80%931928).svg",
   "licenc": "Public domain",
   "szerzo": "Original: en:Provisional Government of the Republic of China (1912) Vector:  Kibinsky"
+ },
+ "zaszlo/MEM.png": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_France.svg",
+  "licenc": "Public domain",
+  "szerzo": "Original: Unknown Vector:  SKopp"
  },
  "zaszlo/MEN.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_China_(1912%E2%80%931928).svg",

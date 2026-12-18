@@ -469,6 +469,8 @@ NO_ELECTIONS = {
     "TIB": ("authoritarian", "Teokrácia", "XIII. dalai láma kormánya (Kasag)", "kersz"),
     "YEM": ("authoritarian", "Zajdita imámság", "Jahja imám udvara", "kersz"),
     "SAU": ("authoritarian", "Nadzsd szultánság", "Ibn Szaúd és az ihván", "kersz"),
+    "DNZ": ("democracy", "Szabad város a Népszövetség védelme alatt", "Szenátus (Heinrich Sahm)", "konz"),
+    "MEM": ("authoritarian", "Antant igazgatás (francia főbiztos)", "Francia főbiztosság", "konz"),
     "HEJ": ("authoritarian", "Hásimita királyság", "Huszein király udvara", "monar"),
     "SHM": ("authoritarian", "Törzsi emírség", "A Rasíd-ház", "monar"),
     "ASR": ("authoritarian", "Idríszida emírség", "Al-Idríszi emír és a szúfi rend", "kersz"),

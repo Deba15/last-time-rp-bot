@@ -14,7 +14,7 @@ PENZNEM = {
     "HUN": ("korona", "K"), "AUS": ("korona", "K"), "CZE": ("csehszlovák korona", "Kč"), "POL": ("lengyel márka", "mk"),
     "ROM": ("lej", "lej"), "YUG": ("dinár", "din"), "BUL": ("leva", "lv"), "GRE": ("drachma", "dr"),
     "ALB": ("frank", "fr"), "TUR": ("török líra", "LT"), "FIN": ("finn márka", "mk"), "EST": ("észt márka", "mk"),
-    "LAT": ("lett rubel", "LR"), "LIT": ("auksinas", "auks"), "CLT": ("lengyel márka", "mk"),
+    "LAT": ("lett rubel", "LR"), "LIT": ("auksinas", "auks"), "CLT": ("lengyel márka", "mk"), "DNZ": ("danzigi márka", "M"), "MEM": ("márka", "M"),
     "UKR": ("karbovanec", "krb"), "BLR": ("rubel", "rbl"), "ARM": ("rubel", "rbl"), "AZR": ("rubel", "rbl"),
     "GEO": ("grúz manát", "manát"), "TMB": ("rubel", "rbl"), "FER": ("rubel", "rbl"), "PGF": ("rubel", "rbl"),
     "BUK": ("buharai tanga", "tanga"), "KHO": ("rubel", "rbl"), "BAS": ("rubel", "rbl"), "TAN": ("rubel", "rbl"),

@@ -19,6 +19,9 @@ import os
 import sqlite3
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from data.penznemek_1921 import PENZNEM  # noqa: E402
+
 # tag: (név, szín, forrás-tag, GDP/fő szorzó, {HOI4 state ID: népesség ezer főben})
 UJ = {
     "HEJ": ("Hidzsázi Királyság", "#c8a018", "SAU", 1.3, {679: 250, 856: 500, 855: 50}),
@@ -123,6 +126,11 @@ def apply(db_path):
                     (round(gdp, 2), round(gdp * stre, 2), pop, srow["id"]))
         _skalaz(cur, srow["id"], gdp)
     cur.execute("update countries set name=? where tag='SAU' and name in ('Saudi Arabia', 'Szaúd-Arábia')", (SAU_NEV,))
+
+    # pénznem az 1921-es táblából (a sor a forrásországtól másolódott)
+    for tag in UJ:
+        if tag in PENZNEM:
+            cur.execute("update countries set currency_name=?, currency_symbol=? where tag=?", (*PENZNEM[tag], tag))
 
     c.commit()
     tagek = [*UJ, "SAU", "OMA", "TUR", "ITA", "SYR"]
