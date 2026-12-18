@@ -8,7 +8,7 @@ Mit csinál:
     (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Háil = HOI4 al-Kaszím) és az
     Idríszida Asír (Nadzsrán) külön ország; Dzsauf és a Rub el-Háli gazdátlan sivatag.
   - Omán: a belső Omán az Ománi Imámság (Szíbi szerződés, 1920); Maszkat brit védnökség marad.
-  - Anatólia: Antalya olasz megszállási zóna, Kilikia és a Marás–Antep sáv a francia Szíriához tartozik.
+  - Anatólia: Antalya olasz zóna, Kilikia a francia Szíriáé, Konstantinápoly brit megszállás alatt.
 
 Az új országok a forrásország (SAU, OMA) sorának és szektorainak másolatai, játékos nélkül.
 A régiót kapó és vesztő országok GDP-je a régió lakossága × a forrásország egy főre jutó
@@ -27,9 +27,12 @@ UJ = {
     "IMO": ("Ománi Imámság", "#d6bf8c", "OMA", 0.7, {1015: 150}),
 }
 # meglévő országok közötti átadás: (régió, új gazda)
-# Antalya olasz zóna; Kilikia (Mersin–Adana) és a Marás–Antep sáv (HOI4: Malatya) francia,
-# Antep ostroma 1921 februárjáig tartott. Urfát (Diyarbakır) a franciák 1920 áprilisában feladták.
-ATAD = [(342, "ITA"), (345, "SYR"), (344, "SYR")]
+# 1920. december 29-i állapot: Antalya olasz zóna, Kilikia (Mersin–Adana) francia, a Marás–Antep
+# sáv (HOI4: Malatya) török; Konstantinápoly brit megszállás alatt (a HOI4 Izmit régiója a
+# Fekete-tenger partján messze keletre nyúlik, ezért török marad).
+ATAD = [(342, "ITA"), (345, "SYR"), (344, "TUR"), (797, "ENG"), (347, "TUR")]
+# az átadott anatóliai régiók egy főre jutó GDP-je (vilag_1921: TUR 900 $ × K 0,55)
+ANATOLIA_PCAP = 495.0
 # gazdátlan sivatag (a referenciatérképeken fehér): a Nefúd és Dzsauf, valamint a Rub el-Háli
 GAZDATLAN = [854, 678]
 SAU_NEV = "Nedzsd Szultánság"
@@ -71,7 +74,7 @@ def apply(db_path):
         regi = next(t for t, i in tag_id.items() if i == regi_id)
         if regi == uj:
             continue
-        p, _ = pcap(regi)
+        p = ANATOLIA_PCAP  # egységes érték, hogy az ide-oda mozgatás ne csúsztassa el a GDP-t
         cur.execute("update states set country_id=? where id=?", (tag_id[uj], sid))
         allapot(regi, -pop, -pop * p)
         allapot(uj, pop, pop * p)
