@@ -435,6 +435,18 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
       .map-info {{ left: 8px; right: 8px; bottom: 8px; font-size: 0.85rem; }}
     }}
     .map-panel .btn {{ min-height: 36px; }}
+    .val-panel {{ width: 0; min-width: 100%; font-size: .84rem; }}
+    .val-panel[hidden] {{ display: none; }}
+    .val-fej {{ display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }}
+    .val-fej select {{ width: auto; min-height: 36px; }}
+    .val-jel {{ display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; }}
+    .val-jel div {{ min-width: 0; line-height: 1.25; }} .val-jel div:nth-child(n+2):not(:last-child) {{ text-align: center; }}
+    .val-jel div:last-child {{ text-align: right; }}
+    .val-jel strong {{ display: block; font-family: var(--font-head); font-size: 1.1rem; overflow-wrap: anywhere; }}
+    .val-jel b {{ font-family: var(--font-head); font-size: 1.5rem; font-variant-numeric: lining-nums; }}
+    .map-info .val-allamok {{ display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: .84rem; }}
+    .val-sav {{ position: relative; display: flex; height: 16px; border: 1px solid var(--ink); margin: 6px 0; }}
+    .val-sav::after {{ content: ""; position: absolute; left: 50%; top: -5px; bottom: -5px; border-left: 2px dashed var(--ink); }}
     .map-modes .btn.active, .map-panel .seg .btn.active {{ background: var(--ink); color: var(--bg); }}
     .map-info {{ position: absolute; left: 12px; right: 12px; bottom: 12px; margin: 0 !important; padding: 8px 12px !important;
       background: rgba(246, 240, 225, 0.95); border: 1px solid var(--ink) !important; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); z-index: 10; }}
@@ -502,7 +514,7 @@ async def auth_middleware(request: web.Request, handler):
     request["lt_jatekos"] = jatekos
     request["lt_admin"] = _jelszavas_admin(request) or bool(jatekos and await wj.gm_e(jatekos["id"]))
     wj.AKTUALIS.set({"jatekos": jatekos, "admin": request["lt_admin"]})
-    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas", "/valasztasok",
+    public_paths = ("/", "/api/state", "/api/states", "/api/valasztas", "/login", "/logout", "/health", "/kutatas", "/valasztasok",
                     "/orszagom", "/auth/discord", "/auth/callback", "/kepek-forrasa")
     if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/", "/kepek/")):
         return await handler(request)
@@ -893,12 +905,14 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="resources" onclick="setMode('resources', this)">Nyersanyagok</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="ethnic" onclick="setMode('ethnic', this)">Etnikumok</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="religion" onclick="setMode('religion', this)">Vallások</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="election" onclick="setMode('election', this)">Választások</button>
               </div>
               <div class="map-mobil">
                 <select id="mapColorMode" aria-label="Térképmód" onchange="setMode(this.value)">
                   <option value="owner">Politikai</option><option value="subject">Alárendeltség</option>
                   <option value="occupation">Megszállások</option><option value="resources">Nyersanyagok</option>
                   <option value="ethnic">Etnikumok</option><option value="religion">Vallások</option>
+                  <option value="election">Választások</option>
                 </select>
                 <select id="mapRegionSel" aria-label="Térképnézet" onchange="setRegion(this.value, document.querySelector('[data-region=&quot;' + this.value + '&quot;]'))">
                   <option value="world">Világ</option><option value="europe">Európa</option><option value="mideast">Közel-Kelet</option>
@@ -925,6 +939,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                   <option value="coal">Szén</option>
                 </select>
               </div>
+              <div id="valPanel" class="val-panel" hidden></div>
               <div id="resLegend" style="display:none;flex-wrap:wrap;gap:4px 12px;font-size:0.8rem;color:var(--muted);"></div>
             </div>
             <div id="selectedStateBar" class="map-info">
@@ -1028,6 +1043,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           if (!st) return [toRgb('#6b6b6b'), null];
           if (mode === 'occupation') return [toRgb(st.occ ? (st.occ.captured ? '#c0392b' : '#e08a3c') : '#8a8a80'), null];
           if (mode === 'ethnic' || mode === 'religion') return [toRgb(groupInfo(groupOf(st, mode), mode)[1]), null];
+          if (mode === 'election') {{
+            // csak az amerikai tagállamok színesek: a győztes színe, csíkozva, ha szoros vagy a régió megoszlik
+            const v = valRegio(st);
+            if (!v) return [toRgb(st.tag === 'NINCS' ? tagColor('NINCS') : '#d8cdb2'), null];
+            const c = toRgb(v.szin);
+            return [c, v.masik ? toRgb(v.masik) : v.szoros ? mix(c, [255, 255, 255], 0.45) : null];
+          }}
           if (mode === 'resources') {{
             const r = st.res || {{}};
             const empty = toRgb('#7d7d74');
@@ -1062,6 +1084,70 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           if (st.lord) return [own, toRgb(tagColor(st.lord))];
           return [own, null];
         }}
+        // Választások mód: az adatot az első megnyitáskor kérjük le
+        let VAL = null, valNezet = 0;
+        const escH = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+        const szazalek = v => Number(v).toLocaleString('hu-HU', {{ minimumFractionDigits: 1, maximumFractionDigits: 1 }}) + '%';
+        const valMod = () => document.getElementById('mapColorMode').value === 'election';
+        const valRegio = st => VAL && VAL.nezetek.length ? VAL.nezetek[valNezet].regiok[st.hid] : null;
+        async function valBetolt() {{
+          const p = document.getElementById('valPanel');
+          p.hidden = false;
+          if (!VAL) {{
+            p.textContent = 'Választási adatok betöltése…';
+            try {{
+              const r = await fetch('/api/valasztas');
+              if (!r.ok) throw new Error(r.status);
+              VAL = await r.json();
+            }} catch (e) {{ p.textContent = 'A választási adatokat nem sikerült betölteni. Próbáld újra később.'; return; }}
+            if (!valMod()) {{ p.hidden = true; return; }}
+          }}
+          valPanel();
+          drawMap();
+          valKozelit();
+        }}
+        function valPanel() {{
+          const p = document.getElementById('valPanel');
+          if (!VAL.nezetek.length) {{ p.textContent = 'Az Egyesült Államokban most nincs versengő választás.'; return; }}
+          const n = VAL.nezetek[valNezet];
+          p.innerHTML = `<div class="val-fej"><select id="valEv" aria-label="Melyik választás" onchange="valValt(this.selectedIndex)">
+              ${{VAL.nezetek.map((x, i) => `<option${{i === valNezet ? ' selected' : ''}}>${{escH(x.cimke)}}</option>`).join('')}}</select>
+              <a href="/valasztasok?orszag=USA&amp;terkep=${{encodeURIComponent(n.k)}}#elnok">Részletek</a></div>
+            <div class="val-jel">${{n.jeloltek.map(j => `<div><strong>${{escH(j.nev)}}</strong>${{j.part !== j.nev ? escH(j.part) + '<br>' : ''}}
+              <b style="color:${{j.szin}}">${{j.elektor}}</b> elektor, ${{szazalek(j.szaz)}}</div>`).join('')}}</div>
+            <div class="val-sav">${{n.jeloltek.map(j => `<span style="width:${{j.elektor * 100 / VAL.osszes}}%;background:${{j.szin}}"></span>`).join('')}}</div>
+            <div class="muted">${{VAL.kell}} elektor kell a győzelemhez. Csíkos: szoros állam. ${{escH(n.bev)}}</div>`;
+        }}
+        function valValt(i) {{ valNezet = i; valPanel(); drawMap(); const st = ALL_STATES.find(s => s.id === selectedStateId); if (st) selectState(st); }}
+        function valKozelit() {{
+          // az Egyesült Államok a panel és az alsó sáv közé
+          if (!mapReady || !VAL.nezetek.length) return;
+          const g = Object.keys(VAL.nezetek[valNezet].regiok).map(h => GEO[h]).filter(Boolean);
+          const x0 = Math.min(...g.map(a => a[0] - 2 * Math.sqrt(a[3]))), x1 = Math.max(...g.map(a => a[0] + 2 * Math.sqrt(a[3])));
+          const y0 = Math.min(...g.map(a => a[1] - 2 * Math.sqrt(a[4]))), y1 = Math.max(...g.map(a => a[1] + 2 * Math.sqrt(a[4])));
+          const rect = document.getElementById('worldMap').getBoundingClientRect();
+          const pr = document.querySelector('.map-panel').getBoundingClientRect();
+          const also = document.getElementById('selectedStateBar').getBoundingClientRect().top - rect.top - 10;
+          const oldalt = pr.width < rect.width * 0.5;  // széles képernyőn a panel mellé fér, különben alá
+          const bal = oldalt ? pr.right - rect.left + 10 : 10, felso = oldalt ? 10 : pr.bottom - rect.top + 10;
+          const w = rect.width - bal - 10, h = Math.max(120, also - felso);
+          const rs = document.getElementById('mapRegionSel');
+          if (rs) rs.value = 'americas';
+          view.s = Math.min(w / (x1 - x0), h / (y1 - y0));
+          view.x = (x0 + x1) / 2 - (bal + w / 2) / view.s;
+          view.y = (y0 + y1) / 2 - (felso + h / 2) / view.s;
+          document.querySelectorAll('[data-region]').forEach(b => b.classList.remove('active'));
+          render();
+        }}
+        function valSzoveg(st) {{
+          const v = valRegio(st);
+          if (!v) return '';
+          if (v.allamok.length > 1) return v.allamok.map(a => `<div><span class="swatch" style="background:${{a.szin}}"></span>${{escH(a.nev)}}: ${{a.elektor}} elektor, ${{escH(a.part)}}${{a.szaz.length ? ' ' + szazalek(a.szaz[0][1]) : ''}}</div>`).join('');
+          const a = v.allamok[0];
+          return `<div><span class="swatch" style="background:${{a.szin}}"></span><strong>${{a.elektor}} elektor, ${{escH(a.part)}}</strong></div>`
+            + a.szaz.map(([p, s]) => `<div>${{escH(p)}}: ${{szazalek(s)}}</div>`).join('');
+        }}
+
         const LORDS = new Set(ALL_STATES.filter(s => s.lord).map(s => s.lord));
         const SUB_LABEL = {{colony: 'gyarmata', puppet: 'bábállama'}};
 
@@ -1132,10 +1218,10 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             if (!(h > 0 && h < N)) continue;
             let [c, s] = stateColors(st, mode);
             if (st.id === selectedStateId) {{ c = mix(c, [255, 255, 255], 0.45); if (s) s = mix(s, [255, 255, 255], 0.45); }}
-            else if (highlightedTag && st.tag === highlightedTag) {{ c = mix(c, [255, 255, 255], 0.2); if (s) s = mix(s, [255, 255, 255], 0.2); }}
+            else if (highlightedTag && st.tag === highlightedTag && mode !== 'election') {{ c = mix(c, [255, 255, 255], 0.2); if (s) s = mix(s, [255, 255, 255], 0.2); }}
             base[h] = pack(...c);
             stripe[h] = s ? pack(...s) : 0;
-            stBorder[h] = pack(...mix(c, [0, 0, 0], 0.22));
+            stBorder[h] = mode === 'election' && valRegio(st) ? pack(243, 234, 212) : pack(...mix(c, [0, 0, 0], 0.22));
             const key = (mode === 'ethnic' || mode === 'religion') ? 'g:' + groupOf(st, mode)
               : mode === 'owner' ? (st.occ && st.occ.captured ? st.occ.tag : st.tag) : st.tag;
             if (!(key in tagIdx)) tagIdx[key] = Object.keys(tagIdx).length;
@@ -1170,6 +1256,11 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           const byTag = {{}};
           for (const st of ALL_STATES) {{
             if (!GEO[st.hid] || st.tag === 'NINCS') continue;
+            if (mode === 'election' && st.tag === 'USA') {{
+              const v = valRegio(st), g = GEO[st.hid];
+              if (v) mapLabels.push({{ szam: true, x: g[0], y: g[1], ang: 0, len: 3 * Math.sqrt(g[3]), thick: 3 * Math.sqrt(g[4]), text: String(v.n) }});
+              continue;
+            }}
             const grp = mode === 'ethnic' || mode === 'religion';
             if (grp && !groupOf(st, mode)) continue;
             const t = grp ? groupOf(st, mode) : (mode === 'owner' && st.occ && st.occ.captured) ? st.occ.tag : st.tag;
@@ -1217,7 +1308,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             ctx.font = `bold 20px "Cormorant Garamond", Georgia, serif`;
             if ('letterSpacing' in ctx) ctx.letterSpacing = '2px';
             const w20 = ctx.measureText(lb.text).width;
-            let size = Math.min(20 * (L * 0.85) / w20, T * 0.75, 72);
+            let size = Math.min(20 * (L * 0.85) / w20, T * 0.75, lb.szam ? 30 : 72);
+            if (lb.szam && view.s > 0.3) size = Math.max(size, 11);
             if (size < 7.5) continue;
             for (const off of [-MAP_W, 0, MAP_W]) {{
               const sx = (lb.x + off - view.x) * view.s, sy = (lb.y - view.y) * view.s;
@@ -1227,6 +1319,11 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               ctx.font = `bold ${{size.toFixed(1)}}px "Cormorant Garamond", Georgia, serif`;
               if ('letterSpacing' in ctx) ctx.letterSpacing = `${{(size * 0.12).toFixed(1)}}px`;
               ctx.fillStyle = 'rgba(15, 12, 8, 0.62)';
+              if (lb.szam) {{
+                ctx.font = `600 ${{(size * 0.8).toFixed(1)}}px "Fira Sans", sans-serif`;
+                ctx.letterSpacing = '0px'; ctx.lineWidth = 3; ctx.lineJoin = 'round';
+                ctx.strokeStyle = 'rgba(43, 38, 32, 0.6)'; ctx.strokeText(lb.text, 0, 0); ctx.fillStyle = '#fbf3df';
+              }}
               ctx.fillText(lb.text, 0, 0);
               ctx.restore();
             }}
@@ -1273,7 +1370,9 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           const minS = Math.min(rect.height / MAP_H, rect.width / MAP_W);
           view.s = Math.max(minS, Math.min(8, view.s));
           const visH = rect.height / view.s;
-          view.y = visH >= MAP_H ? (MAP_H - visH) / 2 : Math.max(0, Math.min(MAP_H - visH, view.y));
+          // a Választások mód magas panelje alá az északi perem fölötti tengert is be lehet húzni
+          const fent = valMod() ? document.querySelector('.map-panel').offsetHeight / view.s : 0;
+          view.y = visH >= MAP_H ? (MAP_H - visH) / 2 : Math.max(-fent, Math.min(MAP_H - visH, view.y));
           view.x = ((view.x % MAP_W) + MAP_W) % MAP_W;
         }}
 
@@ -1339,8 +1438,10 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               <br><small class="muted">
                 ${{CONT_NAMES[st.cont] || st.cont}} · ${{fmtPop(st.pop)}} lakos · fejlettség ${{fmtNum(st.dev)}} · infrastruktúra ${{fmtNum(st.inf)}} · nyersanyag: ${{formatRes(st.res)}}
               </small>
+              ${{valMod() ? `<div class="val-allamok">${{valSzoveg(st)}}</div>` : ''}}
             </div></div>
             <div style="display:flex;gap:8px;align-items:center;">
+              ${{valMod() && st.tag !== 'NINCS' ? `<a class="btn btn-sm" href="/valasztasok?orszag=${{st.tag}}">Választások</a>` : ''}}
               <button type="button" class="btn btn-sm btn-ghost" onclick="focusCountryStates('${{st.tag}}')">${{IS_ADMIN ? 'Az ország összes régiója' : 'Kiemelés a térképen'}}</button>
               ${{adminForm}}
             </div>`;
@@ -1394,6 +1495,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             <div><strong style="color:var(--accent)">${{st.cname}}</strong></div>
             ${{st.lord ? `<div>${{st.lordn}} (${{st.lord}}) ${{SUB_LABEL[st.sub] || 'alattvalója'}}</div>` : ''}}
             ${{occLine}}
+            ${{valMod() ? valSzoveg(st) : ''}}
             ${{ETHNO_S[st.hid] ? `<div>Etnikum: <strong>${{groupInfo(ETHNO_S[st.hid][0], 'ethnic')[0]}}</strong> • Vallás: <strong>${{groupInfo(ETHNO_S[st.hid][1], 'religion')[0]}}</strong></div>` : ''}}
             <div style="color:var(--muted);font-size:0.78rem;">${{fmtPop(st.pop)}} lakos · ${{formatRes(st.res)}}</div>
           `;
@@ -1495,6 +1597,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           document.getElementById('mapColorMode').value = mode;
           btn = btn || document.querySelector('[data-mode="' + mode + '"]');
           document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
+          if (mode === 'election') {{ drawMap(); valBetolt(); return; }}
+          document.getElementById('valPanel').hidden = true;
           drawMap();
         }}
         // a térkép a fejléc alatt a képernyő teljes magasságát kitölti
@@ -1510,6 +1614,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         renderStatesTable(1);
         </script>"""
     return _render_page("Térkép", body, is_admin=is_admin, flash=flash, dateline=dateline_html)
+
+
+async def handle_api_valasztas(request: web.Request) -> web.Response:
+    """A világtérkép Választások módjának adatai."""
+    from utils.web_usa import vilagterkep_adat
+    async with get_session() as session:
+        return web.json_response(await vilagterkep_adat(session))
 
 
 async def handle_gamestate_update(request: web.Request) -> web.Response:
@@ -2755,6 +2866,7 @@ def create_web_app() -> web.Application:
     app.router.add_get("/affairs", handle_affairs_and_logs)
     app.router.add_get("/kutatas", handle_research)
     app.router.add_get("/valasztasok", handle_elections)
+    app.router.add_get("/api/valasztas", handle_api_valasztas)
     app.router.add_post("/valasztasok/jovahagy", handle_election_approve)
     app.router.add_post("/valasztasok/usa", handle_usa_szerkeszt)
     if os.path.isdir(TECH_ICONS_DIR):
