@@ -140,10 +140,15 @@ async def handle_discord_visszateres(request: web.Request) -> web.Response:
     kod = request.query.get("code", "")
     allapot = request.query.get("state", "")
     vart = request.cookies.get(ALLAPOT_SUTI, "")
+    if request.query.get("error"):
+        # a Discord küldte vissza (pl. a felhasználó a Mégse gombot nyomta)
+        raise web.HTTPFound("/orszagom?hiba=discord&kod=" + "".join(
+            ch for ch in request.query["error"] if ch.isalnum() or ch == "_")[:40])
     if not kod or not vart or not hmac.compare_digest(allapot, vart):
-        raise web.HTTPFound("/orszagom?hiba=megszakadt")
+        raise web.HTTPFound("/orszagom?hiba=megszakadt" + ("" if vart else "&kod=nincs_suti"))
+    fejlec = {"User-Agent": "DiscordBot (https://github.com, 1.0) LastTimeWeb", "Accept": "application/json"}
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as http:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), headers=fejlec) as http:
             async with http.post(f"{DISCORD_API}/oauth2/token", data={
                 "client_id": client_id(),
                 "client_secret": os.getenv("DISCORD_CLIENT_SECRET", ""),
@@ -152,16 +157,23 @@ async def handle_discord_visszateres(request: web.Request) -> web.Response:
                 "redirect_uri": _visszairanyitas(request),
             }) as r:
                 if r.status != 200:
-                    logger.warning("Discord token-csere sikertelen: %s", r.status)
-                    raise web.HTTPFound("/orszagom?hiba=discord")
+                    szoveg = (await r.text())[:300]
+                    logger.warning("Discord token-csere sikertelen: %s %s", r.status, szoveg)
+                    try:
+                        import json as _json
+                        _j = _json.loads(szoveg); kod = str(_j.get("error") or _j.get("code") or r.status)
+                    except ValueError:
+                        kod = f"http_{r.status}"
+                    raise web.HTTPFound("/orszagom?hiba=discord&kod=" + "".join(ch for ch in kod if ch.isalnum() or ch == "_")[:40])
                 token = (await r.json()).get("access_token", "")
             async with http.get(f"{DISCORD_API}/users/@me", headers={"Authorization": f"Bearer {token}"}) as r:
                 if r.status != 200:
-                    raise web.HTTPFound("/orszagom?hiba=discord")
+                    logger.warning("Discord felhasználó-lekérés sikertelen: %s", r.status)
+                    raise web.HTTPFound(f"/orszagom?hiba=discord&kod=users_{r.status}")
                 felh = await r.json()
     except aiohttp.ClientError as exc:
         logger.warning("Discord belépési hiba: %s", exc)
-        raise web.HTTPFound("/orszagom?hiba=discord")
+        raise web.HTTPFound("/orszagom?hiba=discord&kod=halozat")
     uid = int(felh["id"])
     nev = felh.get("global_name") or felh.get("username") or str(uid)
     _RANG_GYORSITO.pop(uid, None)

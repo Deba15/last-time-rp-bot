@@ -2430,6 +2430,16 @@ async def handle_orszagom(request: web.Request) -> web.Response:
     jatekos = _jatekos(request)
     is_admin = _is_authenticated(request)
     hiba = _BELEPES_HIBAK.get(request.query.get("hiba", ""), "")
+    if hiba and request.query.get("kod"):
+        kod = request.query["kod"]
+        magyarazat = {
+            "invalid_client": "rossz DISCORD_CLIENT_SECRET vagy DISCORD_CLIENT_ID a szerver .env fájljában",
+            "invalid_grant": "a visszairányítási cím nem egyezik a Developer Portalon beállítottal, vagy lejárt a kód",
+            "access_denied": "a belépést a Discord oldalán megszakítottad",
+            "nincs_suti": "a böngésző nem tartotta meg a sütit; próbáld újra ugyanabban az ablakban",
+            "halozat": "a szerver nem érte el a Discordot",
+        }.get(kod, "")
+        hiba += f" (hibakód: {kod}" + (f": {magyarazat}" if magyarazat else "") + ")"
     if not jatekos and not (is_admin and request.query.get("orszag")):
         return _render_page("Országom", _belepes_kartya(
             "Országod adatai",
