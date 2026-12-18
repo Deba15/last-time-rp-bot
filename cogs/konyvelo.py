@@ -2,6 +2,7 @@
 Könyvelő: privát üzenetben szól a játékosnak, ha csődbe ment az országa (üres a kincstár), vagy rég / keveset RP-zett.
 Alapból ki van kapcsolva; GM kapcsolja be: /konyvelo kapcsolo
 """
+import asyncio
 import logging
 from typing import List
 
@@ -130,6 +131,31 @@ class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát
         await interaction.followup.send(embed=discord.Embed(
             title=f"📒 Könyvelő: {'bekapcsolva' if be else 'kikapcsolva'}", description=szoveg_[:4096],
             color=discord.Color.blurple()), ephemeral=True)
+
+    @app_commands.command(name="korlevel", description="GM: privát üzenet minden játékosnak, akinek van országa")
+    @app_commands.describe(szoveg="Az üzenet szövege, változtatás nélkül megy ki")
+    @gm_only()
+    async def korlevel(self, interaction: discord.Interaction, szoveg: str):
+        await interaction.response.defer(ephemeral=True)
+        async with get_session() as session:
+            cimzettek = {}
+            for c in await _jatekosok(session):  # egy játékos több országgal is csak egyszer kapja meg
+                cimzettek.setdefault(int(c.discord_user_id), c.name)
+        kezbesitve, sikertelen = 0, []
+        for uid, orszag in cimzettek.items():
+            try:
+                user = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
+                await user.send(szoveg)
+                kezbesitve += 1
+            except discord.HTTPException:
+                sikertelen.append(f"<@{uid}> – {orszag}")
+            await asyncio.sleep(1)  # a Discord privátüzenet-korlátja miatt
+        valasz = f"📨 Körlevél kiküldve: **{kezbesitve}/{len(cimzettek)}** játékosnak."
+        if sikertelen:
+            valasz += "\nNem fogad privát üzenetet a bottól:\n" + "\n".join(sikertelen)
+        await interaction.followup.send(valasz[:2000], ephemeral=True)
+        await send_audit_log(self.bot, "📨 Körlevél", f"{interaction.user.mention}: {szoveg}"[:4000],
+                             discord.Color.blurple())
 
     @app_commands.command(name="proba", description="GM: egy szöveg kipróbálása, csak neked küldi el privátban")
     @app_commands.describe(helyzet="A helyzet neve a szövegfájlból")
