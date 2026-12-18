@@ -14,6 +14,119 @@ from simulation.subjects import (
 )
 from utils.permissions import gm_only
 
+# Bábállam bekebelezésének feltételei
+ANNEX_MAX_AUTONOMY = 25.0   # legfeljebb ennyi autonómiájú bábot lehet annektálni
+ANNEX_PP_COST = 50.0        # politikai erő ára
+ANNEX_STABILITY_COST = 0.03 # az úr stabilitásvesztesége (beolvasztási feszültség)
+
+
+async def annex_subject(session, sub: Country, lord: Country, rnd: int) -> dict:
+    """A báb összes régiója, kincstára és hadereje az úrhoz kerül, a báb megszűnik.
+    A báb saját alattvalói az úr közvetlen alattvalói lesznek."""
+    from cogs.war import transfer_state_ownership, finalize_country_dissolution
+    from cogs.military import MilitaryUnit, MilitaryVariant
+    from database.models import State
+
+    states = (await session.scalars(select(State).where(State.country_id == sub.id))).all()
+    treasury = max(0.0, float(sub.treasury or 0.0))  # az utolsó régióval a kincstár is átkerül
+    gdp_moved = 0.0
+    for st in states:
+        info = await transfer_state_ownership(session, st, lord, rnd, f"{sub.name} bekebelezése")
+        gdp_moved += info.get("transferred_gdp", 0.0)
+    if (sub.treasury or 0.0) > 0:  # ha régió nélküli volt
+        lord.treasury = float(lord.treasury or 0.0) + float(sub.treasury)
+        sub.treasury = 0.0
+
+    # haderő: az alapegységek beolvadnak az úr azonos egységeibe, a saját tervezésű variánsok feloszlanak
+    lord_units = {u.unit_code: u for u in (await session.scalars(
+        select(MilitaryUnit).where(MilitaryUnit.country_id == lord.id))).all()}
+    moved_units = 0
+    for u in (await session.scalars(select(MilitaryUnit).where(MilitaryUnit.country_id == sub.id))).all():
+        n = (u.active_count or 0) + (u.reserve_count or 0) + (u.training_count or 0)
+        moved_units += n
+        target = lord_units.get(u.unit_code)
+        if target:
+            target.active_count = (target.active_count or 0) + (u.active_count or 0)
+            target.reserve_count = (target.reserve_count or 0) + (u.reserve_count or 0)
+            target.training_count = (target.training_count or 0) + (u.training_count or 0)
+            u.active_count = u.reserve_count = u.training_count = 0
+        else:
+            u.country_id = lord.id
+    for v in (await session.scalars(select(MilitaryVariant).where(MilitaryVariant.country_id == sub.id))).all():
+        v.active_count = v.reserve_count = v.training_count = 0
+
+    vassals = await subjects_of(session, sub.id)
+    for v in vassals:
+        v.overlord_id = lord.id
+    release_subject(sub)
+    await finalize_country_dissolution(session, sub, rnd)
+    session.add(RoundLog(round_number=rnd, country_id=lord.id, event_type="SUBJECT_ANNEXED",
+                         description=f"{lord.name} bekebelezte bábállamát, {sub.name} országot "
+                                     f"({len(states)} régió)."))
+    return {"states": len(states), "gdp": gdp_moved, "treasury": treasury,
+            "units": moved_units, "vassals": [v.tag for v in vassals]}
+
+
+class AnnexConfirm(discord.ui.View):
+    def __init__(self, user_id: int, sub_id: int, lord_id: int):
+        super().__init__(timeout=120)
+        self.user_id, self.sub_id, self.lord_id = user_id, sub_id, lord_id
+
+    @discord.ui.button(label="Bekebelezés megerősítése", style=discord.ButtonStyle.danger)
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("❌ Ezt nem te indítottad.", ephemeral=True)
+        self.stop()
+        async with get_session() as session:
+            sub = await session.get(Country, self.sub_id)
+            lord = await session.get(Country, self.lord_id)
+            err = await _annex_check(session, sub, lord)
+            if err:
+                return await interaction.response.edit_message(content=err, view=None)
+            from cogs.internal_affairs import get_or_create_political_profile
+            pol = await get_or_create_political_profile(session, lord.id)
+            pol.political_power = float(pol.political_power or 0.0) - ANNEX_PP_COST
+            lord.stability = max(0.0, float(lord.stability or 0.5) - ANNEX_STABILITY_COST)
+            name = sub.name
+            res = await annex_subject(session, sub, lord, await _round(session))
+            await session.commit()
+        await interaction.response.edit_message(content="✅ Kész.", view=None)
+        extra = f"\nA báb alattvalói mostantól {lord.name} alattvalói: {', '.join(res['vassals'])}." if res["vassals"] else ""
+        await interaction.followup.send(
+            f"🏴 **{lord.name}** bekebelezte bábállamát, **{name}** országot.\n"
+            f"• Átkerült: `{res['states']}` régió, kb. `{res['gdp'] / 1e9:,.2f} Mrd` GDP (90%-os hasznosulással), "
+            f"`{res['treasury'] / 1e9:,.2f} Mrd` kincstár, `{res['units']}` katonai egység\n"
+            f"• Ár: `-{ANNEX_PP_COST:.0f}` politikai erő, `-{ANNEX_STABILITY_COST * 100:.0f}%` stabilitás{extra}")
+
+    @discord.ui.button(label="Mégse", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if interaction.user.id != self.user_id:
+            return await interaction.response.send_message("❌ Ezt nem te indítottad.", ephemeral=True)
+        self.stop()
+        await interaction.response.edit_message(content="Bekebelezés elvetve.", view=None)
+
+
+async def _annex_check(session, sub: Optional[Country], lord: Optional[Country]) -> Optional[str]:
+    """None, ha annektálható; különben a hibaüzenet."""
+    from cogs.war import War, WarParticipant
+    if not sub or not lord or sub.overlord_id != lord.id or (sub.status or "active") == "dissolved":
+        return "❌ Ez az ország nem a te alattvalód."
+    if sub.subject_type != "puppet":
+        return "❌ Csak bábállamot lehet bekebelezni, gyarmatot nem."
+    if (sub.autonomy or 0) > ANNEX_MAX_AUTONOMY:
+        return (f"❌ **{sub.name}** autonómiája `{sub.autonomy:.0f}/100`. Bekebelezni csak "
+                f"`{ANNEX_MAX_AUTONOMY:.0f}` alatt lehet (alacsonyabb adóval és stabil úrral lassul a növekedése).")
+    at_war = await session.scalar(
+        select(WarParticipant.id).join(War, War.id == WarParticipant.war_id)
+        .where(War.status == "active", WarParticipant.country_id.in_([sub.id, lord.id])).limit(1))
+    if at_war:
+        return "❌ Háború alatt nem lehet bábot bekebelezni."
+    from cogs.internal_affairs import get_or_create_political_profile
+    pol = await get_or_create_political_profile(session, lord.id)
+    if float(pol.political_power or 0.0) < ANNEX_PP_COST:
+        return f"❌ Kevés a politikai erő: `{pol.political_power or 0:.0f}` van, `{ANNEX_PP_COST:.0f}` kell."
+    return None
+
 
 async def _round(session) -> int:
     gs = await session.scalar(select(GameState).limit(1))
@@ -112,6 +225,27 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
             await session.commit()
             await interaction.response.send_message(f"🕊️ {me.name} szabadon engedte **{sub.name}** országát.")
 
+    @app_commands.command(name="annektal",
+                          description=f"Saját bábállam bekebelezése (autonómia ≤ {ANNEX_MAX_AUTONOMY:.0f}, {ANNEX_PP_COST:.0f} PP)")
+    @app_commands.autocomplete(alattvalo=country_autocomplete)
+    async def annektal(self, interaction: discord.Interaction, alattvalo: str):
+        async with get_session() as session:
+            me = await self._mine(session, interaction.user.id)
+            sub = await session.scalar(select(Country).where(Country.tag == alattvalo.upper()))
+            err = await _annex_check(session, sub, me)
+            if err:
+                return await interaction.response.send_message(err, ephemeral=True)
+            if sub.discord_user_id:
+                return await interaction.response.send_message(
+                    f"❌ **{sub.name}** országot játékos irányítja. Ha ő is beleegyezik, a GM a "
+                    f"`/alattvalo beallit tipus:Bekebelezés az úrba` paranccsal végezheti el.", ephemeral=True)
+            msg = (f"Biztosan bekebelezed **{sub.name}** ({sub.tag}) bábállamot? Az összes régiója, kincstára és "
+                   f"hadereje hozzád kerül, az ország megszűnik. Ára `{ANNEX_PP_COST:.0f}` politikai erő és "
+                   f"`{ANNEX_STABILITY_COST * 100:.0f}%` stabilitás. **Nem vonható vissza.**")
+            view = AnnexConfirm(interaction.user.id, sub.id, me.id)
+            await session.commit()
+        await interaction.response.send_message(msg, view=view, ephemeral=True)
+
     @app_commands.command(name="ado", description="Egy alattvaló adójának beállítása (0–50%)")
     @app_commands.autocomplete(alattvalo=country_autocomplete)
     async def ado(self, interaction: discord.Interaction, alattvalo: str, szazalek: app_commands.Range[int, 0, 50]):
@@ -133,6 +267,7 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
         app_commands.Choice(name="Gyarmat", value="colony"),
         app_commands.Choice(name="Báb", value="puppet"),
         app_commands.Choice(name="Felszabadítás (független lesz)", value="release"),
+        app_commands.Choice(name="Bekebelezés az úrba (megszűnik)", value="annex"),
     ])
     @gm_only()
     async def beallit(self, interaction: discord.Interaction, alattvalo: str, tipus: app_commands.Choice[str],
@@ -142,6 +277,16 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
             sub = await session.scalar(select(Country).where(Country.tag == alattvalo.upper()))
             if not sub:
                 return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
+            if tipus.value == "annex":
+                if not sub.overlord_id:
+                    return await interaction.response.send_message("❌ Ennek az országnak nincs ura.", ephemeral=True)
+                lord = await session.get(Country, sub.overlord_id)
+                name, lord_name = sub.name, lord.name
+                res = await annex_subject(session, sub, lord, await _round(session))
+                await session.commit()
+                return await interaction.response.send_message(
+                    f"🏴 **[GM]** {lord_name} bekebelezte {name} országot "
+                    f"({res['states']} régió, {res['units']} katonai egység).")
             if tipus.value == "release":
                 release_subject(sub)
                 await session.commit()
