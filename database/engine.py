@@ -80,6 +80,21 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_migrate_sqlite_columns)
+        await conn.run_sync(_magyar_orszagnevek)
+
+
+def _magyar_orszagnevek(sync_conn) -> None:
+    """Az import angol vagy tag-alapnevét magyarra cseréli. Egyedi (átnevezett) nevet nem bánt."""
+    from data.orszag_nevek_hu import HU
+    from data.hoi4_importer import COUNTRY_NAME_MAP
+    try:
+        sorok = sync_conn.execute(text("SELECT id, tag, name FROM countries")).fetchall()
+    except Exception:
+        return
+    for cid, tag, nev in sorok:
+        uj = HU.get(tag)
+        if uj and nev != uj and (not nev or nev == tag or nev == COUNTRY_NAME_MAP.get(tag)):
+            sync_conn.execute(text("UPDATE countries SET name = :n WHERE id = :i"), {"n": uj, "i": cid})
 
 
 @asynccontextmanager
