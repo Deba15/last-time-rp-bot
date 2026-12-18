@@ -407,6 +407,27 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     #worldMap {{ display: block; width: 100%; aspect-ratio: 5632 / 1800; height: auto; max-height: 80vh; min-height: 380px; cursor: grab; }}
     #worldMap:active {{ cursor: grabbing; }}
     #mapTooltip {{ position: absolute; pointer-events: none; background: #f6f0e1; color: var(--text); border: 1px solid var(--ink); padding: 8px 12px; font-size: 0.84rem; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); display: none; z-index: 20; max-width: 290px; }}
+    body {{ overflow-x: clip; }}
+    .map-hero {{ width: 100vw; margin: -22px 0 22px calc(50% - 50vw); }}
+    .map-hero.egyedul {{ margin-bottom: 0; }}
+    .container:has(.map-hero.egyedul) {{ margin-bottom: 0; }}
+    .map-hero .map-wrap {{ margin: 0; border: none; outline: none; border-bottom: 1px solid var(--ink); height: 80vh; background: #598497; }}
+    .map-hero #worldMap {{ width: 100%; height: 100%; aspect-ratio: auto; max-height: none; min-height: 0; }}
+    .map-panel {{ position: absolute; top: 12px; left: 12px; max-width: calc(100% - 24px); display: flex; flex-direction: column; gap: 6px;
+      background: rgba(246, 240, 225, 0.94); border: 1px solid var(--ink); padding: 8px; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); z-index: 10; }}
+    .map-panel-row {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
+    .map-mobil {{ display: none; gap: 6px; }}
+    @media (max-width: 760px) {{
+      .map-panel {{ right: 8px; left: 8px; top: 8px; padding: 6px; }}
+      .map-panel .seg {{ display: none !important; }}
+      .map-mobil {{ display: flex; }}
+      .map-mobil select {{ flex: 1; min-width: 0; min-height: 40px; }}
+      .map-info {{ left: 8px; right: 8px; bottom: 8px; font-size: 0.85rem; }}
+    }}
+    .map-panel .btn {{ min-height: 36px; }}
+    .map-modes .btn.active, .map-panel .seg .btn.active {{ background: var(--ink); color: var(--bg); }}
+    .map-info {{ position: absolute; left: 12px; right: 12px; bottom: 12px; margin: 0 !important; padding: 8px 12px !important;
+      background: rgba(246, 240, 225, 0.95); border: 1px solid var(--ink) !important; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); z-index: 10; }}
     #selectedStateBar {{ margin-top: 12px; padding: 8px 0; border-top: 1px dotted var(--border-strong); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.9rem; }}
     .swatch {{ display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: middle; border: 1px solid rgba(0,0,0,0.35); }}
     code {{ font-size: 0.85em; background: var(--card-2); padding: 1px 5px; }}
@@ -846,48 +867,58 @@ async def handle_dashboard(request: web.Request) -> web.Response:
 """) if is_admin else ""
 
         body = f"""
-        {admin_panel_html}
-
-        <div class="card">
-          <div class="toolbar">
-            <h3 style="margin:0;margin-right:auto;">A világ térképe</h3>
-            <div class="seg" role="group" aria-label="Térképnézet">
-            <button type="button" class="btn btn-sm btn-ghost active" data-region="world" onclick="setRegion('world', this)">Világ</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="europe" onclick="setRegion('europe', this)">Európa</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="mideast" onclick="setRegion('mideast', this)">Közel-Kelet</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="asia" onclick="setRegion('asia', this)">Ázsia</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="africa" onclick="setRegion('africa', this)">Afrika</button>
-            <button type="button" class="btn btn-sm btn-ghost" data-region="americas" onclick="setRegion('americas', this)">Amerika</button>
-            </div>
-            <select id="mapColorMode" aria-label="Térképmód" onchange="drawMap()" style="max-width:210px;">
-              <option value="owner">Politikai térkép</option>
-              <option value="subject">Alárendeltség</option>
-              <option value="occupation">Megszállások</option>
-              <option value="resources">Nyersanyagok</option>
-              <option value="ethnic">Etnikumok</option>
-              <option value="religion">Vallások</option>
-            </select>
-            <select id="resFilter" aria-label="Nyersanyag" onchange="drawMap()" style="max-width:170px;display:none;">
-              <option value="all">Minden nyersanyag</option>
-              <option value="steel">Acél</option>
-              <option value="oil">Olaj</option>
-              <option value="aluminium">Alumínium</option>
-              <option value="rubber">Gumi</option>
-              <option value="tungsten">Volfrám</option>
-              <option value="chromium">Króm</option>
-              <option value="coal">Szén</option>
-            </select>
-          </div>
-          <div id="resLegend" style="display:none;flex-wrap:wrap;gap:12px;margin:0 0 8px;font-size:0.82rem;color:var(--muted);"></div>
+        <section class="map-hero{'' if is_admin else ' egyedul'}" aria-label="Világtérkép">
           <div class="map-wrap">
             <canvas id="worldMap"></canvas>
             <div id="mapTooltip"></div>
+            <div class="map-panel">
+              <div class="seg map-modes" role="group" aria-label="Térképmód">
+                <button type="button" class="btn btn-sm btn-ghost active" data-mode="owner" onclick="setMode('owner', this)">Politikai</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="subject" onclick="setMode('subject', this)">Alárendeltség</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="occupation" onclick="setMode('occupation', this)">Megszállások</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="resources" onclick="setMode('resources', this)">Nyersanyagok</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="ethnic" onclick="setMode('ethnic', this)">Etnikumok</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="religion" onclick="setMode('religion', this)">Vallások</button>
+              </div>
+              <div class="map-mobil">
+                <select id="mapColorMode" aria-label="Térképmód" onchange="setMode(this.value)">
+                  <option value="owner">Politikai</option><option value="subject">Alárendeltség</option>
+                  <option value="occupation">Megszállások</option><option value="resources">Nyersanyagok</option>
+                  <option value="ethnic">Etnikumok</option><option value="religion">Vallások</option>
+                </select>
+                <select id="mapRegionSel" aria-label="Térképnézet" onchange="setRegion(this.value, document.querySelector('[data-region=&quot;' + this.value + '&quot;]'))">
+                  <option value="world">Világ</option><option value="europe">Európa</option><option value="mideast">Közel-Kelet</option>
+                  <option value="asia">Ázsia</option><option value="africa">Afrika</option><option value="americas">Amerika</option>
+                </select>
+              </div>
+              <div class="map-panel-row">
+                <div class="seg" role="group" aria-label="Térképnézet">
+                  <button type="button" class="btn btn-sm btn-ghost active" data-region="world" onclick="setRegion('world', this)">Világ</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-region="europe" onclick="setRegion('europe', this)">Európa</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-region="mideast" onclick="setRegion('mideast', this)">Közel-Kelet</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-region="asia" onclick="setRegion('asia', this)">Ázsia</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-region="africa" onclick="setRegion('africa', this)">Afrika</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-region="americas" onclick="setRegion('americas', this)">Amerika</button>
+                </div>
+                <select id="resFilter" aria-label="Nyersanyag" onchange="drawMap()" style="display:none;">
+                  <option value="all">Minden nyersanyag</option>
+                  <option value="steel">Acél</option>
+                  <option value="oil">Olaj</option>
+                  <option value="aluminium">Alumínium</option>
+                  <option value="rubber">Gumi</option>
+                  <option value="tungsten">Volfrám</option>
+                  <option value="chromium">Króm</option>
+                  <option value="coal">Szén</option>
+                </select>
+              </div>
+              <div id="resLegend" style="display:none;flex-wrap:wrap;gap:4px 12px;font-size:0.8rem;color:var(--muted);"></div>
+            </div>
+            <div id="selectedStateBar" class="map-info">
+              <span class="muted">Kattints egy régióra a részletekért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
+            </div>
           </div>
-          <div id="selectedStateBar">
-            <span class="muted">Kattints egy régióra a részletekért. Görgővel nagyíthatsz, húzással mozgathatod.</span>
-          </div>
-        </div>
-
+        </section>
+        {admin_panel_html}
         {admin_kartyak}
         <script>
         const IS_ADMIN = {'true' if is_admin else 'false'};
@@ -966,7 +997,9 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             GEO = geo.states;
             terrainImg = tImg;
             mapReady = true;
-            setRegion('world', document.querySelector('[data-region="world"]'));
+            // álló telefonon az egész világ túl kicsi lenne: ott Európával indulunk
+            const kezdo = window.innerWidth < 760 && window.innerHeight > window.innerWidth ? 'europe' : 'world';
+            setRegion(kezdo, document.querySelector('[data-region="' + kezdo + '"]'));
             drawMap();
             // a talpas feliratbetű később tölt be; ha megjött, újrarajzoljuk a címkéket
             if (document.fonts) document.fonts.ready.then(() => drawMap());
@@ -1201,7 +1234,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           }}
           const ctx = canvas.getContext('2d');
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.fillStyle = '#2c4f66';
+          ctx.fillStyle = '#598497';  // a térkép tengerszíne, hogy a sávok ne üssenek el
           ctx.fillRect(0, 0, rect.width, rect.height);
           if (!mapReady) return;
           clampView(rect);
@@ -1245,6 +1278,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         function setRegion(reg, btn) {{
           document.querySelectorAll('[data-region]').forEach(b => b.classList.remove('active'));
           if (btn) btn.classList.add('active');
+          const rs = document.getElementById('mapRegionSel');
+          if (rs) rs.value = reg;
           if (!mapReady) return;
           const rect = document.getElementById('worldMap').getBoundingClientRect();
           const [x0, y0, x1, y1] = REGION_VIEWS[reg] || REGION_VIEWS.world;
@@ -1442,7 +1477,21 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           }}
         }}
 
-        window.addEventListener('resize', render);
+        function setMode(mode, btn) {{
+          document.getElementById('mapColorMode').value = mode;
+          btn = btn || document.querySelector('[data-mode="' + mode + '"]');
+          document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
+          drawMap();
+        }}
+        // a térkép a fejléc alatt a képernyő teljes magasságát kitölti
+        function sizeMap() {{
+          const w = document.querySelector('.map-hero .map-wrap');
+          if (!w) return;
+          const top = w.getBoundingClientRect().top + window.scrollY;
+          w.style.height = Math.max(420, window.innerHeight - top) + 'px';
+        }}
+        sizeMap();
+        window.addEventListener('resize', () => {{ sizeMap(); render(); }});
         initMap();
         renderStatesTable(1);
         </script>"""
