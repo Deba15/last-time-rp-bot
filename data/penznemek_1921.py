@@ -38,7 +38,8 @@ PENZNEM = {
     # Közel-Kelet, Afrika
     "EGY": ("egyiptomi font", "E£"), "SUD": ("egyiptomi font", "E£"), "PAL": ("egyiptomi font", "E£"),
     "JOR": ("egyiptomi font", "E£"), "SYR": ("szíriai font", "LS"), "LEB": ("szíriai font", "LS"),
-    "IRQ": ("rúpia", "Rs"), "SAU": ("rijál", "rijál"), "YEM": ("Mária Terézia-tallér", "MTT"),
+    "IRQ": ("rúpia", "Rs"), "SAU": ("rijál", "rijál"), "HEJ": ("hidzsázi rijál", "rijál"), "SHM": ("Mária Terézia-tallér", "MTT"),
+    "ASR": ("Mária Terézia-tallér", "MTT"), "IMO": ("Mária Terézia-tallér", "MTT"), "YEM": ("Mária Terézia-tallér", "MTT"),
     "OMA": ("rúpia", "Rs"), "KUW": ("rúpia", "Rs"), "BHR": ("rúpia", "Rs"), "QAT": ("rúpia", "Rs"),
     "UAE": ("rúpia", "Rs"), "FSA": ("rúpia", "Rs"), "ETH": ("Mária Terézia-tallér", "MTT"),
     "LIB": ("libériai dollár", "$"),

@@ -24,6 +24,11 @@
   "licenc": "Public domain",
   "szerzo": "Unknown authorUnknown author"
  },
+ "portre/ASR.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Muhammad_bin_Ali_al-Idrisi_(%D9%85%D8%AD%D9%85%D8%AF_%D8%A8%D9%86_%D8%B9%D9%84%D9%8A_%D8%A7%D9%84%D8%A5%D8%AF%D8%B1%D9%8A%D8%B3%D9%8A).jpg",
+  "licenc": "Public domain",
+  "szerzo": "Unknown authorUnknown author"
+ },
  "portre/AST.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Billy_Hughes_1919.jpg",
   "licenc": "Public domain",
@@ -221,6 +226,11 @@
  },
  "portre/HAI.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Philipe_Sudre_Dartiguenave.jpg",
+  "licenc": "Public domain",
+  "szerzo": "Unknown authorUnknown author"
+ },
+ "portre/HEJ.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Sharif_Husayn.jpg",
   "licenc": "Public domain",
   "szerzo": "Unknown authorUnknown author"
  },
@@ -424,6 +434,11 @@
   "licenc": "Public domain",
   "szerzo": "Saudi Press Agency"
  },
+ "portre/SHM.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Abdullah_meteb_alrasheed.jpg",
+  "licenc": "Public domain",
+  "szerzo": ""
+ },
  "portre/SHX.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Yan_Xishan.jpg",
   "licenc": "Public domain",
@@ -568,6 +583,11 @@
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Armenian_SSR_(1922).svg",
   "licenc": "Public domain",
   "szerzo": "https://commons.wikimedia.org/wiki/User:Hugh_Jass"
+ },
+ "zaszlo/ASR.png": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Idrisid_Emirate_of_Asir_(1909-1930).svg",
+  "licenc": "CC BY-SA 4.0",
+  "szerzo": "Dekodrak"
  },
  "zaszlo/AST.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_Australia_(converted).svg",
@@ -829,6 +849,11 @@
   "licenc": "Public domain",
   "szerzo": "Wrestlingring"
  },
+ "zaszlo/HEJ.png": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_Hejaz_(1917).svg",
+  "licenc": "Public domain",
+  "szerzo": "Orange Tuesday at English Wikipedia / (Original text: Orange Tuesday (talk))"
+ },
  "zaszlo/HNC.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_China_(1912%E2%80%931928).svg",
   "licenc": "Public domain",
@@ -853,6 +878,11 @@
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_Iceland_(1918%E2%80%931944).svg",
   "licenc": "Public domain",
   "szerzo": "Original: Matthías Þórðarson Vector:  Gustavo Ronconi"
+ },
+ "zaszlo/IMO.png": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_The_Imamate_of_Oman.svg",
+  "licenc": "Public domain",
+  "szerzo": "User:Sir Iain"
  },
  "zaszlo/INC.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_France.svg",
@@ -1118,6 +1148,11 @@
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_Nejd_(1921).svg",
   "licenc": "Public domain",
   "szerzo": "Orange Tuesday at en.wikipedia"
+ },
+ "zaszlo/SHM.png": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Emirate_of_Ha%27il.svg",
+  "licenc": "CC BY-SA 3.0",
+  "szerzo": "Guilherme Paula"
  },
  "zaszlo/SHN.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_China_(1912%E2%80%931928).svg",
