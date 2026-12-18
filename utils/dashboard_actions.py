@@ -169,7 +169,7 @@ async def adokulcs(i: discord.Interaction):
         if v is None:
             return await mi.response.send_message("❌ Számot adj meg, pl. `35`.", ephemeral=True)
         await futtat(mi, "economy tax", kulcs_szazalek=v)
-    await i.response.send_modal(SzamModal("Adókulcs", "Új adókulcs (%)", "pl. 35 (vegyes gazdaságban ez az ideális)", k, alap))
+    await i.response.send_modal(SzamModal("Adókulcs", "Új adókulcs (%)", "pl. 35 (vegyes gazdaságnál ez az ideális)", k, alap))
 
 
 KOLTSEGVETES = [
@@ -213,7 +213,7 @@ async def beruhazas(i: discord.Interaction):
 
 async def presztizs(i: discord.Interaction):
     async def valasztott(si: discord.Interaction, v: str):
-        await si.response.send_message("Biztosan elindítod? A költséget azonnal levonja a kincstárból.",
+        await si.response.send_message("Elindítod? Az árát rögtön levonja a kincstárból.",
                                        view=Megerosites(lambda mi: futtat(mi, "economy prestige", projekt=v)),
                                        ephemeral=True)
     await _valassz(i, "Melyik presztízsprojekt?", _opciok(valasztek(i.client, "economy prestige", "projekt")), valasztott)
@@ -277,7 +277,7 @@ async def doktrina(i: discord.Interaction):
 
 
 async def erodites(i: discord.Interaction):
-    await i.response.send_message("Építsünk egy erődszintet? Az árát azonnal levonja a kincstárból.",
+    await i.response.send_message("Építesz egy erődszintet? Az árát rögtön levonja a kincstárból.",
                                   view=Megerosites(lambda mi: futtat(mi, "military fortify")), ephemeral=True)
 
 
@@ -314,7 +314,7 @@ async def kutatas_leallitas(i: discord.Interaction):
               for p in fut][:25]
 
     async def valasztott(si: discord.Interaction, v: str):
-        await si.response.send_message("Biztosan leállítod? A ráfordított pénz és RP elvész.",
+        await si.response.send_message("Leállítod? Ami pénzt és RP-t eddig beletettél, elvész.",
                                        view=Megerosites(lambda mi: futtat(mi, "research cancel", technologia=v)),
                                        ephemeral=True)
     await _valassz(i, "Melyik kutatást állítod le?", opciok, valasztott)
@@ -330,7 +330,7 @@ async def kutatas_fokusz(i: discord.Interaction):
 
 async def rendelet(i: discord.Interaction):
     async def valasztott(si: discord.Interaction, v: str):
-        await si.response.send_message("Biztosan kiadod a rendeletet?",
+        await si.response.send_message("Kiadod a rendeletet?",
                                        view=Megerosites(lambda mi: futtat(mi, "belpolitika veszrendelet", tipus=v)),
                                        ephemeral=True)
     await _valassz(i, "Melyik vészrendelet?", _opciok(valasztek(i.client, "belpolitika veszrendelet", "tipus")), valasztott)

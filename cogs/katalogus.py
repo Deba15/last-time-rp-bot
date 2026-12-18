@@ -53,96 +53,90 @@ def build_catalog_embeds() -> List[discord.Embed]:
     E: List[discord.Embed] = []
 
     # 0. Bevezető
-    e = discord.Embed(
-        title="📖 Last Time — katalógus",
+    E.append(discord.Embed(
+        title="Last Time — katalógus",
         color=SZIN,
         description=(
-            "Itt minden megtalálható, amire pénzt költhetsz: **mennyibe kerül, mit ad, és mi történik, "
-            "ha nem foglalkozol vele**. A számokat a bot a saját beállításaiból írja ki, és ha változnak, "
-            "ez a csatorna magától frissül.\n\n"
-            "• **1 kör = 1 év.** A bevétel, a kiadás és a növekedés a kör zárásakor számolódik el.\n"
-            "• A legtöbb ár **a GDP-d százaléka**, így egy kis és egy nagy országnak arányosan ugyanannyiba kerül.\n"
-            "• A parancsok mellett zárójelben látod, hol találod a játékban."
+            "Mi mennyibe kerül, mit ad, és mi lesz, ha nem törődsz vele. A számokat a bot a saját "
+            "beállításaiból veszi, és ha módosítunk valamin, ez a csatorna magától frissül.\n\n"
+            "Egy kör egy év. A bevétel, a kiadás és a növekedés a kör zárásakor számolódik el. "
+            "A legtöbb ár a GDP-d százaléka, vagyis kis és nagy országnak arányosan ugyanannyi.\n\n"
+            "A legtöbb dolgot az `/attekintes` gombjaival intézheted. A címekben azt látod, melyik "
+            "lapfülön, melyik gomb alatt van."
         ),
-    )
-    E.append(e)
+    ))
 
     # 1. Adó és kincstár
-    rendszer = {"free_market": "Szabadpiac", "hybrid": "Vegyes gazdaság", "planned": "Tervgazdaság"}
-    opt = " · ".join(f"{rendszer.get(k, k)}: **{_pct(v * 100, 0)}**" for k, v in OPTIMAL_TAX_RATES.items())
-    e = discord.Embed(title="💰 Adó és kincstár (`/economy tax`)", color=SZIN)
-    e.add_field(name="Az ideális adókulcs gazdasági rendszerenként", inline=False, value=(
-        f"{opt}\n"
-        "Minden százalékpont eltérés az ideálistól (felfelé **és** lefelé is) **1,8%-kal** gyengíti a "
-        "növekedést, legfeljebb 55%-kal. Példa: vegyes gazdaságban 25%-os adó = 10 pont eltérés = "
-        "18%-kal lassabb növekedés. 5 pontnál nagyobb túladóztatás a szektorokat is lassítja."))
-    e.add_field(name="Mennyi pénz legyen a kincstárban", inline=False, value=(
-        "• **A GDP 10–25%-a** a jó sáv.\n"
-        "• **25% fölött** a többlet 20%-a évente elfolyik. Ha közben 30%-nál magasabb az adó, "
-        "még −1,5% stabilitás is jár érte.\n"
-        "• **50% fölött** további évi 3% kezelési költség.\n"
-        "• Az alacsony kincstár önmagában nem baj, amíg a kör egyenlege pozitív."))
+    rendszer = {"free_market": "szabadpiacnál", "hybrid": "vegyes gazdaságnál", "planned": "tervgazdaságnál"}
+    opt = ", ".join(f"{rendszer.get(k, k)} {_pct(v * 100, 0)}" for k, v in OPTIMAL_TAX_RATES.items())
+    e = discord.Embed(title="💰 Adó és kincstár (Gazdaság → Adókulcs)", color=SZIN)
+    e.add_field(name="Melyik adókulcs a jó", inline=False, value=(
+        f"Az ideális kulcs {opt}.\n"
+        "Minden százalékpont eltérés 1,8%-kal lassítja a növekedést, akár felfelé, akár lefelé térsz el "
+        "(legfeljebb 55%-kal). Vegyes gazdaságban a 25%-os adó tehát 18%-kal lassabb növekedést jelent. "
+        "Ha 5 pontnál jobban túladóztatsz, a szektorok is lassulnak."))
+    e.add_field(name="Mennyi pénz maradjon a kincstárban", inline=False, value=(
+        "A GDP 10–25%-a elég. Ami 25% fölött van, annak évente a 20%-a elfolyik, és ha közben 30%-nál "
+        "magasabb az adó, a stabilitás is csökken 1,5%-kal. 50% fölött még évi 3% kezelési költség is jön.\n"
+        "Kevés pénzzel sincs baj, amíg a kör nem zárul mínuszban."))
     e.add_field(name="Ha elfogy a pénz", inline=False, value=(
-        "• **Deficit + üres kincstár:** −0,05 infrastruktúra, −2% stabilitás, −0,5 pont írástudás körönként.\n"
-        f"• **Mínuszba ment kincstár:** államadósság lesz belőle, évi **{_pct(DEBT_INTEREST_RATE * 100)}** kamattal.\n"
-        "• **Pénznyomtatás** (`/economy monetary`): kifizeti a hiányt, de inflációt okoz."))
+        "Ha a kör mínuszos és a kincstár is kiürül, minden körben −0,05 infrastruktúra, −2% stabilitás és "
+        "−0,5 pont írástudás a vége. "
+        f"A mínuszba csúszott kincstárból államadósság lesz, évi {_pct(DEBT_INTEREST_RATE * 100)} kamattal. "
+        "Pénznyomtatással (`/economy monetary`) ki lehet fizetni a hiányt, de abból infláció lesz."))
     E.append(e)
 
     # 2. Költségvetés
-    e = discord.Embed(title="📊 Költségvetés (`/economy budget_set`)", color=SZIN, description=(
-        "A költségvetés a GDP százalékában adja meg, mire költesz évente. Minden tételnek van egy "
-        "**kötelező minimuma**: ha kevesebbet adsz, a bot automatikusan pótolja (és szól). "
-        "Ami a minimum fölött van, az fejleszt."))
-    e.add_field(name="Mit ad a minimum feletti rész", inline=False, value=(
-        "• 🎓 **Oktatás:** írástudás +0,35 pont évente minden plusz GDP-százalékért, és több kutatási pont.\n"
-        "• 🛤️ **Infrastruktúra:** +0,035 szint évente minden plusz GDP-százalékért.\n"
-        "• 🏥 **Egészségügy:** stabilitás nő.\n"
-        "• 🏠 **Jólét:** 2% fölött csökkenti a korrupciót és növeli a stabilitást; 2% alatt évente "
-        "+1% korrupció és −1% stabilitás.\n"
-        "• 🔬 **Kutatás:** több kutatási pont (RP).\n"
-        "• 🪖 **Hadügy:** ebből fizeted a hadsereg fenntartását. Ha több, a hadsereg lojalitása és "
-        "tapasztalata nő; ha kevesebb, a hiányt a kincstárból vonja le a bot."))
+    e = discord.Embed(title="📊 Költségvetés (Gazdaság → Költségvetés)", color=SZIN, description=(
+        "Azt állítod be, hogy a GDP hány százalékát költöd évente egy-egy területre. Mindegyiknek van "
+        "kötelező minimuma; ha kevesebbet adsz, a bot pótolja és szól. A minimum fölötti rész fejleszt."))
+    e.add_field(name="Mit kapsz a minimum fölötti pénzért", inline=False, value=(
+        "Oktatás: minden plusz GDP-százalék évi +0,35 pont írástudás, és több kutatási pont.\n"
+        "Infrastruktúra: minden plusz GDP-százalék évi +0,035 szint.\n"
+        "Egészségügy: nő a stabilitás.\n"
+        "Jólét: 2% fölött csökken a korrupció és nő a stabilitás. 2% alatt évente +1% korrupció és −1% stabilitás.\n"
+        "Kutatás: több kutatási pont.\n"
+        "Hadügy: ebből megy a hadsereg fenntartása. Ha marad belőle, nő a hadsereg lojalitása és "
+        "tapasztalata; ha nem elég, a bot a kincstárból pótolja."))
     E.append(e)
 
     # 3. Beruházás
-    pelda = lambda c: " · ".join(f"{a}% GDP → +{_beruhazas_hatas(a / 100, c):.2f}".replace(".", ",") for a in (1, 3, 5))
-    e = discord.Embed(title="🏗️ Beruházás (`/economy invest`)", color=SZIN, description=(
-        "Egyszeri beruházás a kincstárból. Körönként legfeljebb az **építési kapacitásod** erejéig mehet "
-        "normál áron:\n**kapacitás = GDP × (15% + infrastruktúra-szint × 2% + iparod GDP-aránya × 25%)**\n"
-        "Fölötte drágább: a kapacitás 1–1,5-szereséig 2,2×, 1,5–2-szereséig 3,5×, fölötte 5× áron, "
-        "és inflációt okoz. A bányafejlesztés is ebből a kapacitásból megy."))
-    e.add_field(name="🔬 Technológia és 🛤️ infrastruktúra (szint, max 10)", inline=False, value=(
-        f"{pelda(3.5)} szint (egy beruházásból legfeljebb +0,8)\n"
-        "• **Technológia:** nagyobb termelékenység és gyorsabb növekedés, gyorsabb kutatás, "
-        "kell az újabb fegyverekhez és bányákhoz.\n"
-        "• **Infrastruktúra:** magasabb GDP-plafon, gyorsabb növekedés, nagyobb építési kapacitás, "
-        "olcsóbb hadigyártás (szintenként −1,5%, max −15%), kell a bányafejlesztéshez."))
-    e.add_field(name="🎓 Oktatás (írástudás, max 100%)", inline=False, value=(
-        f"{pelda(35)} százalékpont (egy beruházásból legfeljebb +8)\n"
-        "Az írástudás a technológiával együtt a termelékenységet adja, és gyorsítja a kutatást."))
-    e.add_field(name="🏭 Szektor (ipar, hadiipar, mezőgazdaság, energia, bányászat)", inline=False, value=(
-        "A befektetett összeg 85%-a azonnal termeléssé válik, és a szektor hatékonysága is nő egy kicsit "
-        "(legfeljebb +6 pont). Az ipar és a hadiipar az építési kapacitásodat is növeli.\n"
-        "*Általában a technológia, az oktatás és az infrastruktúra hoz többet hosszú távon.*"))
+    pelda = lambda c: ", ".join(f"{a}%-nyi → +{_beruhazas_hatas(a / 100, c):.2f}".replace(".", ",") for a in (1, 3, 5))
+    e = discord.Embed(title="🏗️ Beruházás (Gazdaság → Beruházás)", color=SZIN, description=(
+        "Egyszeri költés a kincstárból. Körönként az építési kapacitásodig megy normál áron. "
+        "A kapacitás a GDP 15%-a, plusz infrastruktúra-szintenként 2%, plusz az ipar GDP-arányának negyede.\n"
+        "E fölött drágul: a kapacitás másfélszereséig 2,2-szeres, kétszereséig 3,5-szörös, utána ötszörös "
+        "az ár, és inflációt is okoz. A bányafejlesztés ugyanebből a kapacitásból megy."))
+    e.add_field(name="Technológia és infrastruktúra (max 10. szint)", inline=False, value=(
+        f"A GDP {pelda(3.5)} szint. Egy beruházásból legfeljebb +0,8.\n"
+        "A technológia termelékenyebb gazdaságot, gyorsabb növekedést és kutatást ad, és kell az újabb "
+        "fegyverekhez meg bányákhoz. Az infrastruktúra emeli a GDP-plafont, gyorsítja a növekedést, nagyobb "
+        "építési kapacitást ad, és szintenként 1,5%-kal (max 15%) olcsóbb tőle a hadigyártás."))
+    e.add_field(name="Oktatás (írástudás, max 100%)", inline=False, value=(
+        f"A GDP {pelda(35)} százalékpont. Egy beruházásból legfeljebb +8.\n"
+        "Az írástudás a technológiával együtt adja a termelékenységet, és gyorsítja a kutatást."))
+    e.add_field(name="Szektor (ipar, hadiipar, mezőgazdaság, energia, bányászat)", inline=False, value=(
+        "A befektetett pénz 85%-a rögtön termelés lesz, és a szektor hatékonysága is nő egy kicsit "
+        "(legfeljebb 6 ponttal). Az ipar és a hadiipar az építési kapacitást is növeli. Hosszú távon "
+        "többnyire a technológia, az oktatás és az infrastruktúra hoz többet."))
     E.append(e)
 
     # 4. Nyersanyagok
-    e = discord.Embed(title="⛏️ Nyersanyagok (`/trade merleg`, `/trade develop`, `/trade offer`)", color=SZIN)
+    e = discord.Embed(title="⛏️ Nyersanyagok (Gazdaság → Nyersanyagok, Bányafejlesztés)", color=SZIN)
     e.add_field(name="Mire jók", inline=False, value=(
-        "• **Termelékenység:** az összes nyersanyagod együtt legfeljebb **+45%** potenciális GDP-t ad. "
-        "Minél több van, annál kevesebbet ad a következő egység.\n"
-        "• **Szektorok:** ipar (acél, olaj, alumínium), hadiipar (acél, volfrám, króm), energia (olaj), "
-        "bányászat. Legfeljebb +30%.\n"
-        "• **Hadsereg:** a fegyverek gyártásához kellenek (lásd az egységeknél). **Olajhiánynál** a "
-        "motorizált, légi és tengeri egységek fenntartása legfeljebb +30%-kal drágul, 50% fölötti "
-        "hiánynál a harcértékük is csökken (max −20%)."))
-    sorok = " · ".join(f"{m['short']} +{m['yield_per_level']:g}" for m in RESOURCE_META.values())
-    e.add_field(name="Hogyan szerezhetsz", inline=False, value=(
-        "• **Szerződés más országgal** (`/trade offer`): a legolcsóbb. Vám 6%, kereskedelmi "
-        "egyezménnyel 3%. Felmondása −2% stabilitás.\n"
-        "• **Bányafejlesztés** (`/trade develop`): ára a GDP 1,2%-a, minden szint 1,55× drágább. "
-        f"Szintenként: {sorok} egység/kör.\n"
-        "  Lelőhely nélkül +60% ár, 60% hozam, max 5. szint (lelőhellyel max 10)."))
+        "Együtt legfeljebb 45%-kal emelik a lehetséges GDP-t; minél több van, annál kevesebbet ad a "
+        "következő egység. A szektoroknak legfeljebb 30% pluszt adnak: az iparnak acél, olaj és alumínium, "
+        "a hadiiparnak acél, volfrám és króm, az energiának olaj kell.\n"
+        "A fegyverek gyártásához is kellenek, lásd az egységeknél. Olajhiánynál a motorizált, légi és "
+        "tengeri egységek fenntartása legfeljebb 30%-kal drágul, 50% fölötti hiánynál gyengébbek is "
+        "lesznek (legfeljebb 20%-kal)."))
+    sorok = ", ".join(f"{m['short'].lower()} +{m['yield_per_level']:g}" for m in RESOURCE_META.values())
+    e.add_field(name="Honnan szerezhetsz", inline=False, value=(
+        "Más országtól szállítási szerződéssel (`/trade offer`): ez a legolcsóbb. A vám 6%, kereskedelmi "
+        "egyezménnyel 3%. Ha felmondod, −2% stabilitás.\n"
+        "Bányafejlesztéssel: az első szint a GDP 1,2%-a, minden további 1,55-ször drágább. "
+        f"Szintenként ennyit ad körönként: {sorok}. Lelőhely nélkül 60%-kal drágább, csak 60%-ot hoz, "
+        "és csak az 5. szintig mehet (lelőhellyel a 10.-ig)."))
     E.append(e)
 
     # 5–9. Egységek haderőnemenként
@@ -150,77 +144,77 @@ def build_catalog_embeds() -> List[discord.Embed]:
     for code, sp in UNIT_CATALOG.items():
         kategoriak.setdefault(sp.get("category", "Egyéb"), []).append((code, sp))
     for kat, egysegek in kategoriak.items():
-        e = discord.Embed(title=f"⚔️ Egységek — {kat} (`/military produce`)", color=0x5a1f1b)
+        e = discord.Embed(title=f"⚔️ {kat} (Hadsereg → Gyártás)", color=0x5a1f1b)
         for code, sp in egysegek[:24]:
-            res = ", ".join(f"{RESOURCE_META.get(k, {}).get('short', k)} {v:g}" for k, v in sp.get("resources", {}).items()) or "nincs"
-            jel = (" · 📜 békeszerződés tiltja" if sp.get("banned_by_treaty") else "") + \
-                  (" · ⚓ kikötő kell" if sp.get("coastal_required") else "")
+            res = ", ".join(f"{RESOURCE_META.get(k, {}).get('short', k).lower()} {v:g}" for k, v in sp.get("resources", {}).items()) or "nem kell"
+            jel = (" Békeszerződés tilthatja." if sp.get("banned_by_treaty") else "") + \
+                  (" Kikötő kell hozzá." if sp.get("coastal_required") else "")
             fo = f"{sp['manpower']:,}".replace(",", "\u202f")
             tech = f"{sp['min_tech']:g}".replace(".", ",")
             e.add_field(name=f"{sp['name']}", inline=False, value=(
-                f"{sp.get('role', '')}{jel}\n"
-                f"Ár: **{_penz(sp['prod_cost'])}** · fenntartás: {_penz(sp['upkeep'])}/kör · "
-                f"{fo} fő · kiképzés: {sp['train_rounds']} kör\n"
-                f"Erő: {sp['power']:g} · tech: {tech} · nyersanyag: {res}"))
+                f"{sp.get('role', '')}.{jel}\n"
+                f"Ára {_penz(sp['prod_cost'])}, fenntartása {_penz(sp['upkeep'])} körönként. "
+                f"{fo} fő, {sp['train_rounds']} kör kiképzés.\n"
+                f"Erő {sp['power']:g}, technológia {tech}, nyersanyag: {res}."))
         e.set_footer(text=(
-            f"Gyártás után az egység kiképzés alatt áll, addig 45%-os erővel harcol. "
-            f"Azonnali külföldi vásárlás (/military buy): {str(EMERGENCY_BUY_COST_MULT).replace('.', ',')}× ár, de rögtön bevethető. "
-            f"Az ár a felszereltségtől, az infrastruktúrától és a kutatásoktól függően változik."))
+            "Amíg tart a kiképzés, az egység 45%-os erővel harcol. Külföldről (Hadsereg → Vásárlás) "
+            f"{str(EMERGENCY_BUY_COST_MULT).replace('.', ',')}-szeres áron veheted, de az rögtön bevethető. "
+            "A pontos árat a felszereltség, az infrastruktúra és a kutatások módosítják."))
         E.append(e)
 
     # 10. Hadsereg-beállítások
-    e = discord.Embed(title="🎖️ Hadsereg-beállítások", color=0x5a1f1b)
-    e.add_field(name="Sorozási törvény (`/military conscription`)", inline=False, value="\n".join(
-        f"• **{nev}** ({_pct(pct)}): " + ("nincs hátránya" if sorozas_buntetes(pct) == 0
-                                          else f"−{_pct(sorozas_buntetes(pct))} növekedés évente")
-        for pct, nev in SOROZASI_TORVENYEK) + "\nA lakosság ennyi százaléka hívható be. A keret ingyenes, pénzbe az egységek kerülnek.")
-    e.add_field(name="Doktrína (`/military doctrine`, ingyenes)", inline=False,
-                value="\n".join(f"• {v}" for v in DOCTRINE_LABELS.values()))
+    e = discord.Embed(title="🎖️ A hadsereg beállításai (Hadsereg fül)", color=0x5a1f1b)
+    e.add_field(name="Sorozási törvény (Sorozás)", inline=False, value="\n".join(
+        f"{nev} ({_pct(pct)}): " + ("nincs hátránya" if sorozas_buntetes(pct) == 0
+                                    else f"−{_pct(sorozas_buntetes(pct))} növekedés évente")
+        for pct, nev in SOROZASI_TORVENYEK) + "\nA lakosság ennyi százalékát hívhatod be. Maga a törvény ingyenes, az egységekért fizetsz.")
+    e.add_field(name="Doktrína (Doktrína, ingyenes)", inline=False,
+                value="\n".join(DOCTRINE_LABELS.values()))
     e.add_field(name="Felszereltség (`/military outfit`)", inline=False,
-                value="\n".join(f"• {t['label']}" for t in EQUIPMENT_TIERS.values()))
-    e.add_field(name="Erődítés (`/military fortify`, max 10. szint)", inline=False, value=(
-        "Ára: a GDP 1,5%-a (legalább 50 millió) × a következő szint száma, plusz évi fenntartás "
-        "(a GDP 0,15%-a szintenként). Védekezésnél segít."))
+                value="\n".join(t["label"] for t in EQUIPMENT_TIERS.values()))
+    e.add_field(name="Erődítés (Erődítés, max 10. szint)", inline=False, value=(
+        "A GDP 1,5%-a (legalább 50 millió), szorozva azzal, hányadik szintet építed. Szintenként évi "
+        "fenntartás is jár hozzá: a GDP 0,15%-a. Védekezésnél segít."))
     E.append(e)
 
     # 11. Hírszerzés, presztízs, alattvalók
-    e = discord.Embed(title="🕵️ Hírszerzés, 🏆 presztízs, 🔗 alattvalók", color=SZIN)
-    e.add_field(name="Hírszerzés (`/hirszerzes upgrade`, `/hirszerzes spy`)", inline=False, value=(
-        "• **Szintlépés:** 1 millió × 1,06^szint (1→30 kb. 78 millió, 1→50 kb. 290 millió). Max 100.\n"
-        "• **Elhárítás:** véd a mások kémei ellen.\n"
-        "• **Kémakció:** a GDP 0,5%-a. Becsült GDP-t, kincstárat, stabilitást, technológiát ad. "
-        "Ugyanarra az országra 3 körig nem ismételhető. Esély: 45% + (hírszerzésed − az ő elhárítása) × 0,8%. "
-        "Lebukás: −3% stabilitás."))
-    neve = {"world_expo": "Világkiállítás / olimpia", "monuments": "Monumentális középületek",
+    e = discord.Embed(title="🕵️ Hírszerzés, presztízs, alattvalók", color=SZIN)
+    e.add_field(name="Hírszerzés (Diplomácia → Hírszerzés fejlesztése, Kémakció)", inline=False, value=(
+        "Egy szint 1 millió × 1,06 a szint hatványán. Az 1-esről a 30-asra kb. 78 millió, az 50-esre kb. "
+        "290 millió. A maximum 100. Az elhárítás a mások kémei ellen véd.\n"
+        "Egy kémakció a GDP 0,5%-ába kerül, és becsült GDP-t, kincstárat, stabilitást és technológiát hoz. "
+        "Ugyanarra az országra 3 körig nem küldhetsz újat. Az esély 45%, plusz 0,8% minden szintért, amivel "
+        "a hírszerzésed az ő elhárításuk fölött van. Ha lebukik, −3% stabilitás."))
+    neve = {"world_expo": "Világkiállítás vagy olimpia", "monuments": "Monumentális középületek",
             "propaganda": "Állami rádió- és filmpropaganda", "expedition": "Nemzeti expedíció"}
     hatas = {"TRADE": "kereskedelmi bevétel", "TAX_EFFICIENCY": "adóbeszedés", "TECH_RESEARCH": "kutatás"}
-    e.add_field(name="Presztízsprojekt (`/economy prestige`)", inline=False, value="\n".join(
-        f"• **{neve[k]}**: a GDP {_pct(v[1] * 100)}-a (min. {_penz(v[0])}) → +{_pct(v[2] * 100, 0)} stabilitás, "
-        f"+{_pct(v[5] * 100, 0)} {hatas[v[4]]} {v[6]} körig, +{v[7]:.0f} PP"
-        + (f", {_pct(v[3] * 100)} korrupció" if v[3] else "")
+    e.add_field(name="Presztízsprojekt (Gazdaság → Presztízs)", inline=False, value="\n".join(
+        f"{neve[k]}: a GDP {_pct(v[1] * 100)}-a (legalább {_penz(v[0])}). +{_pct(v[2] * 100, 0)} stabilitás, "
+        f"{v[6]} körig +{_pct(v[5] * 100, 0)} {hatas[v[4]]}, +{v[7]:.0f} PP"
+        + (f", {_pct(v[3] * 100)} korrupció" if v[3] else "") + "."
         for k, v in PRESTIGE_SPECS.items()))
-    e.add_field(name="Alattvalók (`/alattvalo`)", inline=False, value=(
-        f"• **Adó:** gyarmat alapból {_pct(DEFAULT_TRIBUTE['colony'] * 100, 0)}, báb {_pct(DEFAULT_TRIBUTE['puppet'] * 100, 0)}, "
-        f"max {_pct(MAX_TRIBUTE * 100, 0)} az alattvaló adóbevételéből.\n"
-        "• **Autonómia** évente nő: gyorsabban magas adónál, instabil vagy háborúzó úrnál, és ha az "
-        "alattvaló gazdasága nagy az úréhoz képest. 100-nál békésen kiválhat, előtte csak háborúval.\n"
-        f"• **Bekebelezés** (`/alattvalo annektal`): csak bábállam, legfeljebb {ANNEX_MAX_AUTONOMY:.0f} autonómiánál, "
-        f"{ANNEX_PP_COST:.0f} PP és −{_pct(ANNEX_STABILITY_COST * 100, 0)} stabilitás."))
+    e.add_field(name="Alattvalók (Diplomácia → Alattvalók)", inline=False, value=(
+        f"Az alattvaló az adóbevétele egy részét fizeti neked: a gyarmat alapból {_pct(DEFAULT_TRIBUTE['colony'] * 100, 0)}-ot, "
+        f"a báb {_pct(DEFAULT_TRIBUTE['puppet'] * 100, 0)}-ot, legfeljebb {_pct(MAX_TRIBUTE * 100, 0)}-ot.\n"
+        "Az autonómiája évente nő. Gyorsabban nő, ha magas az adó, ha te instabil vagy vagy háborúzol, és ha "
+        "a gazdasága a tiédhez képest nagy. 100-nál békésen kiválhat, előtte csak háborúval.\n"
+        f"Bábállamot bekebelezhetsz (`/alattvalo annektal`), ha az autonómiája legfeljebb {ANNEX_MAX_AUTONOMY:.0f}. "
+        f"Ára {ANNEX_PP_COST:.0f} PP és −{_pct(ANNEX_STABILITY_COST * 100, 0)} stabilitás."))
     E.append(e)
 
     # 12. Ha elhanyagolod
-    e = discord.Embed(title="⚠️ Mi történik, ha nem foglalkozol vele?", color=0x9c2b23, description=(
-        "• **Adó messze az ideálistól:** lassú növekedés (pontonként −1,8%).\n"
-        "• **Túl sok pénz a kincstárban:** a GDP 25%-a feletti rész 20%-a évente elfolyik.\n"
-        "• **Deficit és üres kassza:** romlik az infrastruktúra, a stabilitás és az írástudás.\n"
-        "• **Kevés jóléti kiadás (2% alatt):** nő a korrupció, csökken a stabilitás.\n"
-        "• **Nincs technológia- és oktatásfejlesztés:** a GDP elér egy plafont, és ott megáll.\n"
-        "• **Nincs olaj:** drágább és gyengébb flotta, légierő, páncélos.\n"
-        "• **Alulfinanszírozott hadsereg:** a hiány a kincstárból megy; mínuszos kincstárnál a lojalitás "
-        "esik, nagy hiánynál egységek tartalékba kerülnek és erődszint vész el.\n"
-        "• **Magas sorozás (5% fölött):** lassabb gazdaság.\n"
-        "• **Magas gyarmati adó:** gyorsabban nő az alattvaló autonómiája, és előbb-utóbb kiválik."))
-    E.append(e)
+    E.append(discord.Embed(title="⚠️ Mi lesz, ha nem törődsz vele", color=0x9c2b23, description=(
+        "Ha az adó messze van az ideálistól, lassabban nő a gazdaság: pontonként 1,8%-kal.\n"
+        "Ha túl sok pénz áll a kincstárban, a GDP 25%-a fölötti rész ötöde évente elfolyik.\n"
+        "Ha a kör mínuszos és a kincstár is üres, romlik az infrastruktúra, a stabilitás és az írástudás.\n"
+        "Ha 2% alatt van a jóléti kiadás, nő a korrupció és esik a stabilitás.\n"
+        "Ha nem fejleszted a technológiát és az oktatást, a GDP elér egy plafont, és ott megáll.\n"
+        "Ha nincs olaj, drágább és gyengébb lesz a flotta, a légierő és a páncélos.\n"
+        "Ha a hadügyi keret nem fedezi a hadsereget, a hiány a kincstárból megy. Mínuszos kincstárnál "
+        "esik a lojalitás, nagy hiánynál egységek kerülnek tartalékba és erődszint vész el.\n"
+        "Ha 5% fölött sorozol, lassabb a gazdaság.\n"
+        "Ha magas a gyarmati adó, gyorsabban nő az alattvaló autonómiája, és előbb-utóbb kiválik."
+    )))
     return E
 
 

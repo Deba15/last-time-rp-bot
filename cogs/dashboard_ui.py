@@ -167,7 +167,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 if vh:
                     varhato_sor = (f"• **Várható a körzáráskor:** `{'+' if vh['netto'] >= 0 else ''}"
                                    f"{format_currency(vh['netto'], sym)}` → `{format_currency(vh['kincstar_varhato'], sym)}` "
-                                   f"(részletek: 🔮 gomb)\n")
+                                   f"(bontás: 🔮 gomb)\n")
             except Exception:
                 varhato_sor = ""
             embed.add_field(
@@ -591,43 +591,42 @@ async def varhato_embed(country_id: int) -> Optional[discord.Embed]:
     fc = lambda v: format_currency(v, sym)
     el = lambda v: ("+" if v >= 0 else "") + fc(v)
     embed = discord.Embed(
-        title=f"🔮 {nev} ({tag}) — várható körzárás (#{vh['kor']})",
+        title=f"🔮 {nev}: mi várható a körzáráskor",
         color=discord.Color.green() if vh["netto"] >= 0 else discord.Color.red(),
         description=(
-            f"Kincstár most: **{fc(vh['kincstar_most'])}**\n"
-            f"Várható változás: **{el(vh['netto'])}**\n"
-            f"Kincstár a kör után: **{fc(vh['kincstar_varhato'])}**"
+            f"Most {fc(vh['kincstar_most'])} van a kincstárban. A körzárás után várhatóan "
+            f"**{fc(vh['kincstar_varhato'])}** lesz (**{el(vh['netto'])}**)."
         ),
     )
-    embed.add_field(name=f"💵 Bevétel: {fc(vh['bevetel'])}", inline=True, value=(
+    embed.add_field(name=f"Bevétel: {fc(vh['bevetel'])}", inline=True, value=(
         f"Adó: `{fc(vh['bevetel_ado'])}`\n"
         f"Állami vállalatok: `{fc(vh['bevetel_allami'])}`\n"
         f"Kereskedelem: `{fc(vh['bevetel_kereskedelem'])}`"))
-    embed.add_field(name=f"🧾 Kiadás: {fc(vh['kiadas'])}", inline=True, value="\n".join(
+    embed.add_field(name=f"Kiadás: {fc(vh['kiadas'])}", inline=True, value="\n".join(
         f"{k}: `{fc(v)}`" for k, v in vh["kiadas_bontas"].items() if v > 0) or "—")
     nevek = {
-        "hadsereg_potlas": "Hadsereg (a hadügyi kereten felül)",
+        "hadsereg_potlas": "Hadsereg, a hadügyi kereten felül",
         "alattvalo_ado_be": "Alattvalók adója",
         "ado_az_urnak": "Adó a hűbérúrnak",
         "jovatetel": "Jóvátétel",
         "szerzodesek": "Nyersanyag-szerződések",
-        "elfolyas": "Elfolyás (GDP 25%-a feletti kincstár)",
+        "elfolyas": "Elfolyik (a GDP 25%-a fölötti kincstárból)",
     }
     egyeb = [f"{nevek[k]}: `{el(v)}`" for k, v in vh["tetelek"].items() if k in nevek and abs(v) >= 1]
-    embed.add_field(name="➕ Egyéb tételek", inline=False, value=(
-        f"Költségvetés egyenlege: `{el(vh['tetelek']['koltsegvetes'])}`\n" + "\n".join(egyeb)))
+    embed.add_field(name="Ebből jön ki a változás", inline=False, value=(
+        f"Bevétel mínusz kiadás: `{el(vh['tetelek']['koltsegvetes'])}`\n" + "\n".join(egyeb)))
     megj = [f"GDP: {fc(vh['gdp_most'])} → kb. {fc(vh['gdp_varhato'])} (" + f"{vh['novekedes'] * 100:+.1f}".replace(".", ",") + "%)"]
     if vh["potolt_padlok"]:
         cimke = {"welfare": "jólét", "healthcare": "egészségügy", "education": "oktatás",
                  "infrastructure": "infrastruktúra", "research": "kutatás"}
-        megj.append("A kötelező minimum alatt vagy itt, a bot pótolja (ez benne van a kiadásban): "
+        megj.append("Ezeknél a kötelező minimum alatt vagy, a bot pótolja, és ez már benne van a kiadásban: "
                     + ", ".join(cimke.get(x, x) for x in vh["potolt_padlok"]))
     if vh["kincstar_varhato"] < 0:
-        megj.append("⚠️ Mínuszba menne a kincstár: a hiány államadósság lesz, és romlik az infrastruktúra, "
+        megj.append("⚠️ Mínuszba menne a kincstár. A hiányból államadósság lesz, és romlik az infrastruktúra, "
                     "a stabilitás és az írástudás.")
-    embed.add_field(name="ℹ️ Megjegyzés", inline=False, value="\n".join(megj))
-    embed.set_footer(text="Becslés a mostani állapot alapján. Ami a kör végéig változik (beruházás, gyártás, "
-                          "költségvetés, események), az módosítja.")
+    embed.add_field(name="Még", inline=False, value="\n".join(megj))
+    embed.set_footer(text="Ez becslés a mostani állapotból. Ha a kör végéig beruházol, gyártasz, átírod a "
+                          "költségvetést, vagy történik valami, változik.")
     return embed
 
 
