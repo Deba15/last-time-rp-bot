@@ -3,7 +3,8 @@
 A többi 1921-es eszköz (vilag, kina, orosz, alattvalok, kozelkelet) után kell futtatni (a bot álljon le):
     python -X utf8 tools/hatarok_1921.py game.db [további.db ...]
 
-  - Danzigi Szabad Város (1920. november 15-től, a Népszövetség védelme alatt)
+  - Danzigi Szabad Város (1920. november 15-től): a Népszövetség védelme alatt, de a külügyeit és
+    vámjait Lengyelország intézi, ezért magas autonómiájú lengyel báb
   - Memel-vidék: antant (francia) igazgatás 1923-ig, Litvánia csak 1923-ban szállja meg
   - Katowice (Kelet-Felső-Szilézia): német, a népszavazás 1921 márciusában, a felosztás 1922-ben
   - Őrvidék (Burgenland): magyar, Ausztriához csak 1921 novemberében kerül
@@ -22,11 +23,14 @@ from data.penznemek_1921 import PENZNEM  # noqa: E402
 
 # tag: (név, szín, forrás-tag, egy főre jutó GDP, hűbérúr vagy None, alárendeltség, {HOI4 state ID})
 UJ = {
-    "DNZ": ("Danzigi Szabad Város", "#c8742a", "POL", 1700.0, None, None, {85}),
+    "DNZ": ("Danzigi Szabad Város", "#c8742a", "POL", 1700.0, "POL", "puppet", {85}),
     "MEM": ("Memel-vidék", "#7a9a8a", "LIT", 750.0, "FRA", "puppet", {188}),
 }
 # (régió, új gazda, a régió egy főre jutó GDP-je az átadáskor)
 ATAD = [(762, "GER", 1100.0), (975, "HUN", 900.0), (947, "CHL", 700.0)]
+# alárendeltség: (autonómia %, sarc aránya) – Danzig külügyeit és vámjait Lengyelország intézi,
+# belügyeiben a Népszövetség védelme alatt önálló; Memelt francia főbiztos igazgatja
+ALARENDELT = {"DNZ": (80.0, 0.02), "MEM": (30.0, 0.05)}
 MEGSZALLAS = {"HAI": "USA", "DOM": "USA"}
 
 
@@ -102,6 +106,11 @@ def apply(db_path):
     for tag in UJ:
         if tag in PENZNEM:
             cur.execute("update countries set currency_name=?, currency_symbol=? where tag=?", (*PENZNEM[tag], tag))
+
+    for tag, (_n, _sz, _f, _p, ur, alarendelt, _a) in UJ.items():
+        auto, sarc = ALARENDELT.get(tag, (None, None))
+        cur.execute("update countries set overlord_id=?, subject_type=?, autonomy=?, tribute_rate=? where tag=?",
+                    (tag_id.get(ur), alarendelt, auto, sarc, tag))
 
     for tag, megszallo in MEGSZALLAS.items():
         cur.execute("update countries set occupier_country_id=? where tag=?", (tag_id[megszallo], tag))
