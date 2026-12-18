@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.engine import engine, get_session
 from database.models import Base, Country, State, Province, GameState, RoundLog
 from simulation.utils import clamp
+from simulation.kina_nev import PEKING_STATE, pekingi_nev_frissites
 from utils.permissions import gm_only
 from utils.cimkek import BEKE_FELTETELEK
 from utils.formatters import format_currency
@@ -301,7 +302,7 @@ async def transfer_state_ownership(
         )
     )
 
-    return {
+    eredmeny = {
         "state_name": state.name,
         "old_owner_id": old_owner.id if old_owner else None,
         "old_owner_name": old_owner.name if old_owner else "Gazdátlan",
@@ -319,6 +320,9 @@ async def transfer_state_ownership(
         "rubber": float(res_row[5] or 0.0),
         "coastal": int(res_row[6] or 0),
     }
+    if state.hoi4_state_id == PEKING_STATE:
+        await pekingi_nev_frissites(session)
+    return eredmeny
 
 
 async def get_state_battle_environment(session: AsyncSession, state_id: int) -> Dict[str, Any]:

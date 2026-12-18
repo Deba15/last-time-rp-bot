@@ -598,6 +598,10 @@ async def handle_state_transfer(request: web.Request) -> web.Response:
                     raise web.HTTPFound("/?msg=Celorszag+nem+talalhato#states-section")
                 st.country_id = target_c.id
                 msg = f"{st.name}+atadva+{target_c.tag}+reszere"
+            if st.hoi4_state_id == 608:  # Peking: a „Kínai Köztársaság” név a birtokosé
+                from simulation.kina_nev import pekingi_nev_frissites
+                await session.flush()
+                await pekingi_nev_frissites(session)
 
     raise web.HTTPFound(f"/?msg={msg}#states-section")
 

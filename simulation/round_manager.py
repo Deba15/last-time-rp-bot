@@ -320,6 +320,9 @@ class RoundManager:
         await _run_optional_round_hook("simulation.subjects", "process_subjects_round", session, current_round,
                                        game_years=game_years)
 
+        # a „Kínai Köztársaság” név Peking birtokosáé
+        await _run_optional_round_hook("simulation.kina_nev", "process_china_name_round", session, current_round)
+
         game_state.current_round += 1
         game_state.last_round_close = datetime.utcnow()
         await session.flush()
