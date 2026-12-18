@@ -27,6 +27,12 @@ def _bar(share: float, width: int = 14) -> str:
     return "█" * n + "░" * (width - n)
 
 
+def _party_match(p, part: str) -> bool:
+    """A listából választott párt (id) vagy kézzel beírt rövidítés/név."""
+    q = (part or "").strip().lower()
+    return str(p.id) == q or (p.short or "").lower() == q or (p.name or "").lower() == q
+
+
 async def _own_country(session, user_id: int) -> Optional[Country]:
     return await session.scalar(select(Country).where(Country.discord_user_id == user_id))
 
@@ -138,7 +144,7 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             if not elections_possible(c, system):
                 return await interaction.response.send_message("❌ Az országodban nincs versengő választás.", ephemeral=True)
             parties = await get_parties(session, c.id)
-            target = next((p for p in parties if str(p.id) == part), None)
+            target = next((p for p in parties if _party_match(p, part)), None)
             if not target or target.is_banned:
                 return await interaction.response.send_message("❌ Válassz egy nem betiltott pártot a listából.", ephemeral=True)
             if osszeg <= 0 or osszeg > (c.treasury or 0):
@@ -298,7 +304,7 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
         async with get_session() as session:
             c = await _country_by_tag(session, orszag)
             parties = await get_parties(session, c.id) if c else []
-            target = next((p for p in parties if str(p.id) == part), None)
+            target = next((p for p in parties if _party_match(p, part)), None)
             if not target:
                 return await interaction.response.send_message("❌ Válassz pártot a listából.", ephemeral=True)
             ertek = clamp(ertek, 0.0, 95.0)
@@ -318,7 +324,7 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
         async with get_session() as session:
             c = await _country_by_tag(session, orszag)
             parties = await get_parties(session, c.id) if c else []
-            target = next((p for p in parties if str(p.id) == part), None)
+            target = next((p for p in parties if _party_match(p, part)), None)
             if not target:
                 return await interaction.response.send_message("❌ Válassz pártot a listából.", ephemeral=True)
             target.is_banned = not target.is_banned
