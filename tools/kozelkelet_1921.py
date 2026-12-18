@@ -8,7 +8,7 @@ Mit csinál:
     (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Háil = HOI4 al-Kaszím) és az
     Idríszida Asír (Nadzsrán) külön ország; Dzsauf és a Rub el-Háli gazdátlan sivatag.
   - Omán: a belső Omán az Ománi Imámság (Szíbi szerződés, 1920); Maszkat brit védnökség marad.
-  - Anatólia: Antalya olasz zóna, Kilikia a francia Szíriáé, Konstantinápoly brit megszállás alatt.
+  - Anatólia: Antalya olasz zóna, a Marás–Antep sáv (Malatya) a francia Szíriáé, Mersin török, Konstantinápoly brit megszállás alatt.
 
 Az új országok a forrásország (SAU, OMA) sorának és szektorainak másolatai, játékos nélkül.
 A régiót kapó és vesztő országok GDP-je a régió lakossága × a forrásország egy főre jutó
@@ -27,10 +27,10 @@ UJ = {
     "IMO": ("Ománi Imámság", "#d6bf8c", "OMA", 0.7, {1015: 150}),
 }
 # meglévő országok közötti átadás: (régió, új gazda)
-# 1920. december 29-i állapot: Antalya olasz zóna, Kilikia (Mersin–Adana) francia, a Marás–Antep
-# sáv (HOI4: Malatya) török; Konstantinápoly brit megszállás alatt (a HOI4 Izmit régiója a
+# Antalya olasz zóna; a Marás–Antep sáv (HOI4: Malatya) francia, Mersin török (a GM döntése alapján);
+# Konstantinápoly brit megszállás alatt (a HOI4 Izmit régiója a
 # Fekete-tenger partján messze keletre nyúlik, ezért török marad).
-ATAD = [(342, "ITA"), (345, "SYR"), (344, "TUR"), (797, "ENG"), (347, "TUR")]
+ATAD = [(342, "ITA"), (345, "TUR"), (344, "SYR"), (797, "ENG"), (347, "TUR")]
 # az átadott anatóliai régiók egy főre jutó GDP-je (vilag_1921: TUR 900 $ × K 0,55)
 ANATOLIA_PCAP = 495.0
 # gazdátlan sivatag (a referenciatérképeken fehér): a Nefúd és Dzsauf, valamint a Rub el-Háli
