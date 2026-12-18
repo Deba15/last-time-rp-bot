@@ -42,6 +42,8 @@ def _migrate_sqlite_columns(sync_conn) -> None:
         ("state_form", "VARCHAR"),
         ("ideology", "VARCHAR"),
         ("state_religion", "VARCHAR"),
+        ("klikk_tomb", "VARCHAR"),
+        ("klikk_szerep", "VARCHAR"),
     ]
     for col_name, col_def in migrations:
         if col_name not in existing_cols:

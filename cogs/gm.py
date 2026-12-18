@@ -336,6 +336,56 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
             except ValueError:
                 await interaction.response.send_message("❌ Ez az érték nem illik ehhez a mezőhöz (szám kell?).", ephemeral=True)
 
+    async def _tomb_autocomplete(self, interaction: discord.Interaction, current: str):
+        from simulation.kina_klikkek import KLIKK_1921
+        nevek = {t for t, _ in KLIKK_1921.values() if t}
+        async with get_session() as session:
+            nevek |= {n for n in (await session.scalars(select(Country.klikk_tomb))).all() if n}
+        cur = (current or "").lower()
+        talalat = sorted(n for n in nevek if cur in n.lower())
+        valasz = [app_commands.Choice(name=n, value=n) for n in talalat[:24]]
+        if current and current not in nevek:
+            valasz.insert(0, app_commands.Choice(name=f"Új tömb: {current}"[:100], value=current[:100]))
+        return valasz[:25]
+
+    @app_commands.command(name="klikk", description="GM: kínai hadúr szövetségi tömbje és szerepe (a térkép Klikkek nézete)")
+    @app_commands.describe(
+        country_tag="Az ország (pl. SHN)",
+        szerep="Vezető, lojalista, szövetséges, semleges; vagy 1921-es alap / törlés",
+        tomb="A tömb neve (pl. Csili klikk); semleges szerepnél és törlésnél hagyd üresen",
+    )
+    @app_commands.choices(szerep=[
+        app_commands.Choice(name="Vezető", value="vezeto"),
+        app_commands.Choice(name="Lojalista", value="lojalista"),
+        app_commands.Choice(name="Szövetséges", value="szovetseges"),
+        app_commands.Choice(name="Semleges hadúr", value="semleges"),
+        app_commands.Choice(name="Vissza az 1921-es alapra", value="alap"),
+        app_commands.Choice(name="Nem tartozik egyik klikkhez sem (törlés)", value="torles"),
+    ])
+    @app_commands.autocomplete(country_tag=country_autocomplete, tomb=_tomb_autocomplete)
+    @gm_only()
+    async def klikk(self, interaction: discord.Interaction, country_tag: str, szerep: app_commands.Choice[str],
+                    tomb: str | None = None):
+        from simulation.kina_klikkek import klikk_felirat, klikk_info
+        async with get_session() as session:
+            country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
+            if not country:
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
+            if szerep.value == "alap":
+                country.klikk_tomb, country.klikk_szerep = None, None
+            elif szerep.value == "torles":
+                country.klikk_tomb, country.klikk_szerep = "", ""
+            elif szerep.value == "semleges":
+                country.klikk_tomb, country.klikk_szerep = "", "semleges"
+            else:
+                if not tomb or not tomb.strip():
+                    return await interaction.response.send_message(
+                        "❌ Ehhez a szerephez add meg a tömb nevét (pl. Csili klikk).", ephemeral=True)
+                country.klikk_tomb, country.klikk_szerep = tomb.strip()[:80], szerep.value
+            felirat = klikk_felirat(klikk_info(country)) or "nem tartozik klikkhez"
+            await session.commit()
+            await interaction.response.send_message(f"✅ **{country.name}**: {felirat}. A térkép Klikkek nézete frissül.")
+
     @app_commands.command(name="event", description="GM: esemény bejegyzése az ország naplójába")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @gm_only()

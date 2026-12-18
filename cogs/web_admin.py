@@ -953,6 +953,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                 <button type="button" class="btn btn-sm btn-ghost active" data-mode="owner" onclick="setMode('owner', this)">Politikai</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="players" onclick="setMode('players', this)">Foglaltság</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="subject" onclick="setMode('subject', this)">Alárendeltség</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="clique" onclick="setMode('clique', this)">Klikkek</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="occupation" onclick="setMode('occupation', this)">Megszállások</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="resources" onclick="setMode('resources', this)">Nyersanyagok</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="ethnic" onclick="setMode('ethnic', this)">Etnikumok</button>
@@ -961,7 +962,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               </div>
               <div class="map-mobil">
                 <select id="mapColorMode" aria-label="Térképmód" onchange="setMode(this.value)">
-                  <option value="owner">Politikai</option><option value="players">Foglaltság</option><option value="subject">Alárendeltség</option>
+                  <option value="owner">Politikai</option><option value="players">Foglaltság</option><option value="subject">Alárendeltség</option><option value="clique">Klikkek</option>
                   <option value="occupation">Megszállások</option><option value="resources">Nyersanyagok</option>
                   <option value="ethnic">Etnikumok</option><option value="religion">Vallások</option>
                   <option value="election">Választások</option>
@@ -1125,6 +1126,16 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           }}
           const own = toRgb(tagColor(st.tag));
           const WHITE = [255, 255, 255];
+          if (mode === 'clique') {{
+            // teli: a tömb vezetője, világos: lojalista, csíkos: szövetséges, papírszín csíkkal: semleges hadúr
+            const k = (COUNTRIES[st.tag] || {{}}).klikk;
+            if (!k) return [toRgb('#bdb6a5'), null];
+            if (!k.tomb) return [toRgb('#e6dfcc'), toRgb('#b3aa94')];
+            const bc = toRgb(tagColor(KLIKK_VEZER[k.tomb] || st.tag));
+            if (k.szerep === 'vezeto') return [bc, null];
+            if (k.szerep === 'lojalista') return [mix(bc, WHITE, 0.3), null];
+            return [mix(bc, WHITE, 0.5), bc];
+          }}
           if (mode === 'players') {{
             // foglalt: saját szín; foglalt ország alattvalója: az úr világosabb színe; szabad: csíkos papírszín
             if ((COUNTRIES[st.tag] || {{}}).player) return [own, null];
@@ -1212,6 +1223,18 @@ async def handle_dashboard(request: web.Request) -> web.Response:
 
         const LORDS = new Set(ALL_STATES.filter(s => s.lord).map(s => s.lord));
         const SUB_LABEL = {{colony: 'gyarmata', puppet: 'bábállama'}};
+        // kínai hadúri szövetségi tömbök: tömb színe = a vezető klikk színe
+        const KLIKK_SZEREP = {{vezeto: 'vezető', lojalista: 'lojalista', szovetseges: 'szövetséges', semleges: 'semleges'}};
+        const KLIKK_VEZER = {{}};
+        for (const [t, c] of Object.entries(COUNTRIES)) {{
+          const k = c.klikk;
+          if (k && k.tomb && (k.szerep === 'vezeto' || !KLIKK_VEZER[k.tomb])) KLIKK_VEZER[k.tomb] = t;
+        }}
+        function klikkFelirat(tag) {{
+          const k = (COUNTRIES[tag] || {{}}).klikk;
+          if (!k) return '';
+          return k.tomb ? `${{k.tomb}} · ${{KLIKK_SZEREP[k.szerep] || k.szerep}}` : 'semleges hadúr';
+        }}
 
         const RES_KEYS = ['steel', 'oil', 'aluminium', 'rubber', 'tungsten', 'chromium', 'coal'];
         const RES_COLORS = {{steel: '#8fa3b8', oil: '#1f1f1f', aluminium: '#d9d9d9', rubber: '#3fa34d',
@@ -1248,6 +1271,26 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             lg.innerHTML = `<span>${{box('#8a2b24')}}Foglalt, saját színnel: ${{taken}}</span>`
               + `<span>${{box('#c59591')}}Foglalt ország alattvalója, világosabb színnel: ${{subject}}</span>`
               + `<span>${{box('repeating-linear-gradient(135deg,#e2dac4 0 3px,#beb49c 3px 5px)')}}Szabad: ${{onMap.size - taken - subject}}</span>`;
+            lg.style.display = 'flex';
+            return;
+          }}
+          if (mode === 'clique') {{
+            const onMap = new Set(ALL_STATES.map(x => x.tag));
+            const tombok = {{}}, semleges = [];
+            for (const [t, c] of Object.entries(COUNTRIES)) {{
+              const k = c.klikk;
+              if (!k || !onMap.has(t)) continue;
+              if (!k.tomb) {{ semleges.push(t); continue; }}
+              (tombok[k.tomb] = tombok[k.tomb] || []).push([t, k.szerep]);
+            }}
+            const sw = c => `<span style="display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px;background:${{c}};border:1px solid #555"></span>`;
+            const nm = t => (COUNTRIES[t] || {{}}).name || t;
+            const rend = {{vezeto: 0, lojalista: 1, szovetseges: 2}};
+            const sor = t => t.sort((a, b) => (rend[a[1]] ?? 3) - (rend[b[1]] ?? 3));
+            lg.innerHTML = Object.keys(tombok).map(b => `<span>${{sw(tagColor(KLIKK_VEZER[b]))}}<strong>${{escH(b)}}</strong>: `
+                + sor(tombok[b]).map(([t, sz]) => `${{escH(nm(t))}} (${{KLIKK_SZEREP[sz] || escH(sz)}})`).join(', ') + '</span>').join('')
+              + (semleges.length ? `<span>${{sw('#e6dfcc')}}<strong>Semleges hadurak</strong>: ${{semleges.map(t => escH(nm(t))).join(', ')}}</span>` : '')
+              + '<span>Teli szín: a tömb vezetője. Világos: lojalista. Csíkos: szövetséges.</span>';
             lg.style.display = 'flex';
             return;
           }}
@@ -1592,6 +1635,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             <div style="font-weight:700;font-size:0.95rem;">${{st.n}}</div>
             <div><strong style="color:var(--accent)">${{st.cname}}</strong></div>
             ${{st.lord ? `<div>${{st.lordn}} (${{st.lord}}) ${{SUB_LABEL[st.sub] || 'alattvalója'}}</div>` : ''}}
+            ${{klikkFelirat(st.tag) ? `<div>Klikk: <strong>${{escH(klikkFelirat(st.tag))}}</strong></div>` : ''}}
             ${{playLine}}
             ${{occLine}}
             ${{valMod() ? valSzoveg(st) : ''}}

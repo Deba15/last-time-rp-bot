@@ -49,6 +49,9 @@ class Country(Base):
     state_form: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     ideology: Mapped[Optional[str]] = mapped_column(String, nullable=True)  # üres: government_type szerint
     state_religion: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # kínai hadúri szövetségi tömb és szerep (simulation/kina_klikkek.py); NULL = 1921-es alap
+    klikk_tomb: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    klikk_szerep: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     tag: Mapped[str] = mapped_column(String, unique=True, index=True)
     name: Mapped[str] = mapped_column(String)

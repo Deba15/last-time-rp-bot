@@ -181,6 +181,12 @@ def options_html(catalog: dict, current: Optional[str], empty: Optional[str] = N
     )
 
 
+def _klikk(country):
+    from simulation.kina_klikkek import klikk_info
+    info = klikk_info(country)
+    return {"tomb": info[0], "szerep": info[1]} if info else None
+
+
 def country_payload(country, party: Optional[str], arc: Optional[dict] = None) -> dict:
     """Egy ország nyilvános panel-adatai (Discord-azonosító nélkül)."""
     arc = arc or {}
@@ -198,6 +204,7 @@ def country_payload(country, party: Optional[str], arc: Optional[dict] = None) -
         "religion": country.state_religion,
         "party": party,
         "player": country.discord_user_id is not None,
+        "klikk": _klikk(country),
     }
 
 
