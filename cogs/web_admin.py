@@ -417,6 +417,15 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
       background: rgba(246, 240, 225, 0.94); border: 1px solid var(--ink); padding: 8px; box-shadow: 3px 3px 0 rgba(43,38,32,0.25); z-index: 10; }}
     .map-panel-row {{ display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }}
     .map-mobil {{ display: none; gap: 6px; }}
+    .belepes {{ max-width: 480px; margin: 9vh auto; padding: 30px 32px 22px; background: #f6f0e1; border: 1px solid var(--ink);
+      outline: 1px solid var(--ink); outline-offset: 4px; box-shadow: 6px 6px 0 rgba(43,38,32,.16); text-align: center; }}
+    .belepes h2 {{ display: block; margin: 6px 0 10px; font-size: 2.1rem; }}
+    .belepes p {{ color: var(--muted); }}
+    .belepes-felirat {{ font-size: .74rem; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); font-weight: 600; }}
+    .belepes-gomb {{ display: inline-flex !important; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 46px; margin-top: 6px; font-size: 1rem; }}
+    .belepes-gomb .ic {{ width: 1.3em; height: 1.3em; }}
+    .belepes-apro {{ font-size: .82rem; margin: 12px 0 0; }}
+    .belepes-apro a {{ color: var(--muted); }}
     @media (max-width: 760px) {{
       .map-panel {{ right: 8px; left: 8px; top: 8px; padding: 6px; }}
       .map-panel .seg {{ display: none !important; }}
@@ -2008,10 +2017,10 @@ async def handle_research(request: web.Request) -> web.Response:
     <div class="card">
       <div class="toolbar" style="justify-content:space-between">
         <h2 style="margin:0">Kutatás <span class="count">{_esc(country.name)}, {year} · {rp_rate:.0f} RP/kör · {slots} kutatóhely</span></h2>
-        <form method="get" action="/kutatas" style="margin:0">
+        {f"""<form method="get" action="/kutatas" style="margin:0">
           <label for="orszag" style="position:absolute;left:-9999px">Ország</label>
           <select id="orszag" name="orszag" onchange="this.form.submit()" style="width:auto;min-width:260px">{opts}</select>
-        </form>
+        </form>""" if opts.count("<option") > 1 else ""}
       </div>
       <div class="hz-frame">
         <div class="hz-side"><h3>Technológiák</h3>{"".join(tabs)}</div>
@@ -2120,9 +2129,24 @@ async def handle_affair_status(request: web.Request) -> web.Response:
 
 ELECTIONS_CSS = """
 <style>
-  .el-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-  .el-meta { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: .9rem; color: var(--muted); margin: 4px 0 14px; }
-  .el-meta b { color: var(--ink); font-weight: 600; }
+  .el-head { display: grid; grid-template-columns: 1fr auto auto; align-items: end; gap: 14px 28px; padding-bottom: 14px; border-bottom: 1px solid var(--ink); }
+  .el-cim { display: flex; align-items: center; gap: 16px; min-width: 0; }
+  .el-cim h2 { margin: 0; font-size: 2.4rem; line-height: 1.05; }
+  .el-zaszlo { height: 62px; width: auto; border: 1px solid rgba(0,0,0,.35); box-shadow: 2px 2px 0 rgba(43,38,32,.18); }
+  .el-felirat { font-size: .74rem; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 600; }
+  .el-allamforma { color: var(--muted); font-size: .92rem; margin-top: 2px; }
+  .el-vezeto { display: flex; align-items: center; gap: 10px; }
+  .el-vezeto img { width: 48px; height: 60px; object-fit: cover; object-position: top; border: 1px solid rgba(0,0,0,.35); filter: sepia(.25); }
+  .el-vezeto small { display: block; font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .el-vezeto b { font-family: var(--font-head); font-size: 1.2rem; color: var(--ink); }
+  .el-valaszto { margin: 0; display: flex; flex-direction: column; gap: 3px; }
+  .el-valaszto label { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .el-valaszto select { width: auto; min-width: 240px; }
+  .el-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, max-content)); gap: 6px 36px; margin: 12px 0 18px; }
+  .el-meta dt { font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .el-meta dd { margin: 0; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .el-meta dd small { font-weight: 500; color: var(--accent); }
+  @media (max-width: 860px) { .el-head { grid-template-columns: 1fr; align-items: start; } .el-cim h2 { font-size: 1.9rem; } .el-valaszto select { width: 100%; } }
   .el-grid { display: grid; grid-template-columns: minmax(300px, 520px) 1fr; gap: 24px; align-items: start; }
   .el-hemi { width: 100%; height: auto; display: block; }
   .el-hemi-cap { text-align: center; font-size: .85rem; color: var(--muted); margin-top: 2px; }
@@ -2132,8 +2156,14 @@ ELECTIONS_CSS = """
   .el-sw { display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.35); }
   .el-gov { font-size: .75rem; font-weight: 600; color: var(--green); border: 1px solid var(--green); padding: 0 5px; margin-left: 6px; white-space: nowrap; }
   .el-banned td { color: var(--muted); text-decoration: line-through; }
-  .el-list { columns: 2 260px; column-gap: 28px; font-size: .9rem; }
-  .el-list div { break-inside: avoid; padding: 3px 0; border-bottom: 1px dotted var(--border-strong); }
+  .el-ev { display: grid; grid-template-columns: 70px 1fr; gap: 16px; padding: 10px 0; border-bottom: 1px dotted var(--border-strong); }
+  .el-ev:last-child { border-bottom: none; }
+  .el-evszam { font-family: var(--font-head); font-size: 1.6rem; font-weight: 700; color: var(--ink); line-height: 1; font-variant-numeric: lining-nums; }
+  .el-evlista { display: flex; flex-wrap: wrap; gap: 2px 0; font-size: .93rem; }
+  .el-evlista a { color: var(--text); text-decoration: none; padding: 2px 0; }
+  .el-evlista a:not(:last-child)::after { content: "·"; color: var(--border-strong); margin: 0 9px; }
+  .el-evlista a:hover { color: var(--accent); text-decoration: underline; }
+  .el-evlista a[aria-current] { color: var(--accent); font-weight: 600; }
   .el-pending { border-left: 4px solid var(--amber); background: #f3e6c8; padding: 10px 14px; margin-bottom: 14px; }
   .el-pending form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .el-pending input[type=text] { max-width: 320px; }
@@ -2356,16 +2386,19 @@ async def handle_elections(request: web.Request) -> web.Response:
         + '</optgroup>')
 
     has = elections_possible(country, system)
-    meta = [f'<span>{_esc(system.regime if system else "")}</span>']
+    def tény(cimke, ertek):
+        return f'<div><dt>{cimke}</dt><dd>{ertek}</dd></div>'
+    meta = []
     if has:
         nxt = system.next_election_year
-        meta.append(f'<span>Következő választás: <b>{nxt if nxt else "eredmény jóváhagyásra vár"}</b>'
-                    + (" (előrehozott)" if system.early_kind else "") + '</span>')
-        meta.append(f'<span><b>{system.seats_total}</b> mandátum, {_esc(system.system)} rendszer, {system.cycle_years} évente</span>')
+        meta.append(tény("Következő választás", (str(nxt) if nxt else "jóváhagyásra vár")
+                         + (" <small>előrehozott</small>" if system.early_kind else "")))
+        meta.append(tény("Mandátum", str(system.seats_total)))
+        meta.append(tény("Rendszer", f"{_esc(system.system)}, {system.cycle_years} évente"))
         if system.suffrage:
-            meta.append(f'<span>Választójog: {_esc(system.suffrage)}</span>')
+            meta.append(tény("Választójog", _esc(system.suffrage)))
     else:
-        meta.append(f'<span>Kormányzó erő: <b>{_esc(prof.ruling_party if prof else "")}</b></span>')
+        meta.append(tény("Kormányzó erő", _esc(prof.ruling_party if prof else "–")))
 
     def pos(i):
         from simulation.politika_1921 import IDEOLOGIES
@@ -2419,17 +2452,30 @@ async def handle_elections(request: web.Request) -> web.Response:
 
     upcoming = sorted([(systems[c.id].next_election_year, c) for c in electoral if systems[c.id].next_election_year],
                       key=lambda x: (x[0], _hu_key(x[1].name)))
-    up_html = "".join(f'<div><b>{y}</b> · <a href="/valasztasok?orszag={_esc(c.tag)}">{_esc(c.name)}</a></div>'
-                      for y, c in upcoming if y <= year + 2)
+    evek: dict = {}
+    for y, c in upcoming:
+        if y <= year + 2:
+            evek.setdefault(y, []).append(c)
+    up_html = "".join(
+        f'<div class="el-ev"><div class="el-evszam">{y}</div><div class="el-evlista">'
+        + "".join(f'<a href="/valasztasok?orszag={_esc(c.tag)}"{" aria-current=page" if c.id == country.id else ""}>{_esc(c.name)}</a>'
+                  for c in cs)
+        + '</div></div>' for y, cs in sorted(evek.items()))
 
     if usa_html:
         main = main.replace('<div class="el-grid"><div>', '<div class="el-grid" style="grid-template-columns:1fr"><div style="display:none">', 1)
+    zaszlo = f'<img class="el-zaszlo" src="/kepek/{_esc(arc["zaszlo"])}" alt="">' if arc.get("zaszlo") else ""
+    vez = ""
+    if arc.get("nev"):
+        portre = f'<img src="/kepek/{_esc(arc["portre"])}" alt="">' if arc.get("portre") else ""
+        vez = f'<div class="el-vezeto">{portre}<div><small>{_esc(arc.get("cim") or "")}</small><b>{_esc(arc["nev"])}</b></div></div>'
     body = (ELECTIONS_CSS + pend_html + '<div class="card"><div class="el-head">'
-            f'<h2 style="margin:0">Választások <span class="count">{_esc(country.name)}</span></h2>'
-            f'{_vezeto_html(arc)}'
-            '<form method="get" action="/valasztasok" style="margin:0"><label for="orszag" style="position:absolute;left:-9999px">Ország</label>'
-            f'<select id="orszag" name="orszag" onchange="this.form.submit()" style="width:auto;min-width:260px">{opts}</select></form></div>'
-            f'<div class="el-meta">{"".join(meta)}</div>{main}</div>{usa_html}'
+            f'<div class="el-cim">{zaszlo}<div><div class="el-felirat">Választások</div>'
+            f'<h2>{_esc(country.name)}</h2><div class="el-allamforma">{_esc(system.regime if system else "")}</div></div></div>'
+            f'{vez}'
+            '<form method="get" action="/valasztasok" class="el-valaszto"><label for="orszag">Másik ország</label>'
+            f'<select id="orszag" name="orszag" onchange="this.form.submit()">{opts}</select></form></div>'
+            f'<dl class="el-meta">{"".join(meta)}</dl>{main}</div>{usa_html}'
             f'<div class="card"><h3 style="margin-top:0">Közelgő választások <span class="count">{year}–{year + 2}</span></h3>'
             f'<div class="el-list">{up_html or "<span class=muted>Nincs kiírt választás.</span>"}</div>'
             '<p class="muted" style="font-size:.86rem;margin-bottom:0">A választás a kör végén zajlik. Discordon: '
@@ -2466,15 +2512,20 @@ _BELEPES_HIBAK = {
 
 def _belepes_kartya(cim: str, szoveg: str, hiba: str = "") -> str:
     hiba_html = f'<div class="flash" style="border-left-color:#a33;background:#f3dede;color:#5a1f1f">{_esc(hiba)}</div>' if hiba else ""
-    gomb = ('<a class="btn" href="/auth/discord" style="display:block;text-align:center;">Belépés Discorddal</a>'
+    dc = ('<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" '
+          'stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/>'
+          '<path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>')
+    gomb = (f'<a class="btn belepes-gomb" href="/auth/discord">{dc}Belépés Discorddal</a>'
             if not _jatekos_ctx() else "")
     return f"""
-    <div class="card" style="max-width:460px;margin:60px auto;border-bottom:1px solid var(--ink);">
+    <div class="belepes">
+      <div class="belepes-felirat">Last Time</div>
       {hiba_html}
-      <h2 style="margin-top:0;">{_esc(cim)}</h2>
-      <p style="color:var(--muted);font-size:0.92rem;">{_esc(szoveg)}</p>
+      <h2>{_esc(cim)}</h2>
+      <p>{_esc(szoveg)}</p>
       {gomb}
-      <p style="color:var(--muted);font-size:0.8rem;margin-top:14px;">A belépéshez csak a Discord-azonosítódat kérjük el, az üzeneteidet és a szervereidet nem.</p>
+      <p class="belepes-apro">A belépéshez csak a Discord-azonosítódat kérjük el, az üzeneteidet és a szervereidet nem.</p>
+      <p class="belepes-apro"><a href="/">Vissza a térképre</a> · <a href="/valasztasok">Választások</a></p>
     </div>"""
 
 
