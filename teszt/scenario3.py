@@ -110,11 +110,11 @@ def van_flotta(tag):
     return r > 0
 
 
-CSOPORTOS = {"GER", "FRA", "SOV"}  # ezek hadseregcsoportokkal harcolnak, a többi a régi módon
+FLOTTA_KULCS = {"u:destroyer", "u:cruiser", "u:battleship", "u:heavy_cruiser", "u:submarine", "u:carrier"}
 
 
 def szabad_egysegek(tag):
-    """A még csoportba nem osztott aktív szárazföldi/légi alakulatok: [(kulcs, darab)]."""
+    """A még csoportba nem osztott aktív alakulatok: [(kulcs, darab)]."""
     c = db()
     try:
         fogl = dict(c.execute("select e.kulcs, sum(e.darab) from hadseregcsoport_egysegek e join hadseregcsoportok h "
@@ -128,15 +128,18 @@ def szabad_egysegek(tag):
     return [(f"u:{k}", n - fogl.get(f"u:{k}", 0)) for k, n in r if n - fogl.get(f"u:{k}", 0) > 0]
 
 
-def csoport_frontja(tag, nev):
+def csoportjai(tag):
+    """[(név, war_id, alakulatszám, flotta-e)] az ország hadseregcsoportjairól."""
     c = db()
     try:
-        r = c.execute("select h.war_id from hadseregcsoportok h join countries x on x.id=h.country_id "
-                      "where x.tag=? and h.nev=?", (tag, nev)).fetchone()
+        r = c.execute("select h.nev, h.war_id, coalesce(sum(e.darab),0), "
+                      "sum(case when e.kulcs in ('u:destroyer','u:cruiser','u:battleship','u:heavy_cruiser','u:submarine','u:carrier') then 1 else 0 end) "
+                      "from hadseregcsoportok h join countries x on x.id=h.country_id "
+                      "left join hadseregcsoport_egysegek e on e.csoport_id=h.id where x.tag=? group by h.id", (tag,)).fetchall()
     except Exception:
-        r = None
+        r = []
     c.close()
-    return r
+    return [(n, w, db_, bool(f)) for n, w, db_, f in r]
 
 
 def hubérúr(tag):
@@ -237,23 +240,42 @@ async def FORGATOKONYV(h, KOR, osszesito):
         await kattint(imp, k, "elfogadása")
 
     async def frontra(t, wid, nev):
-        """A CSOPORTOS országok háborúnként egy hadseregcsoportot küldenek ki a szabad erejük feléből."""
-        cs_nev = f"{nev[:30]} hadseregcsoport"
-        allas = csoport_frontja(t, cs_nev)
-        if allas is None:
-            await run(t, "hadseregcsoport letrehoz", nev=cs_nev)
-        for kulcs, db_ in szabad_egysegek(t):
-            if db_ >= 2:
-                await run(t, "hadseregcsoport beoszt", csoport=cs_nev, egyseg=kulcs, darab=db_ // 2)
-        if allas is None or allas[0] != wid:
-            await run(t, "hadseregcsoport kikuld", csoport=cs_nev, haboru=wid)
+        """Ahogy egy játékos tenné: ha nincs csoportja ezen a fronton, kiküldi a legnagyobb otthoni
+        seregét (ha nincs ilyen, a szabad alakulatokból újat állít fel); a fronton lévő sereget
+        feltölti a szabad szárazföldi alakulatokkal; a flottás országok a flottájukat is kiküldik."""
+        cs = csoportjai(t)
+        if not cs:
+            return
+        fronton = [x for x in cs if x[1] == wid]
+        sereg = next((x for x in fronton if not x[3]), None)
+        if not sereg:
+            otthon = sorted([x for x in cs if x[1] is None and x[2] > 0 and not x[3]], key=lambda x: -x[2])
+            if otthon:
+                sereg = otthon[0]
+            elif szabad_egysegek(t):
+                uj = f"{nev[:30]} hadsereg"
+                if all(x[0] != uj for x in cs):
+                    await run(t, "hadseregcsoport letrehoz", nev=uj)
+                sereg = (uj, None, 0, False)
+            if sereg:
+                for kulcs, db_ in szabad_egysegek(t):
+                    if kulcs not in FLOTTA_KULCS:
+                        await run(t, "hadseregcsoport beoszt", csoport=sereg[0], egyseg=kulcs, darab=db_)
+                await run(t, "hadseregcsoport kikuld", csoport=sereg[0], haboru=wid)
+        else:
+            for kulcs, db_ in szabad_egysegek(t):
+                if kulcs not in FLOTTA_KULCS:
+                    await run(t, "hadseregcsoport beoszt", csoport=sereg[0], egyseg=kulcs, darab=db_)
+        if t in FLOTTA and not any(x[3] for x in fronton):
+            flotta = next((x for x in cs if x[3] and x[1] is None and x[2] > 0), None)
+            if flotta:
+                await run(t, "hadseregcsoport kikuld", csoport=flotta[0], haboru=wid)
 
     async def hadjarat(wid, nev):
         """Egy kör harcai egy háborúban: a támadó oldal játékosai 3x, a védők 2x támadnak."""
         r = resztvevok(wid)
         for t, _ in r:
-            if t in CSOPORTOS:
-                await frontra(t, wid, nev)
+            await frontra(t, wid, nev)
         oldalak = {"attacker": [t for t, s in r if s == "attacker"], "defender": [t for t, s in r if s == "defender"]}
         for oldal, db_tamadas in (("attacker", 3), ("defender", 2)):
             ellen = oldalak["defender" if oldal == "attacker" else "attacker"]
@@ -531,7 +553,7 @@ async def FORGATOKONYV(h, KOR, osszesito):
         if kor % 5 == 0:
             await run("GM", "ranglista", category="gdp")
             await run("GM", "military leaderboard")
-            for t in sorted(CSOPORTOS):
+            for t in ("GER", "FRA", "SOV", "ENG"):
                 await run(t, "hadseregcsoport lista")
 
     # =================== ZÁRÁS ===================

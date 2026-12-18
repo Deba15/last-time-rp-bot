@@ -129,6 +129,64 @@ REGIO_HU = {
     "Tierra del Fuego": "Tűzföld", "Región Mesopotámica": "Mezopotámiai régió",
 }
 
+# A már magyarított adatbázisban maradt angol átírások és az 1921-ben még nem létező nevek
+# (pl. Leningrád, Sztálingrád): ezek az akkori magyar névre cserélődnek.
+REGIO_1921 = {
+    # --- Szovjet-Oroszország: 1921-es nevek ---
+    "Leningrád": "Petrográd", "Sztálingrád": "Caricin", "Gorky": "Nyizsnyij Novgorod", "Kalinin": "Tver",
+    "Kuybyshev": "Szamara", "Sverdlovsk": "Jekatyerinburg", "Kirov": "Vjatka", "Ulyanovsky": "Szimbirszk",
+    "Engels-Marxstadt": "Marxstadt", "Ivanovo": "Ivanovo-Voznyeszenszk", "Novosibirsk": "Novonyikolajevszk",
+    "Salekhard": "Obdorszk", "Syktyvkar": "Uszty-Sziszolszk", "Magnitogorsk": "Verhnyeuralszk",
+    "Akhtubinsk": "Vlagyimirovka", "Volgodonsk": "Cimljanszkaja", "Udachny": "Viljuj", "Oyrot Region": "Hegyi-Altaj",
+    "Kyzyl Orda": "Ak-Mecset", "Navoi": "Kermine", "Ashkhabad": "Poltorack", "Ayaguz": "Szergiopol",
+    "Stalinabad": "Dusanbe",
+    # --- Szovjet-Oroszország: magyar átírás ---
+    "Akmolinsk": "Akmolinszk", "Altai Krai": "Altaj", "Arkhangelsk": "Arhangelszk", "Astrakhan": "Asztrahány",
+    "Balakovo": "Balakovo", "Bodaybo": "Bodajbo", "Bratsk": "Bratszk", "Bryansk": "Brjanszk",
+    "Chelyabinsk": "Cseljabinszk", "Dudinka": "Dugyinka", "Gomel": "Homel", "Guryev": "Gurjev",
+    "Irkutsk": "Irkutszk", "Karagandy": "Karaganda", "Karakalpakstan": "Karakalpakföld", "Kazan": "Kazany",
+    "Khatangsky": "Hatanga", "Kirensk": "Kirenszk", "Kostanay": "Kusztanaj", "Krasnodar": "Krasznodar",
+    "Krasnoyarsk": "Krasznojarszk", "Kursk": "Kurszk", "Lipetsk": "Lipeck", "Mari El": "Mariföld",
+    "Mikhaylovka": "Mihajlovka", "Murmansk": "Murmanszk", "Nenets": "Nyenyecföld", "Olonets": "Olonyec",
+    "Omsk": "Omszk", "Orel": "Orjol", "Pechora": "Pecsora", "Pskov": "Pszkov", "Roslavl": "Roszlavl",
+    "Rostov": "Rosztov", "Ryazan": "Rjazany", "Rzhev": "Rzsev", "Saratov": "Szaratov",
+    "Semipalatinsk": "Szemipalatyinszk", "Smolensk": "Szmolenszk", "Sochi": "Szocsi", "Stavropol": "Sztavropol",
+    "Surgut": "Szurgut", "Tikhvin": "Tyihvin", "Tobolsk": "Tobolszk", "Tomsk": "Tomszk", "Tyumen": "Tyumeny",
+    "Ural'sk": "Uralszk", "Ust Urt": "Usztyurt", "Verkhoyansk": "Verhojanszk", "Vitebsk": "Vityebszk",
+    "Volkhov": "Volhov", "Voronezh": "Voronyezs", "Yamalia": "Jamal", "Yaroslavl": "Jaroszlavl",
+    "Yeniseisk": "Jenyiszejszk", "Tashauz": "Tasauz",
+    # --- Ukrajna, Belorusszia ---
+    "Cherkasy": "Cserkaszi", "Chernigov": "Csernyihiv", "Dnipropetrovsk": "Jekatyerinoszlav", "Kherson": "Herszon",
+    "Nikolayev": "Mikolajiv", "Proskuriv": "Proszkurov", "Stalino": "Juzovka", "Sumy": "Szumi",
+    "Vinnytsia": "Vinnyica", "Voroshilovgrad": "Luhanszk", "Zaporozhe": "Alekszandrovszk", "Zhytomyr": "Zsitomir",
+    "Bobruysk": "Bobrujszk", "Minsk": "Minszk", "Mozyr": "Mozir",
+    # --- Távol-Kelet, Mongólia ---
+    "Birobidzhan": "Tyihonykaja", "Chita": "Csita", "Khabarovsk": "Habarovszk", "Kolyma": "Kolima",
+    "Magadan": "Nagajevo", "Nikolayevsk": "Nyikolajevszk", "Okhotsk": "Ohotszk",
+    "Ulaanbaatar": "Urga", "Khovd": "Kobdo", "Shanghai": "Sanghaj",
+    # --- Kína (az országnevekhez igazodó magyar átírás, 1921-es nevek) ---
+    "Peiping": "Peking", "Nanjing": "Nanking", "Wuhan": "Hankou", "Suzhou": "Szucsou", "Jinan": "Csinan",
+    "Chongqing": "Csungking", "Chengdu": "Csengtu", "Sichuan": "Szecsuan", "Guangdong": "Kuangtung",
+    "Guangzhou": "Kanton", "Guangxi": "Kuanghszi", "Yunnan": "Jünnan", "Guizhou": "Kujcsou", "Fujian": "Fucsien",
+    "Zhejiang": "Csöcsiang", "Jiangsu": "Csiangszu", "Jiangxi": "Csianghszi", "Hubei": "Hupej", "Henan": "Honan",
+    "Anhui": "Anhuj", "Gansu": "Kanszu", "Ningxia": "Ninghszia", "Qinghai": "Csinghaj", "Urumqi": "Tihua",
+    "Xian": "Hszian", "Qingdao": "Csingtao", "Liaoning": "Fengtien",
+    # --- Brit India ---
+    "Arunachal Pradesh": "Északkeleti határvidék", "Rajahsthan": "Rádzsputána", "Peshawar": "Pesavar",
+    "Waziristan": "Vazirisztán", "Gujarat": "Gudzsarát", "Hyderabad": "Haidarábád", "Federated Shan": "Sán államok",
+    "Kentung and Yawnghwe": "Kengtung és Yawnghwe", "Kolhapur and Deccan": "Kolhapur és Dekkán",
+    # --- Közel-Kelet, Törökország, Balkán ---
+    "Isztambul": "Konstantinápoly", "Izmir": "Szmirna", "Tunceli": "Dersim", "Jordánia": "Transzjordánia",
+    "Mőszia": "Mözia", "Aswan": "Asszuán", "Matrouh": "Mersza Matruh", "Khartoum": "Kartúm", "Qandahar": "Kandahár",
+    "Bahrain": "Bahrein", "Kuwait": "Kuvait", "Qatar": "Katar", "Abu Dhabi": "Abu-Dzabi",
+    # --- Gyarmatok és kisebb országok angolul maradt nevei ---
+    "Cameroon": "Kamerun", "Bhutan": "Bhután", "Bechuanaland": "Becsuánaföld", "Cuba": "Kuba",
+    "El Salvador": "Salvador", "Nepal": "Nepál", "Liberia": "Libéria", "Malawi": "Nyaszaföld", "Ghana": "Aranypart",
+    "Somaliland": "Szomáliföld", "Senegal": "Szenegál", "Mauritania": "Mauritánia", "Chad": "Csád",
+    "French India": "Francia India", "St Pierre and Miquelon": "Saint-Pierre és Miquelon",
+    "Dutch Papua": "Holland Pápua", "Medan and Riouw": "Medan és Riau", "Bangkok State": "Bangkok",
+}
+
 # azonos angol név, más régió: az USA-beli Georgia nem Grúzia
 _KIVETEL = {("Georgia", "USA")}
 
@@ -137,4 +195,5 @@ def magyar_nev(nev: str, tulajdonos_tag: str = "") -> str:
     nev = (nev or "").strip()
     if (nev, tulajdonos_tag) in _KIVETEL:
         return nev
-    return REGIO_HU.get(nev, nev)
+    nev = REGIO_HU.get(nev, nev)
+    return REGIO_1921.get(nev, nev)

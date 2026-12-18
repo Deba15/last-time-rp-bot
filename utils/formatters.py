@@ -29,10 +29,14 @@ def format_percentage(n: float, decimals: int = 1) -> str:
     return f"{sign}{pct:.{decimals}f}%".replace(".", ",")
 
 def format_currency(n: float, symbol: str = '$') -> str:
-    """Format a number as currency."""
-    if n < 0:
-        return f"-{symbol}{format_large_number(abs(n))}"
-    return f"{symbol}{format_large_number(n)}"
+    """Pénzösszeg: a jelképes pénzjel elöl ($1,2 milliárd), a betűjel hátul (1,2 milliárd K)."""
+    from data.penznemek_1921 import ELOTAG_JELEK
+    symbol = symbol or '$'
+    elojel = "-" if n < 0 else ""
+    szam = format_large_number(abs(n))
+    if symbol in ELOTAG_JELEK:
+        return f"{elojel}{symbol}{szam}"
+    return f"{elojel}{szam} {symbol}"
 
 def format_population(n: int) -> str:
     """Format population numbers."""

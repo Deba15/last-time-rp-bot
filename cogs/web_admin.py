@@ -124,17 +124,19 @@ def _hu_key(text: str) -> str:
 
 
 def _fmt_money(val: Optional[float], sym: str = "$") -> str:
-    if val is None:
-        return f"{sym}0"
-    abs_v = abs(val)
-    sign = "-" if val < 0 else ""
+    from data.penznemek_1921 import ELOTAG_JELEK
+    sym = sym or "$"
+    abs_v = abs(val or 0.0)
+    sign = "-" if (val or 0) < 0 else ""
     if abs_v >= 1e9:
-        return f"{sign}{sym}{abs_v / 1e9:.2f} Mrd"
-    if abs_v >= 1e6:
-        return f"{sign}{sym}{abs_v / 1e6:.2f} M"
-    if abs_v >= 1e3:
-        return f"{sign}{sym}{abs_v / 1e3:.1f} E"
-    return f"{sign}{sym}{abs_v:.0f}"
+        szam = f"{abs_v / 1e9:.2f} Mrd"
+    elif abs_v >= 1e6:
+        szam = f"{abs_v / 1e6:.2f} M"
+    elif abs_v >= 1e3:
+        szam = f"{abs_v / 1e3:.1f} E"
+    else:
+        szam = f"{abs_v:.0f}"
+    return f"{sign}{sym}{szam}" if sym in ELOTAG_JELEK else f"{sign}{szam} {sym}"
 
 
 def _fmt_pop(val: Optional[int]) -> str:
@@ -1882,7 +1884,7 @@ async def handle_research(request: web.Request) -> web.Response:
                 cc = cost_and_rp(k, year, gdp)
                 early = f" (+{(cc['ahead_mult'] - 1) * 100:.0f}% korai)" if cc["years_ahead"] else ""
                 n = max(1, -(-cc["required_rp"] // per_slot))
-                st, note, turns = "avail", f"Kutatható: {cc['required_rp']:.0f} RP, {sym}{cc['cost']:,.0f}{early}, kb. {n:.0f} kör", f"{n:.0f} kör"
+                st, note, turns = "avail", f"Kutatható: {cc['required_rp']:.0f} RP, {_fmt_money(cc['cost'], sym)}{early}, kb. {n:.0f} kör", f"{n:.0f} kör"
             else:
                 st, note = "locked", "Előbb kell: " + " vagy ".join(tech_name(rq) for rq in t["req"])
             tip = f"{t['name']} ({t['year']})\n{effect_text(t['fx'])}\n{note}"

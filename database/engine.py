@@ -81,6 +81,41 @@ async def init_db() -> None:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_migrate_sqlite_columns)
         await conn.run_sync(_magyar_orszagnevek)
+        await conn.run_sync(_magyar_regionevek)
+        await conn.run_sync(_penznemek_1921)
+
+
+def _penznemek_1921(sync_conn) -> None:
+    """Az alapértelmezett dollárt az ország 1921-es pénznemére cseréli (gyarmat, báb: az uráé).
+    Amit a GM már átírt (nem 'Dollar' / '$'), azt nem bántja."""
+    from data.penznemek_1921 import PENZNEM
+    try:
+        sorok = sync_conn.execute(text(
+            "SELECT c.id, c.tag, c.currency_name, c.currency_symbol, u.tag FROM countries c "
+            "LEFT JOIN countries u ON u.id = c.overlord_id")).fetchall()
+    except Exception:
+        return
+    for cid, tag, nev, jel, ur in sorok:
+        if (nev or "Dollar") != "Dollar" or (jel or "$") != "$":
+            continue
+        uj = PENZNEM.get(tag) or PENZNEM.get(ur or "")
+        if uj:
+            sync_conn.execute(text("UPDATE countries SET currency_name = :n, currency_symbol = :s WHERE id = :i"),
+                              {"n": uj[0], "s": uj[1], "i": cid})
+
+
+def _magyar_regionevek(sync_conn) -> None:
+    """A régiónevek magyarítása (data/regio_nevek_hu.py). Csak a névtárban szereplő neveket írja át."""
+    from data.regio_nevek_hu import magyar_nev
+    try:
+        sorok = sync_conn.execute(text(
+            "SELECT s.id, s.name, COALESCE(c.tag, '') FROM states s LEFT JOIN countries c ON c.id = s.country_id")).fetchall()
+    except Exception:
+        return
+    for sid, nev, tag in sorok:
+        uj = magyar_nev(nev, tag)
+        if uj != nev:
+            sync_conn.execute(text("UPDATE states SET name = :n WHERE id = :i"), {"n": uj, "i": sid})
 
 
 def _magyar_orszagnevek(sync_conn) -> None:

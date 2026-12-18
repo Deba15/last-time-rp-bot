@@ -133,6 +133,40 @@ class HadseregcsoportCog(commands.GroupCog, group_name="hadseregcsoport",
         tipp = "" if maradt > 0 else "\nTöbb csoportod nincs, így újra a teljes haderőd harcol minden háborúban."
         await interaction.followup.send(f"✅ A(z) **{csoport}** feloszlott, az alakulatai otthon állnak.{tipp}", ephemeral=True)
 
+    @app_commands.command(name="atnevez", description="Hadseregcsoport átnevezése")
+    @app_commands.autocomplete(csoport=csoport_autocomplete, orszag=country_autocomplete)
+    async def atnevez(self, interaction: discord.Interaction, csoport: str, uj_nev: str, orszag: Optional[str] = None):
+        await interaction.response.defer(ephemeral=True)
+        uj_nev = uj_nev.strip()[:60]
+        async with get_session() as session:
+            c = await _cel_orszag(session, interaction, orszag)
+            cs = await self._csoport(session, c, csoport) if c else None
+            if not cs:
+                return await interaction.followup.send("❌ Nincs ilyen hadseregcsoportod.", ephemeral=True)
+            if not uj_nev or await self._csoport(session, c, uj_nev):
+                return await interaction.followup.send("❌ Adj meg egy új, még nem használt nevet.", ephemeral=True)
+            cs.nev = uj_nev
+        await interaction.followup.send(f"✅ A(z) **{csoport}** új neve: **{uj_nev}**.", ephemeral=True)
+
+    @app_commands.command(name="alapbeosztas", description="[GM] Az aktív haderő alapbeosztása hadseregcsoportokba (ahol még nincs csoport)")
+    @app_commands.describe(orszag="Csak ez az ország (üresen: minden ország, amelynek még nincs csoportja)")
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    async def alapbeosztas(self, interaction: discord.Interaction, orszag: Optional[str] = None):
+        if not _gm(interaction):
+            return await interaction.response.send_message("❌ Ezt csak a játékvezető futtathatja.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True)
+        async with get_session() as session:
+            if orszag:
+                c = await session.scalar(select(Country).where(Country.tag == orszag.upper()))
+                if not c:
+                    return await interaction.followup.send("❌ Nincs ilyen ország.", ephemeral=True)
+                db = await hcs.alap_beosztas(session, c)
+            else:
+                db = await hcs.alap_beosztas_mind(session)
+        await interaction.followup.send(
+            f"✅ {db} hadseregcsoport jött létre." if db else
+            "ℹ️ Nem jött létre új csoport: ahol van aktív haderő, ott már vannak csoportok.", ephemeral=True)
+
     # ------------------------------------------------------------------ beosztás / kivonás
     @app_commands.command(name="beoszt", description="Aktív alakulatok beosztása egy hadseregcsoportba")
     @app_commands.describe(csoport="A hadseregcsoport", egyseg="Melyik alakulattípus",

@@ -1173,6 +1173,18 @@ async def generate_starting_armies(
                 u_rec = await get_or_create_unit(session, country.id, code)
                 u_rec.active_count = act
                 u_rec.reserve_count = rsv
+            # az új haderő alapból hadseregcsoportokba kerül (felülírásnál a régi csoportok helyett)
+            from simulation import hadseregcsoport as hcs
+            from database.models import HadseregcsoportEgyseg
+            if overwrite:
+                for regi in await hcs.csoportok(session, country.id):
+                    for e in (await session.scalars(select(HadseregcsoportEgyseg).where(
+                            HadseregcsoportEgyseg.csoport_id == regi.id))).all():
+                        await session.delete(e)
+                    await session.delete(regi)
+                await session.flush()
+            await session.flush()
+            await hcs.alap_beosztas(session, country)
 
         summary_parts = [f"{code}: {a}+{r}" for code, (a, r) in allocated.items()]
         report_lines.append(
@@ -1607,6 +1619,11 @@ class MilitaryCog(
                     "UPDATE OR IGNORE military_units SET unit_code = 'heavy_artillery' WHERE unit_code = 'artillery'"
                 )
             )
+
+        # a meglévő seregek egyszeri alapbeosztása hadseregcsoportokba
+        from simulation import hadseregcsoport as hcs
+        async with get_session() as session:
+            await hcs.egyszeri_potlas(session)
 
     async def _get_player_country(self, session: AsyncSession, user_id: int) -> Optional[Country]:
         return await session.scalar(

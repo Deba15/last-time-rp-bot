@@ -91,6 +91,8 @@ async def igazit(session: AsyncSession, country_id: int) -> Tuple[List[Hadseregc
             if (e.darab or 0) <= 0:
                 await session.delete(e)
                 eg[c.id].remove(e)
+    # a törlés menjen ki most: különben egy ugyanilyen kulcsú új sor beszúrása ütközne vele
+    await session.flush()
     return cs, eg, kesz
 
 
@@ -169,3 +171,105 @@ async def front_veszteseg(session: AsyncSession, country: Country, war_id: int, 
     if ember:
         country.total_population = max(0, int(country.total_population or 0) - ember)
     return elveszett, ember
+
+
+# ---------------------------------------------------------------------------- alapbeosztás
+# 1921-es hadsereg- és frontnevek a nagyobb országoknak; a többi „1. hadsereg”, „2. hadsereg”…
+ALAP_NEVEK = {
+    "FRA": ["Rajnai hadsereg", "Keleti hadsereg", "Levantei hadsereg", "Észak-afrikai hadsereg"],
+    "ENG": ["Brit hazai erők", "Rajnai brit hadsereg", "Közel-keleti erők", "Indiai expedíciós erők"],
+    "GER": ["1. csoportparancsnokság (Berlin)", "2. csoportparancsnokság (Kassel)"],
+    "SOV": ["Nyugati front", "Délnyugati front", "Kaukázusi front", "Turkesztáni front"],
+    "POL": ["Északkeleti front", "Délkeleti front", "Nyugati hadsereg"],
+    "JAP": ["Kvantung hadsereg", "Koreai hadsereg", "Szibériai expedíciós hadsereg", "Hazai hadsereg"],
+    "ITA": ["1. hadsereg", "2. hadsereg", "Líbiai gyarmati erők"],
+    "USA": ["1. hadsereg", "2. hadsereg", "Fülöp-szigeteki hadosztály"],
+    "TUR": ["Nyugati front", "Keleti front", "Déli front"],
+    "GRE": ["Kis-ázsiai hadsereg", "Trákiai hadsereg"],
+    "ROM": ["Erdélyi hadsereg", "Besszarábiai hadsereg"],
+    "YUG": ["1. hadsereg", "2. hadsereg", "3. hadsereg"],
+    "CZE": ["Szlovákiai haderő", "Csehországi haderő"],
+    "HUN": ["Nemzeti Hadsereg"],
+    "AUS": ["Szövetségi hadsereg"],
+    "BUL": ["Bolgár hadsereg"],
+    "SPA": ["Marokkói hadsereg", "Félszigeti hadsereg"],
+    "CHI": ["Pejjangi hadsereg"],
+    "RAJ": ["Északi parancsnokság", "Déli parancsnokság", "Keleti parancsnokság"],
+}
+FLOTTA_NEV = {"ENG": "Hazai flotta", "USA": "Atlanti flotta", "JAP": "Egyesített flotta", "FRA": "Földközi-tengeri flotta",
+              "ITA": "Királyi flotta", "GER": "Reichsmarine", "SOV": "Balti flotta"}
+
+
+def _csoportszam(szarazfoldi: int) -> int:
+    if szarazfoldi < 8:
+        return 1
+    if szarazfoldi < 20:
+        return 2
+    if szarazfoldi < 40:
+        return 3
+    return 4
+
+
+async def alap_beosztas(session: AsyncSession, country: Country) -> int:
+    """Ha az országnak még nincs hadseregcsoportja, az aktív alakulatait csoportokba osztja:
+    a szárazföldi és légi erőt 1–4 hadseregbe (méret szerint), a hadiflottát külön flottába.
+    Minden csoport otthon áll. Visszaadja a létrehozott csoportok számát."""
+    if await csoportok(session, country.id):
+        return 0
+    kesz = {k: v for k, v in (await _keszlet(session, country.id)).items() if v["aktiv"] > 0}
+    if not kesz:
+        return 0
+    flotta = {k: v for k, v in kesz.items() if v["kat"] == "Haditengerészet"}
+    sereg = {k: v for k, v in kesz.items() if v["kat"] != "Haditengerészet"}
+    letrejott = 0
+    if sereg:
+        n = _csoportszam(sum(v["aktiv"] for v in sereg.values() if v["kat"] != "Légierő"))
+        nevek = (ALAP_NEVEK.get(country.tag) or [])[:n]
+        nevek += [f"{i}. hadsereg" for i in range(len(nevek) + 1, n + 1)]
+        # ha kevesebb a név, mint a szükséges, kevesebb csoport lesz
+        cs_lista = []
+        for nev in nevek:
+            c = Hadseregcsoport(country_id=country.id, nev=nev)
+            session.add(c)
+            cs_lista.append(c)
+        await session.flush()
+        for kulcs, v in sereg.items():
+            alap, maradek = divmod(v["aktiv"], len(cs_lista))
+            for i, c in enumerate(cs_lista):
+                db = alap + (1 if i < maradek else 0)
+                if db > 0:
+                    session.add(HadseregcsoportEgyseg(csoport_id=c.id, kulcs=kulcs, darab=db))
+        letrejott += len(cs_lista)
+    if flotta:
+        c = Hadseregcsoport(country_id=country.id, nev=FLOTTA_NEV.get(country.tag, "Hadiflotta"))
+        session.add(c)
+        await session.flush()
+        for kulcs, v in flotta.items():
+            session.add(HadseregcsoportEgyseg(csoport_id=c.id, kulcs=kulcs, darab=v["aktiv"]))
+        letrejott += 1
+    await session.flush()
+    return letrejott
+
+
+async def alap_beosztas_mind(session: AsyncSession) -> int:
+    """Minden olyan ország, amelynek van aktív hadereje, de nincs csoportja, megkapja az alapbeosztást."""
+    ossz = 0
+    for c in (await session.scalars(select(Country))).all():
+        ossz += await alap_beosztas(session, c)
+    return ossz
+
+
+async def egyszeri_potlas(session: AsyncSession) -> int:
+    """Egyszer fut le adatbázisonként (jelző a game_states.config-ban): a már meglévő seregek
+    alapból hadseregcsoportokba kerülnek. A katonai modul betöltésekor hívjuk."""
+    from database.models import GameState
+    gs = await session.scalar(select(GameState).limit(1))
+    if not gs:
+        return 0
+    cfg = dict(gs.config or {})
+    if cfg.get("alap_hadseregcsoportok"):
+        return 0
+    db = await alap_beosztas_mind(session)
+    cfg["alap_hadseregcsoportok"] = True
+    gs.config = cfg
+    return db
