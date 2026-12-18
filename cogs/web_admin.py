@@ -2070,7 +2070,11 @@ async def handle_elections(request: web.Request) -> web.Response:
         electoral = sorted([c for c in countries if elections_possible(c, systems.get(c.id))], key=lambda c: _hu_key(c.name or c.tag))
         others = sorted([c for c in countries if c not in electoral], key=lambda c: _hu_key(c.name or c.tag))
         country = next((c for c in countries if c.tag == tag), None) or next((c for c in electoral if c.tag == "HUN"), None) \
-            or (electoral[0] if electoral else countries[0])
+            or (electoral[0] if electoral else (countries[0] if countries else None))
+        if country is None:
+            return web.Response(text=_render_page("Választások", '<section class="panel"><h2>Választások</h2>'
+                                '<p>Még nincsenek országok az adatbázisban.</p></section>', is_admin),
+                                content_type="text/html")
         system = systems.get(country.id)
         parties = (await session.scalars(select(PoliticalParty).where(PoliticalParty.country_id == country.id)
                                           .order_by(PoliticalParty.support.desc()))).all()
