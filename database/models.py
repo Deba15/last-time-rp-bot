@@ -459,3 +459,29 @@ class HadseregcsoportEgyseg(Base):
     csoport_id = Column(Integer, ForeignKey("hadseregcsoportok.id"), index=True, nullable=False)
     kulcs = Column(String, nullable=False)
     darab = Column(Integer, default=0)
+
+
+class UsaJelolt(Base):
+    """Elnökjelölt egy választási évre. A REP és a DEM mindig indul (itt csak a jelölt neve van);
+    más párt sora harmadik jelöltet jelent, ebből évenként egy lehet."""
+    __tablename__ = "usa_jeloltek"
+    __table_args__ = (UniqueConstraint("ev", "part", name="uq_usa_jelolt"),)
+
+    id = Column(Integer, primary_key=True)
+    ev = Column(Integer, nullable=False)
+    part = Column(String, nullable=False)          # a párt rövid neve
+    nev = Column(String, default="", nullable=False)
+    bazis = Column(String, nullable=True)          # harmadik jelölt erős országrésze (usa_valasztas.REGIOK kulcsa)
+
+
+class UsaTenyezo(Base):
+    """Játékvezető által felvett befolyásoló tényező (történet, belügy) az elnökválasztáshoz."""
+    __tablename__ = "usa_tenyezok"
+
+    id = Column(Integer, primary_key=True)
+    nev = Column(String, nullable=False)           # nyilvánosan látszik a weboldalon
+    part = Column(String, nullable=False)          # ennek a pártnak kedvez
+    terulet = Column(String, default="orszagos", nullable=False)  # orszagos / REGIOK kulcsa / állam rövidítése
+    ertek = Column(Float, default=0.0, nullable=False)            # százalékpont
+    ev = Column(Integer, nullable=True)            # melyik elnökválasztásig él; üres: állandó
+    affair_id = Column(Integer, nullable=True)     # ha belügyhöz tartozik, az automatikus értékelés kihagyja

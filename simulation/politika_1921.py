@@ -29,8 +29,8 @@ ELECTORAL = {
     # ---------------------------------------------------------------- nagyhatalmak
     "USA": dict(gov="democracy", regime="Szövetségi elnöki köztársaság", system="többségi", seats=435, cycle=2, next=1922,
                 suffrage="általános", parties=[
-                    ("REP", "Republikánus Párt", "konz", 58, True),
-                    ("DEM", "Demokrata Párt", "lib", 38, False),
+                    ("REP", "Republikánus Párt", "lib", 58, True),
+                    ("DEM", "Demokrata Párt", "konz", 38, False),
                     ("SOC", "Amerikai Szocialista Párt", "szoc", 3, False),
                     ("FLP", "Farmer–Munkáspárt", "agrar", 1, False)]),
     "ENG": dict(gov="democracy", regime="Parlamentáris monarchia", system="többségi", seats=615, cycle=5, next=1922,

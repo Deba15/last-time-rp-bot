@@ -257,6 +257,61 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
                 f"🎉 {c.name} politikai életében új párt alakult: **{nev}** ({short}, {ideologia.name.split(' (')[0].lower()}). "
                 f"Induló támogatottság: {p.support:.1f}%.")
 
+    # ---------------------------------------------------------------- amerikai elnökválasztás
+    @app_commands.command(name="elnok_allas", description="USA: hogy állnak az elnökjelöltek, ha ma választanának")
+    async def elnok_allas(self, interaction: discord.Interaction):
+        from simulation import usa_valasztas as U
+        async with get_session() as session:
+            c = await _country_by_tag(session, "USA")
+            parties = await get_parties(session, c.id) if c else []
+            if not c or not elections_possible(c, await get_system(session, c.id)):
+                return await interaction.response.send_message("❌ Az Egyesült Államokban most nincs versengő választás.", ephemeral=True)
+            m = await U.allas(session, c, parties, U.kov_elnokvalasztas(await game_year(session)))
+        nevek = {p.short: p.name for p in parties}
+        sorok = [f"`{_bar(n * 100 / U.OSSZES_ELEKTOR)}` **{n}** elektor · {m['nepszavazat'].get(p, 0):.1f}% · {U.jelolt_nev(m, p, nevek)}"
+                 for p, n in sorted(m["elektor"].items(), key=lambda x: -x[1])]
+        e = discord.Embed(title=f"🗳️ Elnökválasztás {m['ev']}: mostani állás", description="\n".join(sorok), color=discord.Color.blue())
+        hat = [f"{t.nev} ({U.terulet_nev(t.terulet)}): {nevek.get(t.part, t.part)} {t.ertek:+.1f}" for t in m["tenyezok"]]
+        if hat:
+            e.add_field(name="Befolyásoló tényezők", value="\n".join(hat)[:1024], inline=False)
+        e.set_footer(text=f"{U.GYOZELEMHEZ} elektor kell a győzelemhez. Térkép a weboldalon, a Választások oldalon.")
+        await interaction.response.send_message(embed=e)
+
+    @app_commands.command(name="elnokjelolt", description="USA: elnökjelölt megnevezése, vagy harmadik jelölt indítása egy kisebb párttal")
+    @app_commands.describe(part="A jelölt pártja; ha nem a két nagy párt egyike, harmadik jelöltként indul", nev="A jelölt neve",
+                           bazis="Harmadik jelöltnél: hol a legerősebb (üresen országos)")
+    @app_commands.choices(bazis=[app_commands.Choice(name=n, value=k) for k, n in
+                                 (("eszakkelet", "Északkelet"), ("kozepnyugat", "Középnyugat"), ("del", "Dél"), ("nyugat", "Nyugat"))])
+    @app_commands.autocomplete(part=party_autocomplete)
+    async def elnokjelolt(self, interaction: discord.Interaction, part: str, nev: str,
+                          bazis: Optional[app_commands.Choice[str]] = None):
+        from simulation import usa_valasztas as U
+        async with get_session() as session:
+            c = await _own_country(session, interaction.user.id)
+            if not c or c.tag != "USA":
+                return await interaction.response.send_message("❌ Ezt csak az Egyesült Államok játékosa használhatja.", ephemeral=True)
+            target = next((p for p in await get_parties(session, c.id, include_banned=False) if _party_match(p, part)), None)
+            if not target or not nev.strip():
+                return await interaction.response.send_message("❌ Válassz pártot a listából, és add meg a jelölt nevét.", ephemeral=True)
+            ev = U.kov_elnokvalasztas(await game_year(session))
+            j = await U.jelolt_beallit(session, ev, target.short, nev, bazis.value if bazis else None)
+            uzenet = f"🗳️ Elnökjelölt az {U.ev_es(ev)} választáson: **{discord.utils.escape_markdown(j.nev)}** ({target.name})."
+            if target.short not in U.SZINEK:
+                uzenet += " Harmadik jelöltként indul" + (f", bázisa: {U.terulet_nev(j.bazis)}." if j.bazis else ".")
+            await session.commit()
+        await interaction.response.send_message(uzenet, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="harmadik_visszalep", description="USA: a harmadik elnökjelölt visszalép")
+    async def harmadik_visszalep(self, interaction: discord.Interaction):
+        from simulation import usa_valasztas as U
+        async with get_session() as session:
+            c = await _own_country(session, interaction.user.id)
+            if not c or c.tag != "USA":
+                return await interaction.response.send_message("❌ Ezt csak az Egyesült Államok játékosa használhatja.", ephemeral=True)
+            volt = await U.harmadik_torol(session, U.kov_elnokvalasztas(await game_year(session)))
+            await session.commit()
+        await interaction.response.send_message("🗳️ A harmadik jelölt visszalépett." if volt else "❌ Nincs harmadik jelölt.", ephemeral=not volt)
+
     # ---------------------------------------------------------------- játékvezető
     @app_commands.command(name="gm_jovahagy", description="[GM] Jóváhagyásra váró választás kihirdetése, ha kell, átírt eredménnyel")
     @app_commands.describe(orszag="Ország", eredmeny='Átírás, pl. "EP:50, MSZDP:20" (a többi párt arányosan osztozik)')

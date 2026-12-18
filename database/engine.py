@@ -83,6 +83,15 @@ async def init_db() -> None:
         await conn.run_sync(_magyar_orszagnevek)
         await conn.run_sync(_magyar_regionevek)
         await conn.run_sync(_penznemek_1921)
+        await conn.run_sync(_usa_iranyzatok)
+
+
+def _usa_iranyzatok(sync_conn) -> None:
+    """Régi adatbázis javítása: ebben a korban a demokraták a konzervatívok, a republikánusok a liberálisok."""
+    for short, regi, uj in (("REP", "konz", "lib"), ("DEM", "lib", "konz")):
+        sync_conn.execute(text(
+            "UPDATE political_parties SET ideology = :uj WHERE short = :short AND ideology = :regi "
+            "AND country_id IN (SELECT id FROM countries WHERE tag = 'USA')"), {"uj": uj, "short": short, "regi": regi})
 
 
 def _penznemek_1921(sync_conn) -> None:
