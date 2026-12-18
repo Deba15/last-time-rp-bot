@@ -962,7 +962,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         const colorNormCtx = document.createElement('canvas').getContext('2d');
 
         function tagColor(tag) {{
-          if (!tag || tag === 'NINCS') return '#6b6b6b';
+          if (!tag || tag === 'NINCS') return '#ece6d4';  // gazdátlan föld: halvány, mint a régi atlaszokban
           if (HOI4_COLORS[tag]) return HOI4_COLORS[tag];
           let h = 0;
           for (let i = 0; i < tag.length; i++) h = (h * 37 + tag.charCodeAt(i)) % 360;

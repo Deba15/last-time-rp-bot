@@ -5,8 +5,8 @@ Az orosz_1921.py és az alattvalok_1921.py után kell futtatni (a bot álljon le
 
 Mit csinál:
   - Arábia: a HOI4-es Szaúd-Arábiából a Nedzsd Szultánság marad; a Hidzsázi Királyság
-    (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Háil = HOI4 al-Kaszím, és Dzsauf) és az
-    Idríszida Asír (Nadzsrán) külön ország.
+    (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Háil = HOI4 al-Kaszím) és az
+    Idríszida Asír (Nadzsrán) külön ország; Dzsauf és a Rub el-Háli gazdátlan sivatag.
   - Omán: a belső Omán az Ománi Imámság (Szíbi szerződés, 1920); Maszkat brit védnökség marad.
   - Anatólia: Antalya olasz megszállási zóna, Kilikia (Mersin–Adana) a francia Szíriához tartozik.
 
@@ -22,12 +22,14 @@ import sys
 # tag: (név, szín, forrás-tag, GDP/fő szorzó, {HOI4 state ID: népesség ezer főben})
 UJ = {
     "HEJ": ("Hidzsázi Királyság", "#c8a018", "SAU", 1.3, {679: 250, 856: 500, 855: 50}),
-    "SHM": ("Dzsebel Sammar Emirátus", "#d8c49a", "SAU", 0.9, {857: 200, 854: 60}),  # Háil (al-Kaszím) és Dzsauf
+    "SHM": ("Dzsebel Sammar Emirátus", "#a8789a", "SAU", 0.9, {857: 250}),  # Háil (HOI4: al-Kaszím)
     "ASR": ("Asíri Idríszida Emirátus", "#c9b07a", "SAU", 0.8, {858: 150}),
     "IMO": ("Ománi Imámság", "#d6bf8c", "OMA", 0.7, {1015: 150}),
 }
 # meglévő országok közötti átadás: (régió, új gazda)
 ATAD = [(342, "ITA"), (345, "SYR")]
+# gazdátlan sivatag (a referenciatérképeken fehér): a Nefúd és Dzsauf, valamint a Rub el-Háli
+GAZDATLAN = [854, 678]
 SAU_NEV = "Nedzsd Szultánság"
 
 
@@ -104,7 +106,11 @@ def apply(db_path):
                     (round(gdp, 2), round(gdp * stre, 2), osszes, cid))
         _skalaz(cur, cid, gdp)
 
-    # 3. a forrásországok maradéka változatlan egy főre jutó GDP-vel
+    # 3. gazdátlan sivatag
+    for hid in GAZDATLAN:
+        cur.execute("update states set country_id=NULL where hoi4_state_id=?", (hid,))
+
+    # 4. a forrásországok maradéka változatlan egy főre jutó GDP-vel
     for s, (srow, _secs, sp, stre) in forras.items():
         pop = cur.execute("select sum(current_population) from states where country_id=?", (srow["id"],)).fetchone()[0]
         gdp = pop * sp
