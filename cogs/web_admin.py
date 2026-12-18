@@ -22,7 +22,9 @@ from utils.cimkek import GOV_LABELS_HU as _GOV_HU, ECON_LABELS_HU as _ECON_HU
 logger = logging.getLogger(__name__)
 
 WEB_HOST = os.getenv("WEB_ADMIN_HOST", os.getenv("WEB_HOST", "0.0.0.0"))
-WEB_PORT = int(os.getenv("WEB_ADMIN_PORT", os.getenv("WEB_PORT", "8080")))
+# Sorrend: WEB_ADMIN_PORT, WEB_PORT (.env), SERVER_PORT (a Pterodactyl/SRKHost panel adja meg a
+# szerver saját portját), végül 8080. A panelen csak a kiosztott porton érhető el a weboldal.
+WEB_PORT = int(os.getenv("WEB_ADMIN_PORT") or os.getenv("WEB_PORT") or os.getenv("SERVER_PORT") or "8080")
 WEB_PASSWORD = os.getenv("WEB_ADMIN_PASSWORD", "rpadmin2026")
 COOKIE_NAME = "rp_admin_session"
 
