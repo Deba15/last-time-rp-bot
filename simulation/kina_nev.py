@@ -8,10 +8,13 @@ Egyedi (játékos vagy GM által adott) nevet nem ír felül, csak a gépi nevek
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Country, State
+from database.models import Country, ElectoralSystem, State
 
 PEKING_STATE = 608
 KOZTARSASAG = "Kínai Köztársaság"
+# az államforma-leírás (electoral_systems.regime) is követi Peking birtokosát
+PEKINGI_REZSIM = "Pekingi (Pejjang) kormány, hadúri katonai uralom"
+HADURI_REZSIM = "Hadúri katonai kormány"
 
 # tag: (klikknév, rövid név a köztársasági névhez)
 KLIKKEK = {
@@ -56,6 +59,11 @@ async def pekingi_nev_frissites(session: AsyncSession) -> list[str]:
         if c.name != kell:
             valtozas.append(f"{c.name} → {kell}")
             c.name = kell
+    # államforma-leírás: csak a gépi szövegeket cseréli, a GM által átírtat nem
+    for c in klikkek:
+        es = await session.scalar(select(ElectoralSystem).where(ElectoralSystem.country_id == c.id))
+        if es and es.regime in (PEKINGI_REZSIM, HADURI_REZSIM):
+            es.regime = PEKINGI_REZSIM if c.id == birtokos_id else HADURI_REZSIM
     return valtozas
 
 

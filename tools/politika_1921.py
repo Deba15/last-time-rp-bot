@@ -16,6 +16,7 @@ from sqlalchemy import create_engine  # noqa: E402
 
 from database.models import Base, Election, ElectoralSystem, PoliticalParty  # noqa: E402
 from simulation.politika_1921 import CHINA_CLIQUES, ELECTORAL, NO_ELECTIONS  # noqa: E402
+from simulation.kina_nev import HADURI_REZSIM, PEKINGI_REZSIM  # noqa: E402
 from cogs.internal_affairs import IDEOLOGY_CONFIG, PoliticalProfile  # noqa: E402
 
 
@@ -54,7 +55,8 @@ def apply(path):
             if tag in NO_ELECTIONS:
                 gov, regime, ruling_name, _ideo = NO_ELECTIONS[tag]
             elif tag in CHINA_CLIQUES:
-                gov, regime, ruling_name = "authoritarian", "Hadúri katonai kormány", CHINA_CLIQUES[tag]
+                gov, ruling_name = "authoritarian", CHINA_CLIQUES[tag]
+                regime = PEKINGI_REZSIM if tag == "CHI" else HADURI_REZSIM
             elif sub == "colony":
                 gov, regime, ruling_name = "authoritarian", f"Gyarmati közigazgatás ({lord})", "Gyarmati kormányzó"
             else:

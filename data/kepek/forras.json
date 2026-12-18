@@ -259,6 +259,11 @@
   "licenc": "Public domain",
   "szerzo": "Magyar Film Iroda"
  },
+ "portre/ICE.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:J%C3%B3n_Magn%C3%BAsson1.jpg",
+  "licenc": "CC BY-SA 3.0",
+  "szerzo": "Alþingis"
+ },
  "portre/INS.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:COLLECTIE_TROPENMUSEUM_Studioportret_van_Gouverneur-Generaal_Mr._D._Fock_TMnr_10018708.jpg",
   "licenc": "CC BY-SA 3.0",
@@ -324,6 +329,11 @@
   "licenc": "Public domain",
   "szerzo": "Arnott &amp; Rogers, Montreal"
  },
+ "portre/MEM.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Gabriel_Jean_Petisn%C3%A9,_1922.png",
+  "licenc": "Public domain",
+  "szerzo": "Unknown authorUnknown author"
+ },
  "portre/MEX.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Obreg%C3%B3n_Salido,_%C3%81lvaro_(cropped)(2).jpg",
   "licenc": "Public domain",
@@ -369,6 +379,11 @@
   "licenc": "Public domain",
   "szerzo": "Unknown Author"
  },
+ "portre/PAL.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:Herbert_Samuel_LOC_matpc.08278.jpg",
+  "licenc": "Public domain",
+  "szerzo": "Matson Collection"
+ },
  "portre/PAN.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Belisario_Porras_Barahona.jpg",
   "licenc": "Public domain",
@@ -413,6 +428,11 @@
   "lap": "https://commons.wikimedia.org/wiki/File:Augusto_B._Legu%C3%ADa_(portrait).jpg",
   "licenc": "Public domain",
   "szerzo": "Government of Peru\n\n(Life time: ca. 1908-1912)"
+ },
+ "portre/PUE.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:YAGER,_DR._ARTHUR._GOV._GEN._OF_PUERTO_RICO_LCCN2016865284_(cropped).tif",
+  "licenc": "Public domain",
+  "szerzo": "Harris &amp; Ewing, photographer"
  },
  "portre/QAT.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:%D8%B9%D8%A8%D8%AF%D8%A7%D9%84%D9%84%D9%87_%D8%A8%D9%86_%D8%AC%D8%A7%D8%B3%D9%85_%D8%A2%D9%84_%D8%AB%D8%A7%D9%86%D9%8A.jpg",
@@ -488,6 +508,11 @@
   "lap": "https://commons.wikimedia.org/wiki/File:13thDalaiLama1910.jpg",
   "licenc": "Public domain",
   "szerzo": "M. Sain, Darjeeling"
+ },
+ "portre/TMB.jpg": {
+  "lap": "https://commons.wikimedia.org/wiki/File:%D0%90._%D0%A1._%D0%90%D0%BD%D1%82%D0%BE%D0%BD%D0%BE%D0%B2_(%D0%B8%D0%B7_%D1%80a%D0%B7%D1%8B%D1%81%D0%BA%D0%BD%D0%BE%D0%B3%D0%BE_%D1%86%D0%B8%D1%80%D0%BA%D1%83%D0%BB%D1%8F%D1%80%D0%B0).png",
+  "licenc": "Public domain",
+  "szerzo": "Unknown authorUnknown author"
  },
  "portre/TUR.jpg": {
   "lap": "https://commons.wikimedia.org/wiki/File:Ataturk1930s.jpg",
@@ -1005,9 +1030,9 @@
   "szerzo": "Original: en:Provisional Government of the Republic of China (1912) Vector:  Kibinsky"
  },
  "zaszlo/MEM.png": {
-  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_France.svg",
+  "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_the_Klaip%C4%97da_Region.svg",
   "licenc": "Public domain",
-  "szerzo": "Original: Unknown Vector:  SKopp"
+  "szerzo": "Samhanin"
  },
  "zaszlo/MEN.png": {
   "lap": "https://commons.wikimedia.org/wiki/File:Flag_of_China_(1912%E2%80%931928).svg",

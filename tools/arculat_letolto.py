@@ -93,10 +93,10 @@ def main():
         letolt(i["url"], os.path.join(KEPEK, "zaszlo", tag + ".png"))
         forras[f"zaszlo/{tag}.png"] = {k: i[k] for k in ("lap", "szerzo", "licenc")}
 
-    # portrék: az angol Wikipédia-cikk fő képe
+    # portrék: az angol Wikipédia-cikk fő képe, vagy „File:”-lal kezdve közvetlenül egy Commons-fájl
     kell = {t: v for t, v in VEZETO.items() if ujra or not os.path.exists(os.path.join(KEPEK, "portre", t + ".jpg"))}
-    cikk_kep = {}
-    cikkek = list(dict.fromkeys(v[2] for v in kell.values()))
+    cikk_kep = {v[2]: v[2][5:].replace("_", " ") for v in kell.values() if v[2].startswith("File:")}
+    cikkek = list(dict.fromkeys(v[2] for v in kell.values() if not v[2].startswith("File:")))
     for i in range(0, len(cikkek), 40):
         v = api(ENWIKI, action="query", prop="pageimages", piprop="name", redirects=1, titles="|".join(cikkek[i:i + 40]))
         atiras = {}

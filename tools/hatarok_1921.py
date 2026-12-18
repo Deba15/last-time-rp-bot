@@ -10,6 +10,7 @@ A többi 1921-es eszköz (vilag, kina, orosz, alattvalok, kozelkelet) után kell
   - Őrvidék (Burgenland): magyar, Ausztriához csak 1921 novemberében kerül
   - Tacna: chilei megszállás alatt 1929-ig
   - Haiti és a Dominikai Köztársaság amerikai megszállás alatt
+  - az ismétlődő régiónevek (Amazónia ×8, Santa Cruz ×2) szétválasztása
 
 Idempotens: amit már a helyén talál, azt nem mozgatja, így a GDP sem csúszik el újrafuttatáskor.
 """
@@ -31,6 +32,12 @@ ATAD = [(762, "GER", 1100.0), (975, "HUN", 900.0), (947, "CHL", 700.0)]
 # alárendeltség: (autonómia %, sarc aránya) – Danzig külügyeit és vámjait Lengyelország intézi,
 # belügyeiben a Népszövetség védelme alatt önálló; Memelt francia főbiztos igazgatja
 ALARENDELT = {"DNZ": (80.0, 0.02), "MEM": (30.0, 0.05)}
+# ismétlődő régiónevek szétválasztása (a HOI4 nyolc „Deep Amazonas” régiója mind „Amazónia” lett)
+REGIONEV = {
+    961: "Rio Negro-vidék", 962: "Madeira-vidék", 963: "Purus-vidék", 964: "Juruá-vidék",
+    965: "Aripuanã-vidék", 966: "Xingu-vidék", 967: "Pacaraima-hegyvidék", 968: "Tumucumaque-hegyvidék",
+    954: "Santa Cruz-territórium",  # Argentína; a bolíviai Santa Cruz megtartja a nevét
+}
 MEGSZALLAS = {"HAI": "USA", "DOM": "USA"}
 
 
@@ -111,6 +118,10 @@ def apply(db_path):
         auto, sarc = ALARENDELT.get(tag, (None, None))
         cur.execute("update countries set overlord_id=?, subject_type=?, autonomy=?, tribute_rate=? where tag=?",
                     (tag_id.get(ur), alarendelt, auto, sarc, tag))
+
+    for hid, nev in REGIONEV.items():
+        if cur.execute("update states set name=? where hoi4_state_id=? and name<>?", (nev, hid, nev)).rowcount:
+            valtozas.append(f"{hid} neve: {nev}")
 
     for tag, megszallo in MEGSZALLAS.items():
         cur.execute("update countries set occupier_country_id=? where tag=?", (tag_id[megszallo], tag))

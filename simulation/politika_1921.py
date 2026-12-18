@@ -486,7 +486,7 @@ NO_ELECTIONS = {
 }
 # A kínai hadúri klikkek és a pekingi Pejjang-kormány: nincs működő parlament
 CHINA_CLIQUES = {
-    "CHI": "Csili klikk (pekingi Pejjang-kormány)", "FNG": "Fengtieni klikk (Csang Cuo-lin)",
+    "CHI": "Csili klikk (Cao Kun, Vu Pej-fu)", "FNG": "Fengtieni klikk (Csang Cuo-lin)",
     "ANH": "Anhuj klikk", "CQC": "Szecsuáni hadurak", "GDC": "Kuomintang (kantoni katonai kormány)",
     "HNC": "Hunani hadurak", "YUN": "Jünnani klikk (Tang Csi-jao)", "SHX": "Sanhszi klikk (Jen Hszi-san)",
     "GXC": "Régi kuanghszi klikk", "SHN": "Sanhszi hadurak", "XSM": "Ma klikk", "SIK": "Hszincsiangi kormányzóság",
