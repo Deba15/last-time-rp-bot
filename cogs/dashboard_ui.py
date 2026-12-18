@@ -108,12 +108,15 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
         }
         mil_profile = None
         mil_units = []
+        mp_total = mp_used = mp_free = None
         try:
-            from cogs.military import UNIT_CATALOG, calculate_military_summary
+            from cogs.military import UNIT_CATALOG, calculate_military_summary, calculate_manpower_stats
 
             mil_summary = await calculate_military_summary(session, country)
             mil_profile = mil_summary.get("profile")
             mil_units = mil_summary.get("units", [])
+            if mil_profile is not None:
+                mp_total, mp_used, mp_free = await calculate_manpower_stats(session, country, mil_profile)
         except Exception:
             UNIT_CATALOG = {}
 
@@ -198,11 +201,19 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
             tot_p = mil_summary.get("effective_power", mil_summary.get("total_power", 0.0))
             ann_upk = float(mil_summary.get("annual_upkeep", mil_summary.get("upkeep", 0.0)) or 0.0)
             per_upk = ann_upk * game_years_per_round
+            if mp_total is not None:
+                rate = float(getattr(mil_profile, "conscription_rate", 0.025) or 0.025) * 100
+                fo = lambda v: f"{v:,}".replace(",", " ")
+                mp_line = (f"• **Emberállomány:** `{fo(mp_free)}` fő szabad / `{fo(mp_total)}` fő keret "
+                           f"(lekötve: `{fo(mp_used)}`, sorozás: `{rate:.1f}%`)\n")
+            else:
+                mp_line = "• **Emberállomány:** nincs adat\n"
             embed.add_field(
                 name="⚔️ Védelmi összefoglaló",
                 value=(
                     f"• **Aktív haderő:** `{act_u}` egység "
                     f"(Tartalék: `{res_u}`, Kiképzés alatt: `{trn_u}`)\n"
+                    + mp_line +
                     f"• **Becsült harcérték:** `{tot_p:,.1f}` | **Felszereltség:** {tier_txt}\n"
                     f"• **Haderő-fenntartás:** `{format_currency(ann_upk, sym)}/év` (`{format_currency(per_upk, sym)}/kör`)"
                 ),
