@@ -36,9 +36,9 @@ CATEGORY_CONFIG = [
     {
         "key": "politics",
         "label": "🏛️ Belpolitika & RP",
-        "title": "🏛️ Belpolitika, ideológiák és RP-ügyek",
+        "title": "🏛️ Belpolitika, választások és RP-ügyek",
         "color": discord.Color.dark_gold(),
-        "roots": ["belpolitika"],
+        "roots": ["belpolitika", "valasztas"],
     },
     {
         "key": "military",
@@ -324,4 +324,4 @@ class HelpCog(commands.Cog):
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(HelpCog(bot))
+    await bot.add_cog(HelpCog(bot))

@@ -277,6 +277,7 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
             <a href="/">Térkép</a>
             <a href="/#states-section">Régiók</a>
             <a href="/kutatas">Kutatás</a>
+            <a href="/valasztasok">Választások</a>
             <a href="/affairs">Ügyek és napló</a>
             <form method="post" action="/logout" class="nav-form">
                 <button type="submit" class="nav-logout">Kilépés</button>
@@ -287,6 +288,7 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
             <a href="/">Térkép</a>
             <a href="/#states-section">Régiók</a>
             <a href="/kutatas">Kutatás</a>
+            <a href="/valasztasok">Választások</a>
             <a href="/login" class="nav-cta">Játékvezetői belépés</a>
         """
 
@@ -438,7 +440,7 @@ def _map_json(name: str) -> str:
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
-    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas")
+    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas", "/valasztasok")
     if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/")):
         return await handler(request)
     if not _is_authenticated(request):
@@ -2000,6 +2002,189 @@ async def handle_affair_status(request: web.Request) -> web.Response:
     raise web.HTTPFound("/affairs?msg=Ugy+statusza+frissitve")
 
 
+ELECTIONS_CSS = """
+<style>
+  .el-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  .el-meta { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: .9rem; color: var(--muted); margin: 4px 0 14px; }
+  .el-meta b { color: var(--ink); font-weight: 600; }
+  .el-grid { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; align-items: start; }
+  .el-hemi { width: 100%; height: auto; display: block; }
+  .el-hemi-cap { text-align: center; font-size: .85rem; color: var(--muted); margin-top: 2px; }
+  .el-bar { display: flex; height: 22px; border: 1px solid var(--ink); margin: 6px 0 4px; }
+  .el-bar span { display: block; height: 100%; }
+  .el-table td, .el-table th { padding: 6px 8px; }
+  .el-sw { display: inline-block; width: 11px; height: 11px; margin-right: 7px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.35); }
+  .el-gov { font-size: .75rem; font-weight: 600; color: var(--green); border: 1px solid var(--green); padding: 0 5px; margin-left: 6px; white-space: nowrap; }
+  .el-banned td { color: var(--muted); text-decoration: line-through; }
+  .el-list { columns: 2 260px; column-gap: 28px; font-size: .9rem; }
+  .el-list div { break-inside: avoid; padding: 3px 0; border-bottom: 1px dotted var(--border-strong); }
+  .el-pending { border-left: 4px solid var(--amber); background: #f3e6c8; padding: 10px 14px; margin-bottom: 14px; }
+  .el-pending form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+  .el-pending input[type=text] { max-width: 320px; }
+  @media (max-width: 860px) { .el-grid { grid-template-columns: 1fr; } }
+</style>
+"""
+
+
+def _hemicycle_svg(groups: list) -> str:
+    """Parlamenti félkör: groups = [(szín, mandátum, címke)], balról jobbra."""
+    total = sum(n for _, n, _ in groups)
+    if total <= 0:
+        return ""
+    rows = max(3, min(14, int(math.sqrt(total / 3.2))))
+    r_in, r_out = 0.36, 1.0
+    radii = [r_in + (r_out - r_in) * (i + 0.5) / rows for i in range(rows)]
+    lens = [r for r in radii]
+    counts = [int(round(total * l / sum(lens))) for l in lens]
+    counts[-1] += total - sum(counts)
+    seats = []
+    for r, n in zip(radii, counts):
+        for k in range(n):
+            a = math.pi * (1 - (k + 0.5) / n) if n else 0
+            seats.append((a, r))
+    seats.sort(key=lambda s: -s[0])
+    dot = min(0.9 * (r_out - r_in) / rows / 2, 0.9 * math.pi * r_in / max(1, counts[0]) / 2)
+    colors = []
+    for col, n, _ in groups:
+        colors += [col] * n
+    circles = "".join(f'<circle cx="{math.cos(a) * r:.4f}" cy="{-math.sin(a) * r:.4f}" r="{dot:.4f}" fill="{c}"/>'
+                      for (a, r), c in zip(seats, colors))
+    title = ", ".join(f"{lbl}: {n}" for _, n, lbl in groups if n)
+    return (f'<svg class="el-hemi" viewBox="-1.05 -1.05 2.1 1.12" role="img" aria-label="{_esc(title)}">'
+            f'{circles}<text x="0" y="-0.05" text-anchor="middle" font-size="0.2" font-family="Cormorant Garamond, serif" '
+            f'font-weight="700" fill="#2b2620">{total}</text></svg>')
+
+
+async def handle_elections(request: web.Request) -> web.Response:
+    import json as _json
+    from database.models import Election, ElectoralSystem, PoliticalParty
+    from simulation.elections import ANNOUNCED, PENDING, elections_possible, game_year, ideology_color, ideology_name
+
+    is_admin = _is_authenticated(request)
+    tag = (request.query.get("orszag") or "").upper()
+    async with get_session() as session:
+        countries = (await session.scalars(select(Country))).all()
+        systems = {s.country_id: s for s in (await session.scalars(select(ElectoralSystem))).all()}
+        year = await game_year(session)
+        by_id = {c.id: c for c in countries}
+        electoral = sorted([c for c in countries if elections_possible(c, systems.get(c.id))], key=lambda c: _hu_key(c.name or c.tag))
+        others = sorted([c for c in countries if c not in electoral], key=lambda c: _hu_key(c.name or c.tag))
+        country = next((c for c in countries if c.tag == tag), None) or next((c for c in electoral if c.tag == "HUN"), None) \
+            or (electoral[0] if electoral else countries[0])
+        system = systems.get(country.id)
+        parties = (await session.scalars(select(PoliticalParty).where(PoliticalParty.country_id == country.id)
+                                          .order_by(PoliticalParty.support.desc()))).all()
+        last = await session.scalar(select(Election).where(Election.country_id == country.id, Election.status == ANNOUNCED)
+                                    .order_by(Election.id.desc()).limit(1))
+        pending = (await session.scalars(select(Election).where(Election.status == PENDING))).all()
+        from cogs.internal_affairs import PoliticalProfile
+        prof = await session.scalar(select(PoliticalProfile).where(PoliticalProfile.country_id == country.id))
+
+    opts = ('<optgroup label="Választásos országok">' + "".join(
+        f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)}</option>' for c in electoral)
+        + '</optgroup><optgroup label="Választás nélkül">' + "".join(
+        f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)}</option>' for c in others)
+        + '</optgroup>')
+
+    has = elections_possible(country, system)
+    meta = [f'<span>{_esc(system.regime if system else "")}</span>']
+    if has:
+        nxt = system.next_election_year
+        meta.append(f'<span>Következő választás: <b>{nxt if nxt else "eredmény jóváhagyásra vár"}</b>'
+                    + (" (előrehozott)" if system.early_kind else "") + '</span>')
+        meta.append(f'<span><b>{system.seats_total}</b> mandátum, {_esc(system.system)} rendszer, {system.cycle_years} évente</span>')
+        if system.suffrage:
+            meta.append(f'<span>Választójog: {_esc(system.suffrage)}</span>')
+    else:
+        meta.append(f'<span>Kormányzó erő: <b>{_esc(prof.ruling_party if prof else "")}</b></span>')
+
+    def pos(i):
+        from simulation.politika_1921 import IDEOLOGIES
+        return IDEOLOGIES.get(i, ("", 0.0, ""))[1]
+
+    main = ""
+    if has:
+        live = [p for p in parties if not p.is_banned]
+        bar = "".join(f'<span title="{_esc(p.name)}: {p.support:.1f}%" style="width:{p.support:.2f}%;background:{ideology_color(p.ideology)}"></span>'
+                      for p in sorted(live, key=lambda p: pos(p.ideology)))
+        trs = "".join(
+            f'<tr class="{"el-banned" if p.is_banned else ""}"><td><span class="el-sw" style="background:{ideology_color(p.ideology)}"></span>'
+            f'<strong>{_esc(p.name)}</strong> <small class="muted">{_esc(p.short)}</small>'
+            + ('<span class="el-gov">kormány</span>' if p.in_government else "") + '</td>'
+            f'<td>{_esc(ideology_name(p.ideology))}</td>'
+            f'<td class="num">{"betiltva" if p.is_banned else f"{p.support:.1f}%".replace(".", ",")}</td>'
+            f'<td class="num">{p.seats or "–"}</td></tr>' for p in parties)
+        if last:
+            rows = _json.loads(last.results_json or "[]")
+            gov = set(_json.loads(last.government_json or "[]"))
+            groups = [(ideology_color(r["ideology"]), r["seats"], r["short"] or r["name"])
+                      for r in sorted(rows, key=lambda r: pos(r["ideology"])) if r["seats"]]
+            govn = " – ".join(r["short"] or r["name"] for r in rows if r["party_id"] in gov)
+            hemi = (_hemicycle_svg(groups) + f'<div class="el-hemi-cap">A {last.year}-es választás után'
+                    f' · részvétel {last.turnout * 100:.0f}% · kormány: {_esc(govn) or "nincs"}</div>')
+        else:
+            seats_now = [(ideology_color(p.ideology), p.seats, p.short) for p in sorted(live, key=lambda p: pos(p.ideology)) if p.seats]
+            hemi = (_hemicycle_svg(seats_now) + '<div class="el-hemi-cap">A játék kezdete óta még nem volt választás.</div>'
+                    if seats_now else '<p class="muted">A játék kezdete óta még nem volt választás; a parlament összetétele '
+                    'az első választás után jelenik meg itt.</p>')
+        main = (f'<div class="el-grid"><div>{hemi}</div><div>'
+                f'<h4 style="margin:0">Mostani támogatottság</h4><div class="el-bar">{bar}</div>'
+                f'<table class="el-table"><thead><tr><th>Párt</th><th>Irányzat</th><th class="num">Támogatottság</th>'
+                f'<th class="num">Mandátum</th></tr></thead><tbody>{trs}</tbody></table></div></div>')
+    else:
+        main = '<p class="muted">Ebben az országban nincs versengő választás. Ha államformát vált demokráciára, a következő évben választást tart.</p>'
+
+    pend_html = ""
+    if is_admin and pending:
+        items = []
+        for el in pending:
+            c = by_id.get(el.country_id)
+            rows = _json.loads(el.results_json or "[]")
+            top = ", ".join(f"{_esc(r['short'])} {r['share']:.1f}%" for r in rows[:5])
+            items.append(f'<div style="margin-top:8px"><strong>{_esc(c.name)}</strong> {el.year}: {top}'
+                         f'<form method="post" action="/valasztasok/jovahagy"><input type="hidden" name="tag" value="{_esc(c.tag)}">'
+                         f'<input type="text" name="eredmeny" placeholder="Átírás, pl. {_esc(rows[0]["short"]) if rows else "PÁRT"}:45" aria-label="Eredmény átírása">'
+                         f'<button class="btn btn-sm" type="submit">Kihirdetés</button></form></div>')
+        pend_html = ('<div class="el-pending"><strong>Jóváhagyásra váró választások.</strong> Ha a következő körzárásig nem '
+                     'hirdeted ki, a bot a kiszámolt eredménnyel kihirdeti.' + "".join(items) + '</div>')
+
+    upcoming = sorted([(systems[c.id].next_election_year, c) for c in electoral if systems[c.id].next_election_year],
+                      key=lambda x: (x[0], _hu_key(x[1].name)))
+    up_html = "".join(f'<div><b>{y}</b> · <a href="/valasztasok?orszag={_esc(c.tag)}">{_esc(c.name)}</a></div>'
+                      for y, c in upcoming if y <= year + 2)
+
+    body = (ELECTIONS_CSS + pend_html + '<div class="card"><div class="el-head">'
+            f'<h2 style="margin:0">Választások <span class="count">{_esc(country.name)}</span></h2>'
+            '<form method="get" action="/valasztasok" style="margin:0"><label for="orszag" style="position:absolute;left:-9999px">Ország</label>'
+            f'<select id="orszag" name="orszag" onchange="this.form.submit()" style="width:auto;min-width:260px">{opts}</select></form></div>'
+            f'<div class="el-meta">{"".join(meta)}</div>{main}</div>'
+            f'<div class="card"><h3 style="margin-top:0">Közelgő választások <span class="count">{year}–{year + 2}</span></h3>'
+            f'<div class="el-list">{up_html or "<span class=muted>Nincs kiírt választás.</span>"}</div>'
+            '<p class="muted" style="font-size:.86rem;margin-bottom:0">A választás a kör végén zajlik. Discordon: '
+            '<code>/valasztas info</code>, <code>/valasztas kampany</code>, <code>/valasztas elorehozott</code>, '
+            '<code>/valasztas part_alapitas</code>.</p></div>')
+    return _render_page("Választások", body, is_admin=is_admin)
+
+
+async def handle_election_approve(request: web.Request) -> web.Response:
+    from database.models import Election
+    from simulation.elections import PENDING, announce
+    data = await request.post()
+    tag = str(data.get("tag", "")).upper()
+    override = str(data.get("eredmeny", "")).strip() or None
+    async with get_session() as session:
+        c = await session.scalar(select(Country).where(Country.tag == tag))
+        el = c and await session.scalar(select(Election).where(Election.country_id == c.id, Election.status == PENDING))
+        if el:
+            try:
+                await announce(session, el, "web (játékvezető)", override)
+                await session.commit()
+            except ValueError as exc:
+                return _render_page("Választások", f'<div class="card"><p>Hiba: {_esc(str(exc))}</p>'
+                                    f'<a class="btn" href="/valasztasok?orszag={_esc(tag)}">Vissza</a></div>', is_admin=True)
+    raise web.HTTPFound(f"/valasztasok?orszag={tag}")
+
+
 def create_web_app() -> web.Application:
     app = web.Application(middlewares=[auth_middleware])
     app.router.add_get("/health", handle_health)
@@ -2019,6 +2204,8 @@ def create_web_app() -> web.Application:
     app.router.add_post("/country/{tag}/modifier/delete", handle_modifier_delete)
     app.router.add_get("/affairs", handle_affairs_and_logs)
     app.router.add_get("/kutatas", handle_research)
+    app.router.add_get("/valasztasok", handle_elections)
+    app.router.add_post("/valasztasok/jovahagy", handle_election_approve)
     if os.path.isdir(TECH_ICONS_DIR):
         app.router.add_static("/tech-icons/", TECH_ICONS_DIR)
     app.router.add_post("/affairs/status", handle_affair_status)

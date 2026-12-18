@@ -339,3 +339,55 @@ class TechProject(Base):
     progress_rp = Column(Float, default=0.0)
     required_rp = Column(Float, nullable=False)
     is_licensed = Column(Boolean, default=False)
+
+
+# ---------------------------------------------------------------- választások (cogs/elections.py)
+
+class ElectoralSystem(Base):
+    """Egy ország választási rendszere. has_elections=False: nincs versengő választás."""
+    __tablename__ = "electoral_systems"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), unique=True, index=True, nullable=False)
+    regime = Column(String, default="")
+    has_elections = Column(Boolean, default=False)
+    system = Column(String, default="arányos")       # arányos / többségi
+    seats_total = Column(Integer, default=100)
+    cycle_years = Column(Integer, default=4)
+    next_election_year = Column(Integer, nullable=True)
+    last_election_year = Column(Integer, nullable=True)
+    suffrage = Column(String, default="")
+    rigging = Column(Float, default=0.0)              # a kormánypárt előnye (százalékpont) irányított választáson
+    early_kind = Column(String, nullable=True)        # "előrehozott", ha a következő választást kiírták
+
+
+class PoliticalParty(Base):
+    __tablename__ = "political_parties"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    short = Column(String, default="")
+    name = Column(String, nullable=False)
+    ideology = Column(String, default="lib")
+    support = Column(Float, default=0.0)              # támogatottság, %
+    seats = Column(Integer, default=0)
+    in_government = Column(Boolean, default=False)
+    is_banned = Column(Boolean, default=False)
+    founded_round = Column(Integer, default=0)
+    founder_discord_id = Column(String, nullable=True)
+    last_campaign_round = Column(Integer, default=-1)
+
+
+class Election(Base):
+    __tablename__ = "elections"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    round_number = Column(Integer, default=0)
+    year = Column(Integer, default=0)
+    kind = Column(String, default="rendes")          # rendes / előrehozott
+    status = Column(String, default="jóváhagyásra vár")  # jóváhagyásra vár / kihirdetve
+    turnout = Column(Float, default=0.0)
+    results_json = Column(String, default="[]")       # [{party_id, short, name, ideology, share, seats}]
+    government_json = Column(String, default="[]")    # a kormányt alkotó pártok id-i
+    approved_by = Column(String, nullable=True)

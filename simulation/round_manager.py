@@ -314,6 +314,7 @@ class RoundManager:
         await _run_optional_round_hook("cogs.organizations", "process_organizations_round", session, current_round)
         await _run_optional_round_hook("cogs.trade", "process_trade_round", session, current_round)
         await _run_optional_round_hook("cogs.internal_affairs", "process_politics_round", session, current_round)
+        await _run_optional_round_hook("simulation.elections", "process_elections_round", session, current_round)
         # gyarmatok és bábok: adó az úrnak, autonómia
         await _run_optional_round_hook("simulation.subjects", "process_subjects_round", session, current_round,
                                        game_years=game_years)
