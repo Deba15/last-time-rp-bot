@@ -317,13 +317,12 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
             {kilepes}
         """
     else:
-        # játékosnak csak a térkép, a választások és a saját techfája
-        belepes = "" if jatekos else '<a href="/orszagom" class="nav-cta">Belépés Discorddal</a>'
+        # játékosnak a térkép, a választások, a saját techfája és a saját adatlapja
         nav_links = f"""
             <a href="/">Térkép</a>
             <a href="/valasztasok">Választások</a>
             <a href="/kutatas">Techfám</a>
-            {belepes}
+            {sajat_link}
             {kilepes if jatekos else ""}
         """
 
@@ -2792,12 +2791,10 @@ async def handle_orszagom(request: web.Request) -> web.Response:
     if not jatekos and not (is_admin and request.query.get("orszag")):
         return _render_page("Belépés", _belepes_kartya(
             "Belépés Discorddal",
-            "Lépj be a Discord-fiókoddal, és látod az országod techfáját. Ehhez a játékvezetőnek már hozzád kell "
-            "rendelnie egy országot.",
+            "Lépj be a Discord-fiókoddal, és látod az országod adatlapját és techfáját. Ehhez a játékvezetőnek már "
+            "hozzád kell rendelnie egy országot.",
             hiba), is_admin=is_admin)
-    if not is_admin:
-        # a játékosok a weben csak a térképet, a választásokat és a saját techfájukat látják
-        raise web.HTTPFound("/kutatas")
+    # a játékos a saját országa adatlapját látja; másik országot (?orszag=) csak a játékvezető nyithat meg
 
     async with get_session() as session:
         kert = (request.query.get("orszag") or "").upper()
