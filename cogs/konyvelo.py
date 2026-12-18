@@ -4,7 +4,7 @@ Alapból ki van kapcsolva; GM kapcsolja be: /konyvelo kapcsolo
 """
 import asyncio
 import logging
-from typing import List
+from typing import List, Optional
 
 import discord
 from discord import app_commands
@@ -132,20 +132,39 @@ class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát
             title=f"📒 Könyvelő: {'bekapcsolva' if be else 'kikapcsolva'}", description=szoveg_[:4096],
             color=discord.Color.blurple()), ephemeral=True)
 
-    @app_commands.command(name="korlevel", description="GM: privát üzenet minden játékosnak, akinek van országa")
-    @app_commands.describe(szoveg="Az üzenet szövege, változtatás nélkül megy ki")
+    @app_commands.command(name="korlevel", description="GM: privát üzenet egy rang minden tagjának (vagy az országos játékosoknak)")
+    @app_commands.describe(
+        szoveg="Az üzenet szövege, változtatás nélkül megy ki",
+        rang="Ennek a rangnak minden tagja megkapja (pl. Játékos). Ha üres: akiknek van országa",
+    )
     @gm_only()
-    async def korlevel(self, interaction: discord.Interaction, szoveg: str):
+    async def korlevel(self, interaction: discord.Interaction, szoveg: str, rang: Optional[discord.Role] = None):
         await interaction.response.defer(ephemeral=True)
-        async with get_session() as session:
-            cimzettek = {}
-            for c in await _jatekosok(session):  # egy játékos több országgal is csak egyszer kapja meg
-                cimzettek.setdefault(int(c.discord_user_id), c.name)
-        if not cimzettek:
-            return await interaction.followup.send(
-                "📨 Nem ment ki semmi: ebben a játékban még egy országhoz sincs játékos rendelve. "
-                "Előbb oszd ki az országokat (`/rp-gm assign`, a webes admin felület, vagy a játékos `/orszag igenyles`), "
-                "a körlevél csak nekik megy.", ephemeral=True)
+        cimzettek = {}  # discord id -> név a jelentéshez
+        if rang is not None:
+            if not self.bot.intents.members:
+                return await interaction.followup.send(
+                    "📨 Nem ment ki semmi: a bot nem látja a rangok tagjait.\n"
+                    "1. Developer Portal → a bot → **Bot** fül → **Server Members Intent** bekapcsolása.\n"
+                    "2. A szerver `.env` fájljába: `MEMBERS_INTENT=1`, aztán a bot újraindítása.\n"
+                    "Addig rang nélkül használd: akkor azok kapják meg, akiknek van országa.", ephemeral=True)
+            if interaction.guild and not interaction.guild.chunked:
+                await interaction.guild.chunk()
+            for m in rang.members:
+                if not m.bot:
+                    cimzettek[m.id] = m.display_name
+            if not cimzettek:
+                return await interaction.followup.send(
+                    f"📨 Nem ment ki semmi: a {rang.mention} rangnak nincs tagja.", ephemeral=True)
+        else:
+            async with get_session() as session:
+                for c in await _jatekosok(session):  # egy játékos több országgal is csak egyszer kapja meg
+                    cimzettek.setdefault(int(c.discord_user_id), c.name)
+            if not cimzettek:
+                return await interaction.followup.send(
+                    "📨 Nem ment ki semmi: ebben a játékban még egy országhoz sincs játékos rendelve. "
+                    "Add meg a `rang` mezőt (pl. Játékos), vagy előbb oszd ki az országokat "
+                    "(`/rp-gm assign`, a webes admin felület, vagy a játékos `/orszag igenyles`).", ephemeral=True)
         kezbesitve, sikertelen = 0, []
         for uid, orszag in cimzettek.items():
             try:
@@ -155,7 +174,7 @@ class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát
             except discord.HTTPException:
                 sikertelen.append(f"<@{uid}> – {orszag}")
             await asyncio.sleep(1)  # a Discord privátüzenet-korlátja miatt
-        valasz = f"📨 Körlevél kiküldve: **{kezbesitve}/{len(cimzettek)}** játékosnak."
+        valasz = f"📨 Körlevél kiküldve: **{kezbesitve}/{len(cimzettek)}** címzettnek" + (f" ({rang.mention})." if rang else ".")
         if sikertelen:
             valasz += "\nNem fogad privát üzenetet a bottól:\n" + "\n".join(sikertelen)
         await interaction.followup.send(valasz[:2000], ephemeral=True)

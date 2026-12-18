@@ -14,7 +14,10 @@ class GeopoliticsBot(commands.Bot):
     def __init__(self):
         intents = discord.Intents.default()
         intents.message_content = False
-        intents.members = False
+        # A rangalapú körlevélhez kell (a rang tagjainak listája). CSAK akkor kapcsold be a .env-ben
+        # (MEMBERS_INTENT=1), ha a Developer Portalon a „Server Members Intent” is be van kapcsolva,
+        # különben a bot el sem indul.
+        intents.members = os.getenv("MEMBERS_INTENT", "0").strip() == "1"
         intents.presences = False
         super().__init__(command_prefix=commands.when_mentioned_or("rp!"), intents=intents)
 
