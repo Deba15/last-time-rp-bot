@@ -45,7 +45,7 @@ CATEGORY_CONFIG = [
         "label": "⚔️ Hadsereg, háború & kutatás",
         "title": "⚔️ Haderő, hadműveletek és kutatás-fejlesztés",
         "color": discord.Color.dark_red(),
-        "roots": ["hadsereg", "military", "haboru", "war", "kutatas", "research"],
+        "roots": ["hadsereg", "military", "hadseregcsoport", "haboru", "war", "kutatas", "research"],
     },
     {
         "key": "org_intel",

@@ -436,3 +436,26 @@ class UsaSzenator(Base):
     allam = Column(String, nullable=False)
     osztaly = Column(Integer, nullable=False)
     part = Column(String, nullable=False)  # a párt rövid neve (REP, DEM, ...)
+
+
+class Hadseregcsoport(Base):
+    """Az ország haderejének egy része, amely egy háború frontjára küldhető (war_id), vagy otthon áll (None)."""
+    __tablename__ = "hadseregcsoportok"
+    __table_args__ = (UniqueConstraint("country_id", "nev", name="uq_hadseregcsoport_nev"),)
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    nev = Column(String, nullable=False)
+    war_id = Column(Integer, nullable=True, index=True)
+    kikuldve_kor = Column(Integer, nullable=True)  # utolsó átcsoportosítás köre (körönként egy)
+
+
+class HadseregcsoportEgyseg(Base):
+    """Egy hadseregcsoportba beosztott alakulatok. kulcs: 'u:<egységkód>' vagy 'v:<variánskód>'."""
+    __tablename__ = "hadseregcsoport_egysegek"
+    __table_args__ = (UniqueConstraint("csoport_id", "kulcs", name="uq_hcs_egyseg"),)
+
+    id = Column(Integer, primary_key=True)
+    csoport_id = Column(Integer, ForeignKey("hadseregcsoportok.id"), index=True, nullable=False)
+    kulcs = Column(String, nullable=False)
+    darab = Column(Integer, default=0)

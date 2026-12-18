@@ -414,8 +414,11 @@ async def _evaluate_battle_metrics(
 ) -> Dict[str, Any]:
     """Kiszámítja két fél harci erőviszonyait a legújabb military.py és research.py alapján."""
     tactic_cfg = TACTIC_CONFIG.get(tactic_key, TACTIC_CONFIG["standard"])
-    att_sum = await calculate_military_summary(session, actor)
-    def_sum = await calculate_military_summary(session, defender)
+    from simulation import hadseregcsoport as hcs
+    att_front = await hcs.front(session, actor, war.id, vedekezik=False)
+    def_front = await hcs.front(session, defender, war.id, vedekezik=True)
+    att_sum = await calculate_military_summary(session, actor, att_front["kivalasztas"] if att_front else None)
+    def_sum = await calculate_military_summary(session, defender, def_front["kivalasztas"] if def_front else None)
     att_prof: MilitaryProfile = att_sum["profile"]
     def_prof: MilitaryProfile = def_sum["profile"]
 
@@ -514,6 +517,8 @@ async def _evaluate_battle_metrics(
         "plan_obj": wp,
         "plan_txt": plan_txt,
         "tactic_cfg": tactic_cfg,
+        "att_front": att_front,
+        "def_front": def_front,
     }
 
 
@@ -560,6 +565,14 @@ def _pontot_kap(war, oldal: str, pont: float) -> None:
     setattr(war, sajat, round(clamp(float(getattr(war, sajat) or 0.0) + pont - elvesz, 0.0, 100.0), 1))
 
 
+def _front_sor(front: Optional[dict]) -> str:
+    """A csatajelentés sora arról, kik harcoltak (csak ha az ország hadseregcsoportokat használ)."""
+    if not front:
+        return ""
+    nevek = ", ".join(front["csoportok"]) if front["csoportok"] else "nincs kiküldött hadseregcsoport"
+    return f"• Front: {nevek}" + (" + otthoni helyőrség (fél erővel)" if front.get("helyorseg") else "") + "\n"
+
+
 def _veszteseg_sor(arany: float, alakulat: int) -> str:
     if alakulat > 0:
         return f"• Veszteség: `{alakulat}` alakulat odaveszett (az aktív erők kb. `{arany * 100:.0f}%`-a)"
@@ -567,9 +580,17 @@ def _veszteseg_sor(arany: float, alakulat: int) -> str:
 
 
 async def _apply_battle_losses(
-    session: AsyncSession, country: Country, loss_ratio: float, include_naval: bool = True
+    session: AsyncSession, country: Country, loss_ratio: float, include_naval: bool = True,
+    war_id: Optional[int] = None, vedekezik: bool = False,
 ) -> int:
-    """Alkalmazza a csataveszteségeket az alapegységekre és az egyedi variánsokra is."""
+    """Alkalmazza a csataveszteségeket az alapegységekre és az egyedi variánsokra is.
+    Ha az országnak vannak hadseregcsoportjai, csak a frontra küldött csoportokat (és védekezéskor
+    fele arányban az otthoni erőt) éri veszteség."""
+    if war_id is not None:
+        from simulation import hadseregcsoport as hcs
+        eredmeny = await hcs.front_veszteseg(session, country, war_id, loss_ratio, include_naval, vedekezik)
+        if eredmeny is not None:
+            return eredmeny[0]
     units = (
         await session.scalars(select(MilitaryUnit).where(MilitaryUnit.country_id == country.id))
     ).all()
@@ -652,10 +673,10 @@ async def _finalize_combat_outcome(
     gained_progress = round(base_progress * (1.0 if is_key_battle_resolution else tactic_cfg["progress_mult"]), 1)
 
     att_lost_units = await _apply_battle_losses(
-        session, actor, att_loss_rate, include_naval=metrics["include_naval"]
+        session, actor, att_loss_rate, include_naval=metrics["include_naval"], war_id=war.id, vedekezik=False
     )
     def_lost_units = await _apply_battle_losses(
-        session, defender, def_loss_rate, include_naval=metrics["include_naval"]
+        session, defender, def_loss_rate, include_naval=metrics["include_naval"], war_id=war.id, vedekezik=True
     )
 
     att_doc_lvl_up = await _award_doctrine_xp_safe(session, actor.id, 22.0 if is_key_battle_resolution else 15.0)
@@ -738,6 +759,7 @@ async def _finalize_combat_outcome(
         name=f"⚔️ Támadó: {actor.name} ({actor.tag})",
         value=(
             f"• Bevetett harcérték: `{metrics['att_pwr']:,.0f}`\n"
+            + _front_sor(metrics.get("att_front"))
             + _veszteseg_sor(att_loss_rate, att_lost_units)
         ),
         inline=True,
@@ -746,6 +768,7 @@ async def _finalize_combat_outcome(
         name=f"🛡️ Védő: {defender.name} ({defender.tag})",
         value=(
             f"• Védelmi harcérték: `{metrics['def_pwr']:,.0f}` *(Erőd: {def_prof.fortification_level}/10)*\n"
+            + _front_sor(metrics.get("def_front"))
             + _veszteseg_sor(def_loss_rate, def_lost_units)
         ),
         inline=True,
@@ -1837,6 +1860,12 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     f"• **Háborús pontszám:** {att.name if att else 'támadó'} `{w.attacker_war_score:.0f}` – {defn.name if defn else 'védő'} `{w.defender_war_score:.0f}`\n"
                     f"• **Háborús fáradtság:** `{w.attacker_exhaustion * 100:.0f}%` / `{w.defender_exhaustion * 100:.0f}%`"
                 )
+                from database.models import Hadseregcsoport
+                frontcs = (await session.scalars(select(Hadseregcsoport).where(Hadseregcsoport.war_id == w.id))).all()
+                if frontcs:
+                    tagok = {c.id: c.tag for c in (await session.scalars(
+                        select(Country).where(Country.id.in_({x.country_id for x in frontcs})))).all()}
+                    val += "\n• **A fronton:** " + ", ".join(f"{x.nev} ({tagok.get(x.country_id, '?')})" for x in frontcs[:8])
                 if occ_lines:
                     val += "\n" + "\n".join(occ_lines[:10])
 
@@ -1958,6 +1987,13 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             if tactic_key == "amphibious" and metrics["att_sum"]["naval_power"] <= 0:
                 return await interaction.followup.send(
                     "❌ Tengeri partraszálláshoz aktív haditengerészeti flottára van szükséged!", ephemeral=True
+                )
+
+            if metrics.get("att_front") is not None and not metrics["att_front"]["csoportok"]:
+                return await interaction.followup.send(
+                    "❌ Erre a frontra még nem küldtél hadseregcsoportot. Küldj ki egyet a "
+                    "`/hadseregcsoport kikuld` paranccsal, és azzal támadhatsz.",
+                    ephemeral=True,
                 )
 
             if metrics["att_theater_power"] <= 5.0:

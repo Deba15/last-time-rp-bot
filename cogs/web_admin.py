@@ -2484,6 +2484,18 @@ async def handle_orszagom(request: web.Request) -> web.Response:
                 "SELECT unit_code, active_count, reserve_count, training_count FROM military_units "
                 "WHERE country_id=:c AND (active_count>0 OR reserve_count>0 OR training_count>0) ORDER BY active_count DESC"),
                 {"c": country.id})).all()
+        hcs_sorok = []
+        if await _table_exists(session, "hadseregcsoportok"):
+            hcs_sorok = (await session.execute(text(
+                "SELECT h.id, h.nev, w.name, w.status, e.kulcs, e.darab FROM hadseregcsoportok h "
+                "LEFT JOIN wars w ON w.id = h.war_id "
+                "LEFT JOIN hadseregcsoport_egysegek e ON e.csoport_id = h.id AND e.darab > 0 "
+                "WHERE h.country_id=:c ORDER BY h.id"), {"c": country.id})).all()
+            if hcs_sorok and await _table_exists(session, "military_variants"):
+                valtozat_nev = {f"v:{k}": n for k, n in (await session.execute(text(
+                    "SELECT variant_code, custom_name FROM military_variants WHERE country_id=:c"), {"c": country.id})).all()}
+            else:
+                valtozat_nev = {}
         modositok = (await session.scalars(select(Modifier).where(
             Modifier.country_id == country.id, Modifier.is_active == True).order_by(desc(Modifier.id)))).all()
         ugyek = (await session.scalars(select(InternalAffair).where(
@@ -2529,6 +2541,23 @@ async def handle_orszagom(request: web.Request) -> web.Response:
     haderő = (f'<table><thead><tr><th>Alakulat</th><th class="num">Aktív</th><th class="num">Tartalék</th>'
               f'<th class="num">Kiképzés alatt</th></tr></thead><tbody>{haderő_sorok}</tbody></table>'
               if egysegek else '<div class="log-item">Nincs hadra fogható alakulat.</div>')
+
+    csoportok_html = ""
+    if hcs_sorok:
+        csop: dict = {}
+        for hid, hnev, wnev, wstat, kulcs, db in hcs_sorok:
+            g = csop.setdefault(hid, {"nev": hnev, "front": wnev if wstat == "active" else None, "tart": []})
+            if kulcs:
+                nev = (valtozat_nev.get(kulcs, kulcs) if kulcs.startswith("v:")
+                       else UNIT_CATALOG.get(kulcs[2:], {}).get("name", kulcs[2:]))
+                g["tart"].append(f"{db}× {_esc(nev)}")
+        csoportok_html = (
+            '<h4 style="margin:14px 0 6px">Hadseregcsoportok</h4><table><thead><tr><th>Csoport</th><th>Hol áll</th>'
+            '<th>Összetétel</th></tr></thead><tbody>' + "".join(
+                f'<tr><td><strong>{_esc(g["nev"])}</strong></td>'
+                f'<td>{("Front: " + _esc(g["front"])) if g["front"] else "Otthon"}</td>'
+                f'<td>{"<br>".join(g["tart"]) or "<span class=muted>üres</span>"}</td></tr>' for g in csop.values())
+            + '</tbody></table>')
 
     mod_html = "".join(
         f'<div class="log-item"><strong>{_esc(m.name)}</strong> <span class="muted">({m.value * 100:+.1f}%'
@@ -2577,7 +2606,7 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         {_esc(ECON_LABELS_HU.get(country.economic_system, country.economic_system)).lower()} · {ev}, {cur_round}. kör</p>
       <div class="grid">{statok}</div>
     </div>
-    <div class="card"><h3>Haderő</h3><div style="overflow-x:auto;">{haderő}</div></div>
+    <div class="card"><h3>Haderő</h3><div style="overflow-x:auto;">{haderő}{csoportok_html}</div></div>
     <div class="two-col">
       <div class="card"><h3>Külpolitika</h3>{kulpol}</div>
       <div class="card"><h3>Érvényes módosítók</h3>{mod_html}</div>

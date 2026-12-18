@@ -1183,9 +1183,12 @@ async def generate_starting_armies(
 
 
 async def calculate_military_summary(
-    session: AsyncSession, country: Country
+    session: AsyncSession, country: Country, kivalasztas: Optional[Dict[str, float]] = None
 ) -> Dict[str, Any]:
-    """Kiszámítja az ország katonai erejét, harcászati mutatóit és fenntartási költségét."""
+    """Kiszámítja az ország katonai erejét, harcászati mutatóit és fenntartási költségét.
+
+    kivalasztas: ha meg van adva, csak ezek az alakulatok számítanak, ennyi aktív darabbal
+    ('u:<egységkód>' / 'v:<variánskód>' -> darab). Így számoljuk egy front erejét."""
     profile = await get_or_create_profile(session, country.id)
     units = (
         await session.scalars(
@@ -1321,6 +1324,10 @@ async def calculate_military_summary(
     for u in units:
         spec = UNIT_CATALOG.get(u.unit_code)
         if spec:
+            if kivalasztas is not None:
+                _accumulate_entry(spec, u.unit_code, kivalasztas.get(f"u:{u.unit_code}", 0), 0, 0,
+                                  VARIANT_TUNINGS["standard"])
+                continue
             _accumulate_entry(
                 spec,
                 u.unit_code,
@@ -1334,6 +1341,9 @@ async def calculate_military_summary(
         spec = UNIT_CATALOG.get(v.base_unit_code)
         if spec:
             t_cfg = VARIANT_TUNINGS.get(v.tuning or "standard", VARIANT_TUNINGS["standard"])
+            if kivalasztas is not None:
+                _accumulate_entry(spec, v.base_unit_code, kivalasztas.get(f"v:{v.variant_code}", 0), 0, 0, t_cfg)
+                continue
             _accumulate_entry(
                 spec,
                 v.base_unit_code,
