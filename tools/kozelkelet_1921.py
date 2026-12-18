@@ -5,7 +5,7 @@ Az orosz_1921.py és az alattvalok_1921.py után kell futtatni (a bot álljon le
 
 Mit csinál:
   - Arábia: a HOI4-es Szaúd-Arábiából a Nedzsd Szultánság marad; a Hidzsázi Királyság
-    (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Dzsauf/Háil) és az
+    (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Háil = HOI4 al-Kaszím, és Dzsauf) és az
     Idríszida Asír (Nadzsrán) külön ország.
   - Omán: a belső Omán az Ománi Imámság (Szíbi szerződés, 1920); Maszkat brit védnökség marad.
   - Anatólia: Antalya olasz megszállási zóna, Kilikia (Mersin–Adana) a francia Szíriához tartozik.
@@ -22,7 +22,7 @@ import sys
 # tag: (név, szín, forrás-tag, GDP/fő szorzó, {HOI4 state ID: népesség ezer főben})
 UJ = {
     "HEJ": ("Hidzsázi Királyság", "#c8a018", "SAU", 1.3, {679: 250, 856: 500, 855: 50}),
-    "SHM": ("Dzsebel Sammar Emirátus", "#d8c49a", "SAU", 0.9, {854: 200}),
+    "SHM": ("Dzsebel Sammar Emirátus", "#d8c49a", "SAU", 0.9, {857: 200, 854: 60}),  # Háil (al-Kaszím) és Dzsauf
     "ASR": ("Asíri Idríszida Emirátus", "#c9b07a", "SAU", 0.8, {858: 150}),
     "IMO": ("Ománi Imámság", "#d6bf8c", "OMA", 0.7, {1015: 150}),
 }
@@ -43,11 +43,6 @@ def apply(db_path):
     cur = c.cursor()
     cols = [r[1] for r in cur.execute("pragma table_info(countries)")]
     tag_id = {t: i for t, i in cur.execute("select tag, id from countries")}
-    if all(t in tag_id for t in UJ) and \
-            cur.execute("select c.tag from states s join countries c on c.id=s.country_id where s.hoi4_state_id=342").fetchone()[0] == "ITA":
-        print(f"{db_path}: már a közel-keleti 1921-es állapotban van")
-        c.close()
-        return
 
     def sor(t):
         return dict(zip(cols, cur.execute("select * from countries where tag=?", (t,)).fetchone()))
