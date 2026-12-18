@@ -32,6 +32,40 @@ from utils.formatters import format_currency
 CATALOG_JSON_PATH = Path("data/unit_catalog.json")
 EMERGENCY_BUY_COST_MULT = 2.25  # +125% vészhelyzeti importfelár a hazai prod_cost-hoz képest
 
+# Sorozási törvények: a lakosság hány százaléka hívható be. 5%-ig nincs hátránya,
+# fölötte minden további százalékpont évi 0,2% növekedést vesz el a gazdaságtól.
+SOROZASI_TORVENYEK = [
+    (1.5, "Önkéntes hadsereg"),
+    (2.5, "Korlátozott sorozás"),
+    (5.0, "Kiterjesztett sorozás"),
+    (7.5, "Szolgálati kötelezettség"),
+    (10.0, "Általános sorozás"),
+    (15.0, "Háborús mozgósítás"),
+    (20.0, "Teljes mozgósítás"),
+]
+SOROZAS_INGYENES_HATAR = 5.0
+
+
+def sorozas_buntetes(pct: float) -> float:
+    """Évi növekedésvesztés százalékpontban (pl. 10% sorozás -> 1.0)."""
+    return max(0.0, (pct - SOROZAS_INGYENES_HATAR) * 0.2)
+
+
+def sorozas_nev(rate: float) -> str:
+    """'Korlátozott sorozás (2,5%)' — a legközelebbi alatta lévő törvény neve."""
+    pct = float(rate or 0.0) * 100
+    nev = SOROZASI_TORVENYEK[0][1]
+    for hatar, n in SOROZASI_TORVENYEK:
+        if pct + 1e-6 >= hatar:
+            nev = n
+    return f"{nev} ({pct:.1f}%)".replace(".", ",").replace(",0%", "%")
+
+
+def _sorozas_choice_label(pct: float, nev: str) -> str:
+    b = sorozas_buntetes(pct)
+    hatas = "nincs gazdasági hátrány" if b == 0 else f"−{b:.1f}% növekedés évente".replace(".", ",")
+    return f"{nev} · {pct:g}% · {hatas}".replace(".", ",")
+
 
 # =====================================================================
 # ADATBÁZIS MODELLEK (1921–1949 Katonai & Testreszabható Haderő)
@@ -1740,7 +1774,8 @@ class MilitaryCog(
             embed.add_field(
                 name="👥 Emberállomány és nyersanyag",
                 value=(
-                    f"• **Sorozás:** `{profile.conscription_rate * 100:.1f}%` (Szabad: `{int(free_mp * fog):,}` / `{int(total_pool * fog):,}` fő)\n"
+                    f"• **Sorozás:** {sorozas_nev(profile.conscription_rate)}\n"
+                    f"• **Emberállomány:** `{int(free_mp * fog):,}` szabad / `{int(total_pool * fog):,}` fő keret\n"
                     f"• 🔩 `{res['steel']:.0f}` | 🛢️ `{res['oil']:.0f}` | 🪙 `{res['aluminium']:.0f}` | ⚙️ `{res['tungsten']:.0f}` | 🛡️ `{res['chromium']:.0f}` | 🌳 `{res['rubber']:.0f}` | ⚓ `{res['coastal_provinces']}`"
                 ),
                 inline=True,
@@ -2109,14 +2144,16 @@ class MilitaryCog(
                 f"🎖️ **{country.name}** új hadászati doktrínát fogadott el: **{doctrine.name.split(' (')[0]}**."
             )
 
-    @app_commands.command(name="conscription", description="Sorozási törvény beállítása (0.5% - 20.0% között)")
-    @app_commands.describe(percent="Toborozható lakosság aránya százalékban (pl. 2.5)")
-    async def conscription(self, interaction: discord.Interaction, percent: float):
-        if not (0.5 <= percent <= 20.0):
-            return await interaction.response.send_message(
-                "❌ A sorozási ráta `0.5%` és `20.0%` között lehet.", ephemeral=True
-            )
-
+    @app_commands.command(
+        name="conscription",
+        description="Sorozási törvény: a lakosság hány %-a hívható be (5%-ig ingyenes, fölötte lassítja a gazdaságot)",
+    )
+    @app_commands.describe(torveny="Melyik sorozási törvény legyen érvényben")
+    @app_commands.choices(torveny=[
+        app_commands.Choice(name=_sorozas_choice_label(pct, nev), value=pct) for pct, nev in SOROZASI_TORVENYEK
+    ])
+    async def conscription(self, interaction: discord.Interaction, torveny: app_commands.Choice[float]):
+        percent = float(torveny.value)
         async with get_session() as session:
             country = await self._get_player_country(session, interaction.user.id)
             if not country:
@@ -2125,19 +2162,24 @@ class MilitaryCog(
             profile = await get_or_create_profile(session, country.id)
             if profile.treaty_restricted and percent > 1.5:
                 return await interaction.response.send_message(
-                    f"📜 **Békeszerződéses korlátozás!** Legfeljebb `1.5%`-os (max. `{treaty_cap(country):,}` fős) haderőt tarthatsz. "
-                    "Használd a `/military rearm` parancsot az újrafegyverkezéshez!",
+                    f"📜 **A békeszerződés korlátozza a hadseregedet.** Csak önkéntes hadsereget tarthatsz "
+                    f"(1,5%, legfeljebb `{treaty_cap(country):,}` fő). Ezt a `/military rearm` paranccsal "
+                    "mondhatod fel, de az nemzetközi válságot okoz.",
                     ephemeral=True,
                 )
 
+            fo = lambda v: f"{int(v):,}".replace(",", " ")
+            old_rate = float(profile.conscription_rate or 0.025)
             rate = percent / 100.0
-            total_pool = int((country.total_population or 0) * rate)
+            pop = int(country.total_population or 0)
+            total_pool = int(pop * rate)
             _, used_mp, _ = await calculate_manpower_stats(session, country, profile)
 
             if total_pool < used_mp:
                 return await interaction.response.send_message(
-                    f"❌ Nem csökkentheted `{percent:.1f}%`-ra, mert jelenleg `{used_mp:,}` fő szolgálatban van "
-                    f"(az új keret csak `{total_pool:,}` fő lenne).",
+                    f"❌ Ezt a törvényt most nem vezetheted be: `{fo(used_mp)}` katonád szolgál, "
+                    f"az új keret viszont csak `{fo(total_pool)}` fő lenne. Előbb szerelj le egységeket "
+                    f"(`/military scrap`), vagy válassz magasabb fokozatot.",
                     ephemeral=True,
                 )
 
@@ -2149,13 +2191,15 @@ class MilitaryCog(
                     Modifier.name == "Tömeges Sorozás Terhe",
                 )
             )
-            if percent > 5.0:
-                penalty = -round((percent - 5.0) * 0.002, 4)
+            buntetes = sorozas_buntetes(percent)
+            if buntetes > 0:
+                penalty = -round(buntetes / 100.0, 4)
                 gs = await session.scalar(select(GameState).limit(1))
                 rnd = gs.current_round if gs else 1
                 if existing_mod:
                     existing_mod.value = penalty
                     existing_mod.is_active = True
+                    existing_mod.description = f"Magas ({percent:g}%) sorozás: a munkaerő a hadseregbe kerül"
                 else:
                     session.add(
                         Modifier(
@@ -2163,7 +2207,7 @@ class MilitaryCog(
                             name="Tömeges Sorozás Terhe",
                             modifier_type="GROWTH",
                             value=penalty,
-                            description=f"Magas ({percent:.1f}%) sorozási szint miatti munkaerő-elvonás",
+                            description=f"Magas ({percent:g}%) sorozás: a munkaerő a hadseregbe kerül",
                             applied_round=rnd,
                             expires_round=None,
                             is_active=True,
@@ -2173,10 +2217,28 @@ class MilitaryCog(
                 existing_mod.is_active = False
 
             await session.commit()
-            await interaction.response.send_message(
-                f"✅ **{country.name}** sorozási rátája beállítva: **{percent:.1f}%** "
-                f"(Toborozható keret: `{total_pool:,}` fő, szabad: `{total_pool - used_mp:,}` fő)."
+
+            hatas = ("Nincs gazdasági hátránya. 5%-ig a sorozás ingyenes."
+                     if buntetes == 0 else
+                     f"A gazdaság **évente {buntetes:.1f}%-kal lassabban nő**, amíg ez a törvény érvényben van "
+                     f"(5% fölött minden százalékpont 0,2%-ot vesz el).".replace(f"{buntetes:.1f}", f"{buntetes:.1f}".replace(".", ",")))
+            embed = discord.Embed(
+                title=f"🎖️ Sorozási törvény: {torveny.name.split(' · ')[0]}",
+                description=f"**{country.name}**: {sorozas_nev(old_rate)} → **{sorozas_nev(rate)}**",
+                color=discord.Color.dark_red() if buntetes > 0 else discord.Color.dark_green(),
             )
+            embed.add_field(
+                name="👥 Emberállomány",
+                value=(
+                    f"• **Behívható:** `{fo(total_pool)}` fő *(a {fo(pop)} lakos {percent:g}%-a)*\n"
+                    f"• **Már szolgál:** `{fo(used_mp)}` fő\n"
+                    f"• **Még toborozható:** `{fo(total_pool - used_mp)}` fő"
+                ).replace(f"{percent:g}%", f"{percent:g}%".replace(".", ",")),
+                inline=False,
+            )
+            embed.add_field(name="📉 Gazdasági hatás", value=hatas, inline=False)
+            embed.set_footer(text="A keret csak felső határ: pénzbe a felállított egységek kerülnek, nem a keret.")
+            await interaction.response.send_message(embed=embed)
 
     # -----------------------------------------------------------------
     # 5. /military buy & /military produce

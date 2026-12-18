@@ -110,7 +110,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
         mil_units = []
         mp_total = mp_used = mp_free = None
         try:
-            from cogs.military import UNIT_CATALOG, calculate_military_summary, calculate_manpower_stats
+            from cogs.military import UNIT_CATALOG, calculate_military_summary, calculate_manpower_stats, sorozas_nev
 
             mil_summary = await calculate_military_summary(session, country)
             mil_profile = mil_summary.get("profile")
@@ -202,10 +202,10 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
             ann_upk = float(mil_summary.get("annual_upkeep", mil_summary.get("upkeep", 0.0)) or 0.0)
             per_upk = ann_upk * game_years_per_round
             if mp_total is not None:
-                rate = float(getattr(mil_profile, "conscription_rate", 0.025) or 0.025) * 100
                 fo = lambda v: f"{v:,}".replace(",", " ")
                 mp_line = (f"• **Emberállomány:** `{fo(mp_free)}` fő szabad / `{fo(mp_total)}` fő keret "
-                           f"(lekötve: `{fo(mp_used)}`, sorozás: `{rate:.1f}%`)\n")
+                           f"(szolgál: `{fo(mp_used)}`)\n"
+                           f"• **Sorozás:** {sorozas_nev(getattr(mil_profile, 'conscription_rate', 0.025))}\n")
             else:
                 mp_line = "• **Emberállomány:** nincs adat\n"
             embed.add_field(
@@ -412,7 +412,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                     value=(
                         f"• **Doktrína:** {doc_txt}\n"
                         f"• **Felszereltség:** {tier_txt} | **Fókusz:** {focus_txt}\n"
-                        f"• **Sorozás:** `{(mil_profile.conscription_rate or 0.015)*100:.1f}%` | **Erődítések:** `{mil_profile.fortification_level}/10` | **Lojalitás:** `{(mil_profile.loyalty or 0.8)*100:.0f}%`\n"
+                        f"• **Sorozás:** {sorozas_nev(mil_profile.conscription_rate or 0.015)} | **Erődítések:** `{mil_profile.fortification_level}/10` | **Lojalitás:** `{(mil_profile.loyalty or 0.8)*100:.0f}%`\n"
                         f"• **Fenntartás:** `{format_currency(ann_upk, sym)}/év` (`{format_currency(per_upk, sym)}/kör`) | **Státusz:** {treaty_txt}"
                     ),
                     inline=False,
