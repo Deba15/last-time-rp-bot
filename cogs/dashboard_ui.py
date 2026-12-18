@@ -634,12 +634,22 @@ async def varhato_embed(country_id: int) -> Optional[discord.Embed]:
 class CountryDashboardView(discord.ui.View):
     """Interaktív lapfüles kezelőfelület az ország összes adatához."""
 
-    def __init__(self, author_id: int, country_id: int, active_tab: str = "overview"):
-        super().__init__(timeout=300)
+    def __init__(self, author_id: int, country_id: int, active_tab: str = "overview", sajat: bool = False):
+        super().__init__(timeout=1800)
         self.author_id = author_id
         self.country_id = country_id
         self.active_tab = active_tab
+        self.sajat = sajat  # a megnyitó vezeti az országot: csak ekkor jelennek meg a műveleti gombok
         self._sync_button_styles()
+        self._sync_actions()
+
+    def _sync_actions(self) -> None:
+        from utils.dashboard_actions import MuveletGomb, muvelet_gombok
+        for item in [x for x in self.children if isinstance(x, MuveletGomb)]:
+            self.remove_item(item)
+        if self.sajat:
+            for g in muvelet_gombok(self.active_tab, self.author_id):
+                self.add_item(g)
 
     def _sync_button_styles(self) -> None:
         for item in self.children:
@@ -661,6 +671,7 @@ class CountryDashboardView(discord.ui.View):
         await interaction.response.defer()
         self.active_tab = tab
         self._sync_button_styles()
+        self._sync_actions()
         embed = await _build_tab_embed(self.country_id, self.active_tab)
         await interaction.edit_original_response(embed=embed, view=self)
 
@@ -737,8 +748,10 @@ class DashboardUICog(commands.Cog):
                     ephemeral=True,
                 )
             country_id = country.id
+            sajat = country.discord_user_id == interaction.user.id
 
-        view = CountryDashboardView(author_id=interaction.user.id, country_id=country_id, active_tab="overview")
+        view = CountryDashboardView(author_id=interaction.user.id, country_id=country_id, active_tab="overview",
+                                    sajat=sajat)
         embed = await _build_tab_embed(country_id, "overview")
         await interaction.followup.send(embed=embed, view=view)
 

@@ -139,7 +139,8 @@ def build_category_embed(bot: commands.Bot, key: str) -> discord.Embed:
 
         desc = (
             f"**1. Áttekintés ({dash_cmd}):** az országod adatai hat lapfülön: gazdaság, belpolitika, "
-            f"hadsereg, kutatás, diplomácia.\n"
+            f"hadsereg, kutatás, diplomácia. **A legtöbb dolgot innen, gombokkal intézheted** (adó, költségvetés, "
+            f"beruházás, gyártás, sorozás, kutatás, kémkedés…), a 🔮 gomb pedig megmutatja, mennyi pénz jön a körzáráskor.\n"
             f"**2. Gazdaság ({eco_cmd}):** adókulcs, a költségvetés felosztása, és beruházás az "
             f"adott körre jutó építési kapacitásból.\n"
             f"**3. Belpolitika ({pol_cmd}):** politikai erő (PP), rendeletek. Amit a **belügyek-és-infok** szobádba írsz, az magától "
