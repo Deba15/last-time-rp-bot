@@ -13,6 +13,8 @@ from sqlalchemy import select, desc, func, text
 
 from database.engine import get_session, init_db
 from database.models import Country, GameState, Modifier, InternalAffair, RoundLog, Treaty, State
+from utils import web_jatekos as wj
+from utils.cimkek import GOV_LABELS_HU as _GOV_HU, ECON_LABELS_HU as _ECON_HU
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +96,21 @@ def _make_token(password: str) -> str:
     return hmac.new(password.encode("utf-8"), b"discordbotv2-admin", hashlib.sha256).hexdigest()
 
 
-def _is_authenticated(request: web.Request) -> bool:
+def _jelszavas_admin(request: web.Request) -> bool:
     cookie = request.cookies.get(COOKIE_NAME, "")
     return hmac.compare_digest(cookie, _make_token(WEB_PASSWORD))
+
+
+def _is_authenticated(request: web.Request) -> bool:
+    """Játékvezető-e: admin jelszóval vagy GM/admin rangú Discord-fiókkal lépett be."""
+    if "lt_admin" in request:
+        return request["lt_admin"]
+    return _jelszavas_admin(request)
+
+
+def _jatekos(request: web.Request) -> Optional[dict]:
+    """A Discorddal belépett felhasználó ({'id', 'nev'}), vagy None."""
+    return request.get("lt_jatekos")
 
 
 def _esc(val) -> str:
@@ -272,16 +286,24 @@ def _ic(name: str) -> str:
 
 def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "", dateline: str = "") -> web.Response:
     flash_html = f'<div class="flash">{_esc(flash)}</div>' if flash else ""
+    ctx = wj.AKTUALIS.get() or {}
+    jatekos = ctx.get("jatekos")
+    kilepes = """<form method="post" action="/logout" class="nav-form">
+                <button type="submit" class="nav-logout">Kilépés</button>
+            </form>"""
+    if jatekos:
+        sajat_link = f'<a href="/orszagom" class="nav-cta">Országom</a>'
+    else:
+        sajat_link = '<a href="/orszagom" class="nav-cta">Belépés Discorddal</a>'
     if is_admin:
-        nav_links = """
+        nav_links = f"""
             <a href="/">Térkép</a>
             <a href="/#states-section">Régiók</a>
             <a href="/kutatas">Kutatás</a>
             <a href="/valasztasok">Választások</a>
             <a href="/affairs">Ügyek és napló</a>
-            <form method="post" action="/logout" class="nav-form">
-                <button type="submit" class="nav-logout">Kilépés</button>
-            </form>
+            {sajat_link if jatekos else ""}
+            {kilepes}
         """
     else:
         nav_links = f"""
@@ -289,7 +311,8 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
             <a href="/#states-section">Régiók</a>
             <a href="/kutatas">Kutatás</a>
             <a href="/valasztasok">Választások</a>
-            <a href="/login" class="nav-cta">Játékvezetői belépés</a>
+            {sajat_link}
+            {kilepes if jatekos else ""}
         """
 
     page = f"""<!doctype html>
@@ -440,7 +463,12 @@ def _map_json(name: str) -> str:
 
 @web.middleware
 async def auth_middleware(request: web.Request, handler):
-    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas", "/valasztasok")
+    jatekos = wj.suti_olvas(request)
+    request["lt_jatekos"] = jatekos
+    request["lt_admin"] = _jelszavas_admin(request) or bool(jatekos and await wj.gm_e(jatekos["id"]))
+    wj.AKTUALIS.set({"jatekos": jatekos, "admin": request["lt_admin"]})
+    public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas", "/valasztasok",
+                    "/orszagom", "/auth/discord", "/auth/callback")
     if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/")):
         return await handler(request)
     if not _is_authenticated(request):
@@ -461,13 +489,13 @@ async def handle_login(request: web.Request) -> web.Response:
             resp = web.HTTPFound("/")
             resp.set_cookie(COOKIE_NAME, _make_token(WEB_PASSWORD), httponly=True, samesite="Lax", max_age=86400 * 7)
             raise resp
-        error = "Hibás admin jelszó!"
+        error = "Hibás jelszó."
 
     err_html = f'<p style="color:#ef4444;font-weight:600;">{_esc(error)}</p>' if error else ""
     html_body = f"""
     <div class="card" style="max-width:420px;margin:60px auto;border-bottom:1px solid var(--ink);">
       <h2 style="margin-top:0;">Játékvezetői belépés</h2>
-      <p style="color:var(--muted);font-size:0.88rem;">A térképet bárki megnézheti. Országot szerkeszteni, régiót átadni és kört zárni csak a játékvezető tud.</p>
+      <p style="color:var(--muted);font-size:0.88rem;">A térképet bárki megnézheti. Országot szerkeszteni, régiót átadni és kört zárni csak a játékvezető tud. GM ranggal a <a href="/auth/discord">Discordos belépés</a> is elég.</p>
       {err_html}
       <form method="post" action="/login">
         <label>Jelszó</label>
@@ -485,6 +513,7 @@ async def handle_logout(request: web.Request) -> web.Response:
         raise web.HTTPFound("/")
     resp = web.HTTPFound("/")
     resp.del_cookie(COOKIE_NAME)
+    resp.del_cookie(wj.SUTI)
     raise resp
 
 
@@ -541,6 +570,8 @@ async def handle_state_transfer(request: web.Request) -> web.Response:
 
 async def handle_dashboard(request: web.Request) -> web.Response:
     is_admin = _is_authenticated(request)
+    jatekos = _jatekos(request)
+    sajat_uid = jatekos["id"] if jatekos else None
     flash = request.query.get("msg", "")
     only_active = request.query.get("active", "1") == "1"
 
@@ -566,8 +597,12 @@ async def handle_dashboard(request: web.Request) -> web.Response:
 
         pol_map = {}
         if await _table_exists(session, "political_profiles"):
+            partnevek = {}
+            if await _table_exists(session, "political_parties"):
+                for r in (await session.execute(text("SELECT country_id, short, name FROM political_parties"))).all():
+                    partnevek[(r[0], r[1])] = r[2]
             for r in (await session.execute(text("SELECT country_id, political_power, ruling_party FROM political_profiles"))).all():
-                pol_map[r[0]] = {"pp": r[1], "party": r[2]}
+                pol_map[r[0]] = {"pp": r[1], "party": partnevek.get((r[0], r[2]), r[2])}
 
         mil_map = {}
         if await _table_exists(session, "military_units"):
@@ -624,6 +659,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             sym = c.currency_symbol or "$"
             st_cnt = state_count_by_cid.get(c.id, 0)
 
+            lathato = is_admin or (sajat_uid is not None and str(c.discord_user_id or "") == str(sajat_uid))
+            titok = '<td class="muted" title="Csak az ország vezetője és a játékvezető látja">—</td>'
             admin_cols = ""
             if is_admin:
                 leader = f"<code>{_esc(c.discord_user_id)}</code>" if c.discord_user_id else "<span class='muted'>—</span>"
@@ -639,15 +676,15 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                     <strong>{_esc(c.tag)}</strong> — {_esc(c.name)} {status_badge}
                   </td>
                   <td><a href="#states-section" onclick="focusCountryStates('{_esc(c.tag)}')" style="color:var(--accent);font-weight:700;text-decoration:none;">{st_cnt} régió</a></td>
-                  <td>{_esc(c.government_type)} / {_esc(c.economic_system)}{party_str}</td>
+                  <td>{_esc(_GOV_HU.get(c.government_type, c.government_type))}<br><small style="color:var(--muted)">{_esc(_ECON_HU.get(c.economic_system, c.economic_system))}</small>{party_str}</td>
                   <td>{_fmt_money(c.gdp, sym)} <span class="{gr_cls}">({gr:+.1f}%)</span></td>
-                  <td>{_fmt_money(c.treasury, sym)}<br><small style="color:var(--muted)">Adósság: {_fmt_money(c.national_debt, sym)}</small></td>
+                  {f"""<td>{_fmt_money(c.treasury, sym)}<br><small style="color:var(--muted)">Adósság: {_fmt_money(c.national_debt, sym)}</small></td>
                   <td>{(c.tax_rate or 0)*100:.0f}%</td>
                   <td>{(c.stability or 0)*100:.0f}%</td>
                   <td>{(c.corruption or 0)*100:.0f}%</td>
-                  <td><strong>{pp_str}</strong></td>
+                  <td><strong>{pp_str}</strong></td>""" if lathato else titok * 5}
                   <td>T:{(c.technology_level or 0):.1f} | I:{(c.infrastructure_level or 0):.1f}</td>
-                  <td>{mil['act']} akt. / {mil['res']} tart.</td>
+                  {f"<td>{mil['act']} akt. / {mil['res']} tart.</td>" if lathato else titok}
                   {admin_cols}
                 </tr>""")
 
@@ -1751,11 +1788,22 @@ async def handle_research(request: web.Request) -> web.Response:
                                       cost_and_rp, branch_progress, tech_name)
     from cogs.research import ResearchedTech, TechProject, current_game_year
     tag = (request.query.get("orszag") or "").upper()
+    is_admin = _is_authenticated(request)
+    jatekos = _jatekos(request)
     async with get_session() as session:
         countries = (await session.scalars(select(Country).order_by(Country.name))).all()
+        sajat = next((c for c in countries if jatekos and str(c.discord_user_id or "") == str(jatekos["id"])), None)
+        if not is_admin:
+            if not sajat:
+                return _render_page("Kutatás", _belepes_kartya(
+                    "A kutatási fát az ország vezetője látja",
+                    "Lépj be a Discord-fiókoddal, és megjelenik az országod kutatási fája."
+                    if not jatekos else "A Discord-fiókodhoz még nincs ország rendelve. Kérd meg a játékvezetőt."
+                ), is_admin=False)
+            countries = [sajat]
         country = next((c for c in countries if c.tag == tag), None)
         if not country:
-            country = next((c for c in countries if c.discord_user_id), None) or next((c for c in countries if c.tag == "HUN"), countries[0])
+            country = sajat or next((c for c in countries if c.discord_user_id), None) or next((c for c in countries if c.tag == "HUN"), countries[0])
         have = set((await session.scalars(select(ResearchedTech.tech_key).where(ResearchedTech.country_id == country.id))).all())
         running = {p.tech_key: p for p in (await session.scalars(select(TechProject).where(TechProject.country_id == country.id))).all()}
         year = await current_game_year(session)
@@ -1918,7 +1966,7 @@ async def handle_research(request: web.Request) -> web.Response:
         document.querySelectorAll('[data-folder]').forEach(b => b.classList.toggle('active', b === btn));
       }}
     </script>"""
-    return _render_page("Kutatás", body, is_admin=_is_authenticated(request))
+    return _render_page("Kutatás", body, is_admin=is_admin)
 
 
 async def handle_affairs_and_logs(request: web.Request) -> web.Response:
@@ -2189,6 +2237,185 @@ async def handle_election_approve(request: web.Request) -> web.Response:
     raise web.HTTPFound(f"/valasztasok?orszag={tag}")
 
 
+_BELEPES_HIBAK = {
+    "nincs_beallitva": "A Discordos belépés még nincs beállítva a szerveren (DISCORD_CLIENT_SECRET hiányzik). Szólj a játékvezetőnek.",
+    "megszakadt": "A belépés megszakadt vagy lejárt. Próbáld újra.",
+    "discord": "A Discord nem fogadta el a belépést. Próbáld újra pár perc múlva.",
+}
+
+
+def _belepes_kartya(cim: str, szoveg: str, hiba: str = "") -> str:
+    hiba_html = f'<div class="flash" style="border-left-color:#a33;background:#f3dede;color:#5a1f1f">{_esc(hiba)}</div>' if hiba else ""
+    gomb = ('<a class="btn" href="/auth/discord" style="display:block;text-align:center;">Belépés Discorddal</a>'
+            if not _jatekos_ctx() else "")
+    return f"""
+    <div class="card" style="max-width:460px;margin:60px auto;border-bottom:1px solid var(--ink);">
+      {hiba_html}
+      <h2 style="margin-top:0;">{_esc(cim)}</h2>
+      <p style="color:var(--muted);font-size:0.92rem;">{_esc(szoveg)}</p>
+      {gomb}
+      <p style="color:var(--muted);font-size:0.8rem;margin-top:14px;">A belépéshez csak a Discord-azonosítódat kérjük el, az üzeneteidet és a szervereidet nem.</p>
+    </div>"""
+
+
+def _jatekos_ctx() -> Optional[dict]:
+    return (wj.AKTUALIS.get() or {}).get("jatekos")
+
+
+async def handle_orszagom(request: web.Request) -> web.Response:
+    """A belépett játékos saját országának teljes adatlapja."""
+    from utils.formatters import format_currency
+    from utils.cimkek import GOV_LABELS_HU, ECON_LABELS_HU
+    jatekos = _jatekos(request)
+    is_admin = _is_authenticated(request)
+    hiba = _BELEPES_HIBAK.get(request.query.get("hiba", ""), "")
+    if not jatekos and not (is_admin and request.query.get("orszag")):
+        return _render_page("Országom", _belepes_kartya(
+            "Országod adatai",
+            "Lépj be a Discord-fiókoddal. Ha a játékvezető már hozzád rendelt egy országot, itt látod a kincstárát, "
+            "a haderejét, a belügyeit és a kutatásait. A többi ország ezen számait csak a saját vezetőjük látja.",
+            hiba), is_admin=is_admin)
+
+    async with get_session() as session:
+        kert = (request.query.get("orszag") or "").upper()
+        country = None
+        if is_admin and kert:
+            country = await session.scalar(select(Country).where(Country.tag == kert))
+        if country is None and jatekos:
+            for c in (await session.scalars(select(Country).where(Country.discord_user_id.isnot(None)))).all():
+                if str(c.discord_user_id) == str(jatekos["id"]):
+                    country = c
+                    break
+        if country is None:
+            szoveg = (f"Szia, {jatekos['nev']}! " if jatekos else "") + \
+                "A Discord-fiókodhoz még nincs ország rendelve. A játékvezető a /rp-gm assign paranccsal adhat országot."
+            if is_admin:
+                szoveg += " Játékvezetőként bármelyik országot megnézheted: /orszagom?orszag=HUN"
+            return _render_page("Országom", _belepes_kartya("Még nincs országod", szoveg), is_admin=is_admin)
+
+        gs = await session.scalar(select(GameState).limit(1))
+        cur_round = gs.current_round if gs else 0
+        ev = int((gs.start_year if gs else 1921) + cur_round * (gs.game_years_per_round if gs else 1))
+        regiok = await session.scalar(select(func.count(State.id)).where(State.country_id == country.id)) or 0
+        pp, part = 50.0, ""
+        if await _table_exists(session, "political_profiles"):
+            r = (await session.execute(text("SELECT political_power, ruling_party FROM political_profiles WHERE country_id=:c"),
+                                       {"c": country.id})).first()
+            if r:
+                pp, part = float(r[0] or 0), r[1] or ""
+            if part and await _table_exists(session, "political_parties"):
+                teljes = await session.scalar(text("SELECT name FROM political_parties WHERE country_id=:c AND short=:s LIMIT 1"),
+                                              {"c": country.id, "s": part})
+                part = teljes or part
+        egysegek = []
+        if await _table_exists(session, "military_units"):
+            egysegek = (await session.execute(text(
+                "SELECT unit_code, active_count, reserve_count, training_count FROM military_units "
+                "WHERE country_id=:c AND (active_count>0 OR reserve_count>0 OR training_count>0) ORDER BY active_count DESC"),
+                {"c": country.id})).all()
+        modositok = (await session.scalars(select(Modifier).where(
+            Modifier.country_id == country.id, Modifier.is_active == True).order_by(desc(Modifier.id)))).all()
+        ugyek = (await session.scalars(select(InternalAffair).where(
+            InternalAffair.country_id == country.id).order_by(desc(InternalAffair.id)).limit(10))).all()
+        mind = {c.id: c for c in (await session.scalars(select(Country))).all()}
+        szerzodesek = (await session.scalars(select(Treaty).where(
+            Treaty.is_active == True, (Treaty.country_a_id == country.id) | (Treaty.country_b_id == country.id)))).all()
+        haboruk = []
+        if await _table_exists(session, "wars"):
+            haboruk = (await session.execute(text(
+                "SELECT name, attacker_id, defender_id, attacker_war_score, defender_war_score FROM wars "
+                "WHERE status='active' AND (attacker_id=:c OR defender_id=:c)"), {"c": country.id})).all()
+        naplo = (await session.scalars(select(RoundLog).where(RoundLog.country_id == country.id)
+                                       .order_by(desc(RoundLog.id)).limit(10))).all()
+
+    sym = country.currency_symbol or "$"
+    gr = (country.gdp_growth_rate or 0.0) * 100
+
+    def stat(cim, ertek, al=""):
+        return (f'<div><div class="stat-label">{_esc(cim)}</div><div class="stat-val">{ertek}</div>'
+                + (f'<div class="stat-sub">{al}</div>' if al else "") + "</div>")
+
+    statok = "".join([
+        stat("Kincstár", _esc(format_currency(country.treasury or 0, sym)), "Adósság: " + _esc(format_currency(country.national_debt or 0, sym))),
+        stat("GDP", _esc(format_currency(country.gdp or 0, sym)), f'<span class="{"pos" if gr >= 0 else "neg"}">{gr:+.1f}% növekedés</span>'),
+        stat("Adókulcs", f"{(country.tax_rate or 0) * 100:.0f}%"),
+        stat("Stabilitás", f"{(country.stability or 0) * 100:.0f}%", f"Korrupció: {(country.corruption or 0) * 100:.0f}%"),
+        stat("Politikai erő", f"{pp:.0f} PP", _esc(part)),
+        stat("Lakosság", _fmt_pop(country.total_population), f"{regiok} régió"),
+        stat("Technológia", f"{country.technology_level or 0:.1f}", f"Infrastruktúra: {country.infrastructure_level or 0:.1f}"),
+        stat("Hírszerzés", f"{country.intel_level or 0}. szint", f"Elhárítás: {country.counter_intel_level or 0}. szint"),
+    ])
+
+    try:
+        from cogs.military import UNIT_CATALOG
+    except Exception:
+        UNIT_CATALOG = {}
+    haderő_sorok = "".join(
+        f'<tr><td>{_esc(UNIT_CATALOG.get(u[0], {}).get("name", u[0]))}</td><td class="num">{u[1] or 0}</td>'
+        f'<td class="num">{u[2] or 0}</td><td class="num">{u[3] or 0}</td></tr>' for u in egysegek)
+    haderő = (f'<table><thead><tr><th>Alakulat</th><th class="num">Aktív</th><th class="num">Tartalék</th>'
+              f'<th class="num">Kiképzés alatt</th></tr></thead><tbody>{haderő_sorok}</tbody></table>'
+              if egysegek else '<div class="log-item">Nincs hadra fogható alakulat.</div>')
+
+    mod_html = "".join(
+        f'<div class="log-item"><strong>{_esc(m.name)}</strong> <span class="muted">({m.value * 100:+.1f}%'
+        + (f", lejár: {m.expires_round}. kör" if m.expires_round else "") + ")</span></div>"
+        for m in modositok) or '<div class="log-item">Nincs érvényes módosító.</div>'
+
+    STATUSZ = {"pending": "Elbírálásra vár", "approved": "Jóváhagyva", "partial": "Részben jóváhagyva", "rejected": "Elutasítva"}
+    ugy_html = "".join(
+        f'<div class="log-item"><span class="badge">{STATUSZ.get(u.status, u.status)}</span> <strong>{_esc(u.title)}</strong>'
+        f' <span class="muted">({u.round_number}. kör)</span>'
+        + (f'<br><small class="muted">Játékvezető: {_esc(u.gm_notes)}</small>' if u.gm_notes else "") + "</div>"
+        for u in ugyek) or '<div class="log-item">Még nem nyújtottál be belügyet.</div>'
+
+    try:
+        from cogs.diplomacy import TREATY_CONFIG
+    except Exception:
+        TREATY_CONFIG = {}
+
+    def masik(t):
+        cid = t.country_b_id if t.country_a_id == country.id else t.country_a_id
+        return mind[cid].name if cid in mind else "?"
+
+    kulpol = "".join(
+        f'<div class="log-item"><span class="badge badge-war">Háború</span> <strong>{_esc(h[0])}</strong>: '
+        f'{_esc(mind[h[1]].name if h[1] in mind else "?")} {float(h[3] or 0):.0f} – {float(h[4] or 0):.0f} {_esc(mind[h[2]].name if h[2] in mind else "?")}</div>'
+        for h in haboruk)
+    kulpol += "".join(
+        f'<div class="log-item"><span class="badge">{_esc(TREATY_CONFIG.get(t.treaty_type, {}).get("label", t.treaty_type).split(" (")[0])}</span> '
+        f'{_esc(masik(t))}' + (f' <span class="muted">(lejár: {t.expires_round}. kör)</span>' if t.expires_round else "") + "</div>"
+        for t in szerzodesek)
+    kulpol = kulpol or '<div class="log-item">Nincs háború és érvényes szerződés.</div>'
+    naplo_html = "".join(f'<div class="log-item"><strong>{lg.round_number}. kör:</strong> {_esc(lg.description)}</div>'
+                         for lg in naplo) or '<div class="log-item">Még nincs bejegyzés.</div>'
+
+    udv = f'Belépve: {_esc(jatekos["nev"])}' if jatekos else "Játékvezetői nézet"
+    body = f"""
+    <div class="card">
+      <div class="toolbar">
+        <h2 style="margin:0;margin-right:auto;">{_esc(country.name)}</h2>
+        <span class="muted">{udv}</span>
+        <a class="btn btn-sm" href="/kutatas?orszag={_esc(country.tag)}">Kutatások</a>
+        <a class="btn btn-sm" href="/valasztasok?orszag={_esc(country.tag)}">Választások</a>
+      </div>
+      <p class="muted" style="margin-top:0">{_esc(GOV_LABELS_HU.get(country.government_type, country.government_type))},
+        {_esc(ECON_LABELS_HU.get(country.economic_system, country.economic_system)).lower()} · {ev}, {cur_round}. kör</p>
+      <div class="grid">{statok}</div>
+    </div>
+    <div class="card"><h3>Haderő</h3><div style="overflow-x:auto;">{haderő}</div></div>
+    <div class="two-col">
+      <div class="card"><h3>Külpolitika</h3>{kulpol}</div>
+      <div class="card"><h3>Érvényes módosítók</h3>{mod_html}</div>
+    </div>
+    <div class="two-col">
+      <div class="card"><h3>Belügyek</h3>{ugy_html}</div>
+      <div class="card"><h3>Az ország naplója</h3>{naplo_html}</div>
+    </div>
+    <p class="muted" style="font-size:0.82rem">Ezeket a számokat rajtad és a játékvezetőn kívül senki nem látja a weboldalon.</p>"""
+    return _render_page(country.name, body, is_admin=is_admin)
+
+
 def create_web_app() -> web.Application:
     app = web.Application(middlewares=[auth_middleware])
     app.router.add_get("/health", handle_health)
@@ -2213,6 +2440,9 @@ def create_web_app() -> web.Application:
     if os.path.isdir(TECH_ICONS_DIR):
         app.router.add_static("/tech-icons/", TECH_ICONS_DIR)
     app.router.add_post("/affairs/status", handle_affair_status)
+    app.router.add_get("/orszagom", handle_orszagom)
+    app.router.add_get("/auth/discord", wj.handle_discord_belepes)
+    app.router.add_get("/auth/callback", wj.handle_discord_visszateres)
     app.router.add_get("/logout", handle_logout)
     app.router.add_post("/logout", handle_logout)
     return app
@@ -2226,6 +2456,7 @@ class WebAdminCog(commands.Cog):
         self.runner: Optional[web.AppRunner] = None
 
     async def cog_load(self) -> None:
+        wj.BOT = self.bot
         app = create_web_app()
         self.runner = web.AppRunner(app)
         await self.runner.setup()
