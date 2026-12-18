@@ -216,12 +216,22 @@ async def _gm_blokk(session, country: Country, parties: List[PoliticalParty], mo
             f'<fieldset><legend>A demokraták déli bázisa</legend>{del_form}</fieldset></div></details>')
 
 
-async def elnok_blokk(session, country: Country, parties: List[PoliticalParty], year: int, is_admin: bool, nezet: str) -> str:
+async def _nezetek(session, country: Country, parties: List[PoliticalParty], year: int):
+    """(mostani állás, kihirdetésre váró választás, annak adatai, nézetek). Nézetek: a következő választás,
+    a korábbi eredmények visszafelé, végül 1920."""
     from simulation.elections import ANNOUNCED, PENDING, ideology_name
     nevek = {p.short: p.name for p in parties}
-    szinek = _szinek(parties)
-    iranyzat = {p.short: ideology_name(p.ideology) for p in parties}
     most = await U.allas(session, country, parties, U.kov_elnokvalasztas(year))
+    varo = await session.scalar(select(Election).where(Election.country_id == country.id, Election.status == PENDING).limit(1))
+    varo_adat = await U.reszletek(session, varo)
+
+    elso = max(most["elektor"], key=most["elektor"].get)
+    bev = (f"Ha ma választanának, ő nyerne: {U.jelolt_nev(most, elso, nevek)}."
+           if most["elektor"][elso] >= U.GYOZELEMHEZ else "Ha ma választanának, senkinek sem lenne többsége, a képviselőház döntene.")
+    if varo_adat and varo_adat.get("elnok"):
+        bev += f" Az {U.ev_es(varo.year)} választás lezajlott, az eredmény kihirdetésre vár."
+    nezetek = {"allas": {"cimke": f"Következő választás, {most['ev']}", "bev": bev, "allamok": most["allamok"], "elektor": most["elektor"],
+                         "nep": most["nepszavazat"], "jeloltek": most["jeloltek"], "tenyezok": [vars(t) for t in most["tenyezok"]]}}
 
     korabbi: Dict[str, dict] = {}
     for el in (await session.scalars(select(Election).where(
@@ -229,39 +239,78 @@ async def elnok_blokk(session, country: Country, parties: List[PoliticalParty], 
         adat = await U.reszletek(session, el)
         if adat and adat.get("elnok"):
             korabbi[str(el.year)] = adat
-    varo = await session.scalar(select(Election).where(Election.country_id == country.id, Election.status == PENDING).limit(1))
-    varo_adat = await U.reszletek(session, varo)
-
-    nezetek = [("allas", f"Következő választás, {most['ev']}")] + [(e, f"{U.ev_es(int(e))} eredmény") for e in reversed(korabbi)] + [("1920", "1920-as eredmény")]
-    if nezet not in dict(nezetek):
-        nezet = "allas"
-    lapok = "".join(f'<a href="/valasztasok?orszag=USA&amp;terkep={k}#elnok"{" aria-current=page" if k == nezet else ""}>{_e(v)}</a>' for k, v in nezetek)
-
-    tenyezok: Optional[List[dict]] = None
-    if nezet == "1920":
-        nevek, iranyzat = {"SOC": "Amerikai Szocialista Párt", **nevek}, {"SOC": ideology_name("szoc"), **iranyzat}
-        allamok = {}
-        for k, (r, d, s) in U.SZAVAZAT_1920.items():
-            allamok[k] = {"elnok": "REP" if r > d else "DEM", "szaz": {"REP": r, "DEM": d, "SOC": s}}
-        mut = _mutato(U.elektorok(allamok, "SOC"), {"REP": 60.3, "DEM": 34.1, "SOC": 3.4},
-                      {"REP": "Warren G. Harding", "DEM": "James M. Cox", "SOC": "Eugene V. Debs"}, nevek, szinek, iranyzat)
-        bev = "Megválasztott elnök: Warren G. Harding (Republikánus Párt). Innen indul a játék."
-    elif nezet == "allas":
-        allamok, tenyezok = most["allamok"], [vars(t) for t in most["tenyezok"]]
-        mut = _mutato(most["elektor"], most["nepszavazat"], most["jeloltek"], nevek, szinek, iranyzat)
-        elso = max(most["elektor"], key=most["elektor"].get)
-        bev = (f"Ha ma választanának, ő nyerne: {U.jelolt_nev(most, elso, nevek)}."
-               if most["elektor"][elso] >= U.GYOZELEMHEZ else "Ha ma választanának, senkinek sem lenne többsége, a képviselőház döntene.")
-        if varo_adat and varo_adat.get("elnok"):
-            bev += f" Az {U.ev_es(varo.year)} választás lezajlott, az eredmény kihirdetésre vár."
-    else:
-        adat = korabbi[nezet]
-        e, allamok = adat["elnok"], adat["allamok"]
-        tenyezok = [{"id": None, **t} for t in adat["tenyezok"]] if "tenyezok" in adat else None
-        mut = _mutato(e["elektor"], e["nepszavazat"], e.get("jeloltek") or {}, nevek, szinek, iranyzat)
+    for ev, adat in reversed(korabbi.items()):
+        e = adat["elnok"]
         bev = f"Megválasztott elnök: {U.jelolt_nev(e, e['gyoztes'], nevek)}."
         if e.get("haz"):
             bev += " Egyik jelölt sem szerzett többséget, a képviselőház döntött."
+        nezetek[ev] = {"cimke": f"{U.ev_es(int(ev))} eredmény", "bev": bev, "allamok": adat["allamok"], "elektor": e["elektor"],
+                       "nep": e["nepszavazat"], "jeloltek": e.get("jeloltek") or {},
+                       "tenyezok": [{"id": None, **t} for t in adat["tenyezok"]] if "tenyezok" in adat else None}
+
+    allamok = {k: {"elnok": "REP" if r > d else "DEM", "szaz": {"REP": r, "DEM": d, "SOC": s}} for k, (r, d, s) in U.SZAVAZAT_1920.items()}
+    nezetek["1920"] = {"cimke": "1920-as eredmény", "allamok": allamok, "elektor": U.elektorok(allamok, "SOC"), "tenyezok": None,
+                       "bev": "Megválasztott elnök: Warren G. Harding (Republikánus Párt). Innen indul a játék.",
+                       "nep": {"REP": 60.3, "DEM": 34.1, "SOC": 3.4},
+                       "jeloltek": {"REP": "Warren G. Harding", "DEM": "James M. Cox", "SOC": "Eugene V. Debs"}}
+    nevek = {"SOC": "Amerikai Szocialista Párt", **nevek}
+    iranyzat = {"SOC": ideology_name("szoc"), **{p.short: ideology_name(p.ideology) for p in parties}}
+    return most, varo, varo_adat, nezetek, nevek, iranyzat
+
+
+# a világtérkép régiói (HOI4 state ID) -> tagállamok; Új-Anglia egyben van, Delaware Marylandhez tartozik
+REGIO_ALLAM = {
+    357: ("ME", "NH", "VT", "MA", "RI", "CT"), 361: ("MD", "DE"), 358: ("NY",), 359: ("NJ",), 360: ("PA",), 261: ("OH",),
+    393: ("MI",), 394: ("WI",), 395: ("IL",), 396: ("IN",), 362: ("VA",), 816: ("WV",), 363: ("NC",), 364: ("SC",), 365: ("GA",),
+    366: ("FL",), 367: ("AL",), 368: ("TN",), 369: ("KY",), 370: ("MS",), 371: ("LA",), 372: ("AR",), 373: ("MO",), 374: ("OK",),
+    375: ("TX",), 376: ("NM",), 377: ("AZ",), 378: ("CA",), 379: ("NV",), 380: ("UT",), 381: ("WY",), 382: ("CO",), 383: ("KS",),
+    384: ("NE",), 385: ("OR",), 386: ("WA",), 387: ("ID",), 388: ("MT",), 389: ("ND",), 390: ("SD",), 391: ("MN",), 392: ("IA",)}
+
+
+async def vilagterkep_adat(session) -> dict:
+    """A főoldali térkép Választások módjának adatai (GET /api/valasztas, nyilvános)."""
+    from simulation.elections import elections_possible, game_year, get_parties, get_system
+    country = await session.scalar(select(Country).where(Country.tag == "USA"))
+    if not country or not elections_possible(country, await get_system(session, country.id)):
+        return {"nezetek": []}
+    parties = await get_parties(session, country.id)
+    if not parties:
+        return {"nezetek": []}
+    _, _, _, nezetek, nevek, _ = await _nezetek(session, country, parties, await game_year(session))
+    szin = lambda p: U.part_szin(p) if p in U.SZINEK else U.HARMADIK_SZIN
+    ki = []
+    for kulcs, n in nezetek.items():
+        sor = sorted(n["elektor"], key=lambda p: {"DEM": 0, "REP": 2}.get(p, 1))
+        regiok = {}
+        for hid, kodok in REGIO_ALLAM.items():
+            db: Dict[str, int] = {}
+            allamok = []
+            for k in kodok:
+                a = n["allamok"][k]
+                db[a["elnok"]] = db.get(a["elnok"], 0) + U.ALLAMOK[k][1]
+                szaz = sorted((a.get("szaz") or {}).items(), key=lambda x: -x[1])
+                allamok.append({"nev": U.ALLAMOK[k][0], "elektor": U.ALLAMOK[k][1], "part": nevek.get(a["elnok"], a["elnok"]),
+                                "szin": szin(a["elnok"]), "szaz": [[nevek.get(p, p), v] for p, v in szaz if v > 0],
+                                "szoros": len(szaz) > 1 and szaz[0][1] - szaz[1][1] < U.BILLEGO})
+            rang = sorted(db, key=lambda p: -db[p])
+            regiok[hid] = {"n": sum(db.values()), "szin": szin(rang[0]), "masik": szin(rang[1]) if len(rang) > 1 else None,
+                           "szoros": len(kodok) == 1 and allamok[0]["szoros"], "allamok": allamok}
+        ki.append({"k": kulcs, "cimke": n["cimke"], "bev": n["bev"], "regiok": regiok,
+                   "jeloltek": [{"nev": n["jeloltek"].get(p) or nevek.get(p, p), "part": nevek.get(p, p), "szin": szin(p),
+                                 "elektor": n["elektor"][p], "szaz": round(n["nep"].get(p, 0), 1)} for p in sor]})
+    return {"nezetek": ki, "osszes": U.OSSZES_ELEKTOR, "kell": U.GYOZELEMHEZ}
+
+
+async def elnok_blokk(session, country: Country, parties: List[PoliticalParty], year: int, is_admin: bool, nezet: str) -> str:
+    szinek = _szinek(parties)
+    most, varo, varo_adat, nezetek, nevek, iranyzat = await _nezetek(session, country, parties, year)
+    if nezet not in nezetek:
+        nezet = "allas"
+    lapok = "".join(f'<a href="/valasztasok?orszag=USA&amp;terkep={k}#elnok"{" aria-current=page" if k == nezet else ""}>{_e(v["cimke"])}</a>'
+                    for k, v in nezetek.items())
+    n = nezetek[nezet]
+    allamok, tenyezok, bev = n["allamok"], n["tenyezok"], n["bev"]
+    mut = _mutato(n["elektor"], n["nep"], n["jeloltek"], nevek, szinek, iranyzat)
 
     adatok = {k: {"nev": U.ALLAMOK[k][0], "elektor": U.ALLAMOK[k][1], "elnok": a["elnok"],
                   "szaz": a.get("szaz") or {},
