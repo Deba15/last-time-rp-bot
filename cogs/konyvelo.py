@@ -141,6 +141,11 @@ class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát
             cimzettek = {}
             for c in await _jatekosok(session):  # egy játékos több országgal is csak egyszer kapja meg
                 cimzettek.setdefault(int(c.discord_user_id), c.name)
+        if not cimzettek:
+            return await interaction.followup.send(
+                "📨 Nem ment ki semmi: ebben a játékban még egy országhoz sincs játékos rendelve. "
+                "Előbb oszd ki az országokat (`/rp-gm assign`, a webes admin felület, vagy a játékos `/orszag igenyles`), "
+                "a körlevél csak nekik megy.", ephemeral=True)
         kezbesitve, sikertelen = 0, []
         for uid, orszag in cimzettek.items():
             try:
