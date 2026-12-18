@@ -29,7 +29,7 @@ CATEGORY_CONFIG = [
     {
         "key": "trade_diplo",
         "label": "🤝 Diplomácia & kereskedelem",
-        "title": "🤝 Diplomácia, szerződések, gyarmatok és világpiac",
+        "title": "🤝 Diplomácia, szerződések, gyarmatok és kereskedelem",
         "color": discord.Color.teal(),
         "roots": ["diplomacia", "diplomacy", "kereskedelem", "trade", "alattvalo"],
     },
@@ -133,7 +133,7 @@ def build_category_embed(bot: commands.Bot, key: str) -> discord.Embed:
         pol_cmd = _find_command_hint(cmds, ["belpolitika info", "belpolitika"], "belpolitika")
         mil_cmd = _find_command_hint(cmds, ["military status", "military", "hadsereg"], "military")
         res_cmd = _find_command_hint(cmds, ["research status", "research", "kutatas"], "research")
-        trd_cmd = _find_command_hint(cmds, ["trade market", "trade", "kereskedelem"], "trade")
+        trd_cmd = _find_command_hint(cmds, ["trade merleg", "trade", "kereskedelem"], "trade")
         diplo_cmd = _find_command_hint(cmds, ["diplomacia treaties", "diplomacia"], "diplomacia")
         org_cmd = _find_command_hint(cmds, ["szervezet lista", "szervezet"], "szervezet")
 

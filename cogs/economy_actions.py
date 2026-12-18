@@ -55,6 +55,15 @@ def _beruhazasi_tipp(gain: float, lepes: float, egyutthato: float, cimke: str, g
             f"(a GDP {kell / gdp * 100:.1f}%-a).")
 
 
+# Presztízsprojektek: (min. ár, GDP-arányos ár, stabilitás, korrupció, modifier típusa, értéke, körök, PP)
+PRESTIGE_SPECS = {
+    "world_expo": (150_000_000.0, 0.06, 0.05, 0.0, "TRADE", 0.10, 3, 25.0),
+    "monuments": (100_000_000.0, 0.05, 0.06, -0.025, "TAX_EFFICIENCY", 0.04, 4, 20.0),
+    "propaganda": (80_000_000.0, 0.04, 0.04, 0.0, "TAX_EFFICIENCY", 0.06, 3, 15.0),
+    "expedition": (120_000_000.0, 0.045, 0.03, 0.0, "TECH_RESEARCH", 0.12, 3, 15.0),
+}
+
+
 class RoundInvestment(Base):
     """Tracks per-round construction/investment spending against Construction Capacity."""
     __tablename__ = "round_investments"
@@ -854,12 +863,7 @@ class EconomyActionsCog(
     )
     async def prestige_project(self, interaction: discord.Interaction, projekt: app_commands.Choice[str]):
         code = projekt.value
-        specs = {
-            "world_expo": (150_000_000.0, 0.06, 0.05, 0.0, "TRADE", 0.10, 3, 25.0),
-            "monuments": (100_000_000.0, 0.05, 0.06, -0.025, "TAX_EFFICIENCY", 0.04, 4, 20.0),
-            "propaganda": (80_000_000.0, 0.04, 0.04, 0.0, "TAX_EFFICIENCY", 0.06, 3, 15.0),
-            "expedition": (120_000_000.0, 0.045, 0.03, 0.0, "TECH_RESEARCH", 0.12, 3, 15.0),
-        }
+        specs = PRESTIGE_SPECS
         floor_cost, gdp_pct, stab_gain, corr_delta, mod_type, mod_val, dur, pp_gain = specs[code]
         marker = f"[PRESTIGE_{code.upper()}]"
 

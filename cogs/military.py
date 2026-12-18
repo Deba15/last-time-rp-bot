@@ -1909,7 +1909,7 @@ class MilitaryCog(
                 title="📖 Katonai eszközkatalógus (1921–1949, összes haderőnem)",
                 description=(
                     "Egy haderőnem (`/military catalog category:...`) vagy egy egység (`unit_detail`) teljes adatlapját is lekérheted.\n"
-                    f"Az azonnali világpiaci import (`/military buy`) **+{int((EMERGENCY_BUY_COST_MULT - 1.0) * 100)}% vészhelyzeti felárral** működik a hazai gyártáshoz képest.\n"
+                    f"Az azonnali külföldi fegyvervásárlás (`/military buy`) **+{int((EMERGENCY_BUY_COST_MULT - 1.0) * 100)}% vészhelyzeti felárral** működik a hazai gyártáshoz képest.\n"
                     "`[📜]` = Békeszerződéses korlátozás alatt tiltott | `[⚓]` = Kikötő szükséges"
                 ),
                 color=discord.Color.blue(),

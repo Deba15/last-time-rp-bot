@@ -707,7 +707,7 @@ class TradeOfferView(discord.ui.View):
 class TradeCog(
     commands.GroupCog,
     group_name="trade",
-    description="Stratégiai nyersanyag-kereskedelem, világpiac és hazai kitermelés-fejlesztés",
+    description="Nyersanyag-szerződések más országokkal és hazai kitermelés-fejlesztés",
 ):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -720,58 +720,36 @@ class TradeCog(
         return await session.scalar(select(Country).where(Country.discord_user_id == user_id))
 
     # -----------------------------------------------------------------
-    # 1. /trade market — Világpiaci árfolyamok és saját nyersanyagmérleg
+    # 1. /trade merleg — Saját nyersanyagmérleg (a világpiac kivezetve)
     # -----------------------------------------------------------------
-    @app_commands.command(name="market", description="Világpiaci nyersanyagárak, készletek és az országod nyersanyagmérlege")
-    async def market(self, interaction: discord.Interaction):
+    @app_commands.command(name="merleg", description="Az országod nyersanyagai: lelőhely, bányafejlesztés, szerződéses be- és kiszállítás")
+    async def merleg(self, interaction: discord.Interaction):
         await interaction.response.defer()
         async with get_session() as session:
             country = await self._get_player_country(session, interaction.user.id)
-            gs = await session.scalar(select(GameState).limit(1))
-            rnd = gs.current_round if gs else 1
-            max_quota = get_max_market_quota(country)
-
+            if not country:
+                return await interaction.followup.send("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+            breakdown = await get_full_resource_breakdown(session, country.id)
+            own_lines = []
+            for r, meta in RESOURCE_META.items():
+                b = breakdown[r]
+                trade_net = b["import_qty"] - b["export_qty"] + b["market_net"]
+                trade_str = f" | Szerződések: `{trade_net:+.0f}`" if trade_net != 0 else ""
+                dev_str = f" (+`{b['dev_bonus']:.0f}` bánya sz.{int(b['level'])})" if b["level"] > 0 else ""
+                synth_str = f" | K+F szintetikus: `+{b['synthetic']:.0f}`" if b["synthetic"] > 0 else ""
+                own_lines.append(
+                    f"• **{meta['short']}**: **{b['total']:.0f}** elérhető "
+                    f"*(lelőhely: `{b['raw']:.0f}`{dev_str}{synth_str}{trade_str} | eladható: `{b['exportable']:.0f}`)*"
+                )
             embed = discord.Embed(
-                title="🌐 Nemzetközi stratégiai nyersanyagpiac",
+                title=f"🏭 {country.name} ({country.tag}) nyersanyagai",
                 description=(
-                    f"Aktuális kör: **#{rnd}** | Körönkénti világpiaci kvóta: **{max_quota:.0f} egység / nyersanyag**\n"
-                    f"*(Vételi ár: spot +10% vám | Eladási ár: spot -10% fuvardíj)*"
+                    "Ami hiányzik, azt más országtól szerezheted be szállítási szerződéssel (`/trade offer`), "
+                    "vagy drágán kitermelheted itthon (`/trade develop`)."
                 ),
                 color=discord.Color.gold(),
             )
-
-            market_lines = []
-            for r, meta in RESOURCE_META.items():
-                item = await get_or_create_market_stock(session, r)
-                spot = calculate_spot_price(r, item.stock)
-                buy_p = round(spot * BUY_TARIFF_MULT, 2)
-                sell_p = round(spot * SELL_FREIGHT_MULT, 2)
-                trend = "📈 Hiány (drága)" if item.stock < 380 else ("📉 Túlkínálat (olcsó)" if item.stock > 650 else "⚖️ Egyensúlyi")
-                market_lines.append(
-                    f"• **{meta['name']}** — Készlet: `{item.stock:.0f}` ({trend})\n"
-                    f"  └ Vétel: `{format_currency(buy_p)}/egys.` | Eladás: `{format_currency(sell_p)}/egys.`"
-                )
-            embed.add_field(name="📊 Világpiaci árfolyamok", value="\n".join(market_lines), inline=False)
-
-            if country:
-                breakdown = await get_full_resource_breakdown(session, country.id)
-                own_lines = []
-                for r, meta in RESOURCE_META.items():
-                    b = breakdown[r]
-                    trade_net = b["import_qty"] - b["export_qty"] + b["market_net"]
-                    trade_str = f" | Kereskedelem: `{trade_net:+.0f}`" if trade_net != 0 else ""
-                    dev_str = f" (+`{b['dev_bonus']:.0f}` bánya sz.{int(b['level'])})" if b["level"] > 0 else ""
-                    synth_str = f" | K+F szintetikus: `+{b['synthetic']:.0f}`" if b["synthetic"] > 0 else ""
-                    own_lines.append(
-                        f"• **{meta['short']}**: **{b['total']:.0f}** elérhető "
-                        f"*(HOI4 alap: `{b['raw']:.0f}`{dev_str}{synth_str}{trade_str} | Exportálható: `{b['exportable']:.0f}`)*"
-                    )
-                embed.add_field(
-                    name=f"🏭 {country.name} ({country.tag}) Nyersanyag-kapacitása",
-                    value="\n".join(own_lines),
-                    inline=False,
-                )
-
+            embed.add_field(name="Nyersanyagok körönként", value="\n".join(own_lines), inline=False)
             await session.commit()
         await interaction.followup.send(embed=embed)
 
@@ -869,132 +847,6 @@ class TradeCog(
         )
         await interaction.followup.send(embed=embed)
 
-    # -----------------------------------------------------------------
-    # 3. /trade buy — Azonnali vétel a világpiacról
-    # -----------------------------------------------------------------
-    @app_commands.command(name="buy", description="Nyersanyag vásárlása a világpiacról (dinamikus kvóta/kör/nyersanyag)")
-    @app_commands.choices(nyersanyag=RESOURCE_CHOICES)
-    async def buy(self, interaction: discord.Interaction, nyersanyag: app_commands.Choice[str], mennyiseg: int):
-        if mennyiseg <= 0:
-            return await interaction.response.send_message("❌ Pozitív mennyiséget adj meg!", ephemeral=True)
-
-        res_key = nyersanyag.value
-        meta = RESOURCE_META[res_key]
-        await interaction.response.defer()
-
-        async with get_session() as session:
-            country = await self._get_player_country(session, interaction.user.id)
-            if not country:
-                return await interaction.followup.send("❌ Nincs hozzád rendelt ország.", ephemeral=True)
-
-            gs = await session.scalar(select(GameState).limit(1))
-            rnd = gs.current_round if gs else 1
-
-            quota = await get_or_create_quota(session, country.id, rnd, res_key)
-            max_quota = get_max_market_quota(country)
-            rem_quota = max_quota - float(quota.bought_qty or 0.0)
-            if mennyiseg > rem_quota:
-                return await interaction.followup.send(
-                    f"⚖️ **Világpiaci vételi kvóta túllépve!** Ebben a körben még legfeljebb `{rem_quota:.0f}` / `{max_quota:.0f}` egység {meta['short']} vásárolható.",
-                    ephemeral=True,
-                )
-
-            item = await get_or_create_market_stock(session, res_key)
-            if item.stock - mennyiseg < MIN_MARKET_BUFFER:
-                avail = max(0, int(item.stock - MIN_MARKET_BUFFER))
-                return await interaction.followup.send(
-                    f"❌ A világpiacon jelenleg nincs ennyi szabad készlet (elérhető: `{avail}` egység).",
-                    ephemeral=True,
-                )
-
-            # Középáras (slippage-védett) árszámítás, hogy nagyobb tétel felhajtsa az árat
-            p_before = calculate_spot_price(res_key, item.stock)
-            p_after = calculate_spot_price(res_key, item.stock - mennyiseg)
-            avg_spot = (p_before + p_after) / 2.0
-            total_cost = round(mennyiseg * avg_spot * BUY_TARIFF_MULT, 2)
-            sym = country.currency_symbol or "$"
-
-            if (country.treasury or 0.0) < total_cost:
-                return await interaction.followup.send(
-                    f"❌ Nincs elég fedezet! Vételár (+10% vám): `{format_currency(total_cost, sym)}`, egyenleg: `{format_currency(country.treasury, sym)}`.",
-                    ephemeral=True,
-                )
-
-            country.treasury -= total_cost
-            item.stock = round(item.stock - mennyiseg, 1)
-            item.last_round_volume += mennyiseg
-            quota.bought_qty = float(quota.bought_qty or 0.0) + mennyiseg
-
-            new_spot = calculate_spot_price(res_key, item.stock)
-            await session.commit()
-
-        await interaction.followup.send(
-            f"🚢 **{country.name} ({country.tag})** vásárolt **{mennyiseg} egység {meta['name']}** nyersanyagot a világpiacról "
-            f"`{format_currency(total_cost, sym)}` értékben.\n"
-            f"• Új világpiaci spot ár: `{format_currency(new_spot)}/egys.` (maradék piaci készlet: `{item.stock:.0f}`)"
-        )
-
-    # -----------------------------------------------------------------
-    # 4. /trade sell — Azonnali eladás a világpiacon (csak valós többletből)
-    # -----------------------------------------------------------------
-    @app_commands.command(name="sell", description="Szabad nyersanyagtöbblet eladása a világpiacon (dinamikus kvóta/kör/nyersanyag)")
-    @app_commands.choices(nyersanyag=RESOURCE_CHOICES)
-    async def sell(self, interaction: discord.Interaction, nyersanyag: app_commands.Choice[str], mennyiseg: int):
-        if mennyiseg <= 0:
-            return await interaction.response.send_message("❌ Pozitív mennyiséget adj meg!", ephemeral=True)
-
-        res_key = nyersanyag.value
-        meta = RESOURCE_META[res_key]
-        await interaction.response.defer()
-
-        async with get_session() as session:
-            country = await self._get_player_country(session, interaction.user.id)
-            if not country:
-                return await interaction.followup.send("❌ Nincs hozzád rendelt ország.", ephemeral=True)
-
-            gs = await session.scalar(select(GameState).limit(1))
-            rnd = gs.current_round if gs else 1
-
-            quota = await get_or_create_quota(session, country.id, rnd, res_key)
-            max_quota = get_max_market_quota(country)
-            rem_quota = max_quota - float(quota.sold_qty or 0.0)
-            if mennyiseg > rem_quota:
-                return await interaction.followup.send(
-                    f"⚖️ **Világpiaci eladási kvóta túllépve!** Ebben a körben még legfeljebb `{rem_quota:.0f}` / `{max_quota:.0f}` egység {meta['short']} adható el.",
-                    ephemeral=True,
-                )
-
-            breakdown = await get_full_resource_breakdown(session, country.id)
-            exportable = breakdown[res_key]["exportable"]
-            if mennyiseg > exportable:
-                return await interaction.followup.send(
-                    f"❌ Nincs ennyi szabad, exportálható többleted! Elérhető exportkapacitás: `{exportable:.0f}` egység.",
-                    ephemeral=True,
-                )
-
-            item = await get_or_create_market_stock(session, res_key)
-            p_before = calculate_spot_price(res_key, item.stock)
-            p_after = calculate_spot_price(res_key, item.stock + mennyiseg)
-            avg_spot = (p_before + p_after) / 2.0
-            total_revenue = round(mennyiseg * avg_spot * SELL_FREIGHT_MULT, 2)
-            sym = country.currency_symbol or "$"
-
-            country.treasury = (country.treasury or 0.0) + total_revenue
-            item.stock = round(item.stock + mennyiseg, 1)
-            item.last_round_volume += mennyiseg
-            quota.sold_qty = float(quota.sold_qty or 0.0) + mennyiseg
-
-            new_spot = calculate_spot_price(res_key, item.stock)
-            await session.commit()
-
-        await interaction.followup.send(
-            f"💰 **{country.name} ({country.tag})** értékesített **{mennyiseg} egység {meta['name']}** nyersanyagot a világpiacon "
-            f"`{format_currency(total_revenue, sym)}` bevételért (-10% fuvardíj levonva).\n"
-            f"• Új világpiaci spot ár: `{format_currency(new_spot)}/egys.` (piaci készlet: `{item.stock:.0f}`)"
-        )
-
-    # -----------------------------------------------------------------
-    # 5. /trade offer — Kétoldalú, többkörös szállítási szerződés
     # -----------------------------------------------------------------
     @app_commands.command(name="offer", description="Kétoldalú nyersanyag-szállítási szerződés ajánlása másik országnak")
     @app_commands.autocomplete(celorszag=country_autocomplete)
@@ -1129,28 +981,6 @@ class TradeCog(
 
         await interaction.response.send_message(
             f"📜 **{country.name} ({country.tag})** egyoldalúan felmondta a **`#{szerzodes_id}`** számú kereskedelmi szerződést (`-2%` stabilitás)."
-        )
-
-    # -----------------------------------------------------------------
-    # 7. /trade gm_rebalance — GM piaci sokk / kiigazítás
-    # -----------------------------------------------------------------
-    @app_commands.command(name="gm_rebalance", description="[GM] Világpiaci készlet és árszint módosítása (pl. válság vagy konjunktúra)")
-    @app_commands.choices(nyersanyag=RESOURCE_CHOICES)
-    async def gm_rebalance(self, interaction: discord.Interaction, nyersanyag: app_commands.Choice[str], uj_keszlet: float):
-        if not _is_gm(interaction):
-            return await interaction.response.send_message("❌ Ehhez GM vagy admin jogosultság szükséges.", ephemeral=True)
-        if uj_keszlet < 50.0:
-            return await interaction.response.send_message("❌ A világpiaci készlet minimum 50.0 lehet.", ephemeral=True)
-
-        async with get_session() as session:
-            item = await get_or_create_market_stock(session, nyersanyag.value)
-            item.stock = round(uj_keszlet, 1)
-            new_spot = calculate_spot_price(nyersanyag.value, item.stock)
-            await session.commit()
-
-        await interaction.response.send_message(
-            f"🛠️ **[GM]** {nevelo(RESOURCE_META[nyersanyag.value]['short'], True)} **{RESOURCE_META[nyersanyag.value]['name']}** világpiaci készlete `{item.stock:.0f}` egységre módosult (új spot ár: `{format_currency(new_spot)}`).",
-            ephemeral=True,
         )
 
 
