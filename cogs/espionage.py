@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import random
 import discord
 from discord.ext import commands
@@ -11,6 +12,21 @@ from simulation.utils import clamp
 from utils.formatters import format_currency
 from utils.audit import send_audit_log
 
+
+
+def _modosito_nevek(nevek):
+    """Ismétlés és belső előtag nélkül; a régi 'TECH_PACT (ENG)' alakot is olvashatóvá teszi."""
+    import re
+    from cogs.diplomacy import TREATY_CONFIG
+    ki = []
+    for n in nevek:
+        n = re.sub(r"^\[[A-Z_]+\]\s*", "", n or "")
+        m = re.fullmatch(r"([A-Z_]+) \((\w+)\)", n)
+        if m and m.group(1).lower() in TREATY_CONFIG:
+            n = f"{TREATY_CONFIG[m.group(1).lower()]['label'].split(' (')[0]}: {m.group(2)}"
+        if n and n not in ki:
+            ki.append(n)
+    return ki
 
 class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
     """Quality-based intelligence and counter-intelligence commands."""
@@ -88,11 +104,11 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
         await send_audit_log(
             self.bot,
             f"🕵️ Hírszerzés fejlesztés: {country.tag}",
-            f"Ágazat: {branch_label}\nSzint: {current_lvl} -> {new_lvl}\nKöltség: {format_currency(cost, country.currency_symbol)}",
+            f"Ágazat: {branch_label}\nSzint: {current_lvl} → {new_lvl}\nKöltség: {format_currency(cost, country.currency_symbol)}",
             discord.Color.dark_purple(),
         )
         await interaction.followup.send(
-            f"✅ **{country.name}** — {branch_label} fejlesztve: **{current_lvl} -> {new_lvl}/100** "
+            f"✅ **{country.name}** — {branch_label} fejlesztve: **{current_lvl} → {new_lvl}/100** "
             f"(Költség: {format_currency(cost, country.currency_symbol)})."
         )
 
@@ -162,7 +178,7 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
                 fuzz = lambda v: v * random.uniform(0.92, 1.08)
                 est_gdp = fuzz(target.gdp or 0.0)
                 est_treasury = fuzz(target.treasury or 0.0)
-                est_stab = clamp(fuzz(target.stability or 0.5), 0.0, 1.0)
+                est_stab = clamp(fuzz(nz(target.stability, 0.5)), 0.0, 1.0)
                 est_tech = clamp(fuzz(target.technology_level or 3.0), 0.0, 10.0)
 
                 embed = discord.Embed(
@@ -174,24 +190,24 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
                 embed.add_field(name="Becsült kassza", value=format_currency(est_treasury, target.currency_symbol), inline=True)
                 embed.add_field(name="Becsült stabilitás", value=f"{est_stab*100:.0f}%", inline=True)
                 embed.add_field(name="Becsült technológia", value=f"{est_tech:.1f}/10", inline=True)
-                mod_names = ", ".join(active_mods) if active_mods else "Nem észleltünk aktív módosítót."
+                mod_names = ", ".join(_modosito_nevek(active_mods)) or "Nem észleltünk aktív módosítót."
                 embed.add_field(name="Észlelt módosítók", value=mod_names[:1024], inline=False)
 
                 await send_audit_log(
                     self.bot,
-                    f"🕵️ Sikeres kémkedés: {attacker.tag} -> {target.tag}",
+                    f"🕵️ Sikeres kémkedés: {attacker.tag} → {target.tag}",
                     f"Ügynökség: {attacker.name} ({interaction.user.mention})\nEsély: {success_chance*100:.0f}%",
                     discord.Color.dark_purple(),
                 )
                 return await interaction.followup.send(embed=embed, ephemeral=True)
 
             # Caught!
-            attacker.stability = clamp((attacker.stability or 0.5) - 0.03, 0.0, 1.0)
+            attacker.stability = clamp((nz(attacker.stability, 0.5)) - 0.03, 0.0, 1.0)
             await session.commit()
 
         await send_audit_log(
             self.bot,
-            f"🚨 Lebukott kémkedés: {attacker.tag} -> {target.tag}",
+            f"🚨 Lebukott kémkedés: {attacker.tag} → {target.tag}",
             f"Elkövető: {attacker.name} ({interaction.user.mention})\nBüntetés: -3% stabilitás",
             discord.Color.red(),
         )

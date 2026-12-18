@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -21,7 +22,7 @@ async def country_autocomplete(interaction: discord.Interaction, current: str) -
         result = await session.execute(stmt)
         return [app_commands.Choice(name=f"{row.name} ({row.tag})", value=row.tag) for row in result.all()]
 
-class CountryCog(commands.GroupCog, group_name="orszag"):
+class CountryCog(commands.GroupCog, group_name="orszag", description="Országadatok, népesség, összehasonlítás"):
     """Cog for country commands."""
 
     def __init__(self, bot: commands.Bot):
@@ -33,7 +34,7 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
             return await session.scalar(select(Country).where(Country.tag == tag.upper()))
         return await session.scalar(select(Country).where(Country.discord_user_id == user_id))
 
-    @app_commands.command(name="info", description="Show country overview")
+    @app_commands.command(name="info", description="Egy ország fő adatai")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     async def info(self, interaction: discord.Interaction, country_tag: str | None = None):
         """Shows general information about a country."""
@@ -41,27 +42,104 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
         async with get_session() as session:
             country = await self.get_target_country(session, country_tag, interaction.user.id)
             if not country:
-                return await interaction.followup.send("Country not found or you do not own a country.", ephemeral=True)
+                return await interaction.followup.send("❌ Nincs ilyen ország, vagy neked nincs országod.", ephemeral=True)
 
             color = discord.Color.green() if country.gdp_growth_rate >= 0 else discord.Color.red()
             embed = discord.Embed(title=f"🌍 {country.name} ({country.tag})", color=color)
-            embed.add_field(name="Government", value=country.government_type.title())
-            embed.add_field(name="Economy", value=country.economic_system.replace("_", " ").title())
+            from utils.cimkek import GOV_LABELS_HU, ECON_LABELS_HU
+            embed.add_field(name="Államforma", value=GOV_LABELS_HU.get(country.government_type, country.government_type))
+            embed.add_field(name="Gazdaság", value=ECON_LABELS_HU.get(country.economic_system, country.economic_system))
             embed.add_field(name="GDP", value=format_currency(country.gdp, country.currency_symbol))
-            embed.add_field(name="Population", value=format_population(country.total_population))
-            embed.add_field(name="Stability", value=create_progress_bar(country.stability, 1.0) + f" {country.stability*100:.0f}%")
-            embed.add_field(name="Corruption", value=create_progress_bar(country.corruption, 1.0) + f" {country.corruption*100:.0f}%")
-            embed.add_field(name="Tech Level", value=f"{country.technology_level:.1f}/10")
-            embed.add_field(name="Infrastructure", value=f"{country.infrastructure_level:.1f}/10")
-            embed.add_field(name="Literacy", value=f"{country.literacy_rate*100:.1f}%")
-            embed.add_field(name="Urbanization", value=f"{country.urbanization_rate*100:.1f}%")
-            embed.add_field(name="Treasury", value=format_currency(country.treasury, country.currency_symbol))
-            embed.add_field(name="National Debt", value=format_currency(country.national_debt, country.currency_symbol))
+            embed.add_field(name="Népesség", value=format_population(country.total_population))
+            embed.add_field(name="Stabilitás", value=create_progress_bar(country.stability, 1.0) + f" {country.stability*100:.0f}%")
+            embed.add_field(name="Korrupció", value=create_progress_bar(country.corruption, 1.0) + f" {country.corruption*100:.0f}%")
+            embed.add_field(name="Technológia", value=f"{country.technology_level:.1f}/10")
+            embed.add_field(name="Infrastruktúra", value=f"{country.infrastructure_level:.1f}/10")
+            embed.add_field(name="Írástudás", value=f"{country.literacy_rate*100:.1f}%")
+            embed.add_field(name="Városiasodás", value=f"{country.urbanization_rate*100:.1f}%")
+            embed.add_field(name="Kincstár", value=format_currency(country.treasury, country.currency_symbol))
+            embed.add_field(name="Államadósság", value=format_currency(country.national_debt, country.currency_symbol))
+            from utils.arculat import arculat, diszit
+            fajlok = diszit(embed, await arculat(session, country))
 
-            await interaction.followup.send(embed=embed)
+            await interaction.followup.send(embed=embed, files=fajlok)
+
+    async def _arculat_cel(self, session, interaction: discord.Interaction, orszag: str | None):
+        """A módosítandó ország: GM bármelyiket, játékos csak a sajátját."""
+        from utils.permissions import is_gm, is_admin
+        gm = is_gm(interaction) or is_admin(interaction)
+        if orszag and gm:
+            return await session.scalar(select(Country).where(Country.tag == orszag.upper()))
+        if orszag and not gm:
+            sajat = await session.scalar(select(Country).where(Country.discord_user_id == interaction.user.id))
+            return sajat if sajat and sajat.tag == orszag.upper() else None
+        return await session.scalar(select(Country).where(Country.discord_user_id == interaction.user.id))
+
+    @app_commands.command(name="vezeto", description="Az országod vezetőjének neve, címe és portréja")
+    @app_commands.describe(nev="A vezető neve", cim="Pl. Elnök, Miniszterelnök, Király",
+                           portre="Arckép (PNG vagy JPG)", orszag="Csak játékvezetőnek: melyik ország")
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    async def vezeto(self, interaction: discord.Interaction, nev: str | None = None, cim: str | None = None,
+                     portre: discord.Attachment | None = None, orszag: str | None = None):
+        await interaction.response.defer(ephemeral=True)
+        from database.models import OrszagArculat
+        from utils.arculat import arculat, diszit, kep_mentese
+        async with get_session() as session:
+            country = await self._arculat_cel(session, interaction, orszag)
+            if not country:
+                return await interaction.followup.send("❌ Nincs országod, vagy ezt az országot csak a játékvezető módosíthatja.", ephemeral=True)
+            sor = await session.get(OrszagArculat, country.id) or OrszagArculat(country_id=country.id)
+            session.add(sor)
+            if nev:
+                sor.vezeto_nev = nev.strip()[:80]
+                if not portre:
+                    sor.portre = None
+            if cim:
+                sor.vezeto_cim = cim.strip()[:60]
+            if portre:
+                try:
+                    sor.portre = await kep_mentese(portre, country.tag, "portre")
+                except ValueError as exc:
+                    return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            if nev or portre:
+                country.leader_image = None  # a weben megadott kép a régi vezetőé
+            await session.flush()
+            a = await arculat(session, country)
+            embed = discord.Embed(title=f"{country.name} vezetője", description=f"**{a['cim']}** {a['nev']}".strip(),
+                                  color=discord.Color.dark_gold())
+            fajlok = diszit(embed, a, vezeto=False)
+            if a.get("portre"):
+                from utils.arculat import KEPEK
+                import os
+                fajlok.append(discord.File(os.path.join(KEPEK, a["portre"]), filename="nagy_portre.jpg"))
+                embed.set_image(url="attachment://nagy_portre.jpg")
+            await interaction.followup.send(embed=embed, files=fajlok, ephemeral=True)
+
+    @app_commands.command(name="zaszlo", description="Új zászló az országodnak (pl. államforma-váltás után)")
+    @app_commands.describe(kep="A zászló képe (PNG vagy JPG)", orszag="Csak játékvezetőnek: melyik ország")
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    async def zaszlo(self, interaction: discord.Interaction, kep: discord.Attachment, orszag: str | None = None):
+        await interaction.response.defer(ephemeral=True)
+        from database.models import OrszagArculat
+        from utils.arculat import arculat, diszit, kep_mentese
+        async with get_session() as session:
+            country = await self._arculat_cel(session, interaction, orszag)
+            if not country:
+                return await interaction.followup.send("❌ Nincs országod, vagy ezt az országot csak a játékvezető módosíthatja.", ephemeral=True)
+            try:
+                rel = await kep_mentese(kep, country.tag, "zaszlo")
+            except ValueError as exc:
+                return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            sor = await session.get(OrszagArculat, country.id) or OrszagArculat(country_id=country.id)
+            sor.zaszlo = rel
+            session.add(sor)
+            await session.flush()
+            embed = discord.Embed(title=f"{country.name} új zászlaja", color=discord.Color.dark_gold())
+            fajlok = diszit(embed, await arculat(session, country), vezeto=False)
+            await interaction.followup.send(embed=embed, files=fajlok, ephemeral=True)
 
 
-    @app_commands.command(name="demographics", description="Population view")
+    @app_commands.command(name="demographics", description="Népesség, városiasodás, írástudás")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     async def demographics(self, interaction: discord.Interaction, country_tag: str | None = None):
         """Shows demographic view."""
@@ -69,16 +147,16 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
         async with get_session() as session:
             country = await self.get_target_country(session, country_tag, interaction.user.id)
             if not country:
-                return await interaction.followup.send("Country not found.", ephemeral=True)
+                return await interaction.followup.send("❌ Nincs ilyen ország.", ephemeral=True)
 
-            embed = discord.Embed(title=f"👥 Demographics: {country.name}", color=discord.Color.green())
-            embed.add_field(name="Total Population", value=format_population(country.total_population))
-            embed.add_field(name="Urbanization", value=f"{country.urbanization_rate*100:.1f}%")
-            embed.add_field(name="Literacy Rate", value=f"{country.literacy_rate*100:.1f}%")
+            embed = discord.Embed(title=f"👥 Népesség: {country.name}", color=discord.Color.green())
+            embed.add_field(name="Népesség", value=format_population(country.total_population))
+            embed.add_field(name="Városiasodás", value=f"{country.urbanization_rate*100:.1f}%")
+            embed.add_field(name="Írástudás", value=f"{country.literacy_rate*100:.1f}%")
 
             await interaction.followup.send(embed=embed)
 
-    @app_commands.command(name="modifiers", description="Active modifiers")
+    @app_commands.command(name="modifiers", description="Az országra ható módosítók")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     async def modifiers(self, interaction: discord.Interaction, country_tag: str | None = None):
         """Lists active modifiers for a country."""
@@ -91,25 +169,25 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
 
             country = await session.scalar(stmt)
             if not country:
-                return await interaction.followup.send("Country not found.", ephemeral=True)
+                return await interaction.followup.send("❌ Nincs ilyen ország.", ephemeral=True)
 
-            embed = discord.Embed(title=f"⚙️ Modifiers: {country.name}", color=discord.Color.purple())
+            embed = discord.Embed(title=f"⚙️ Módosítók: {country.name}", color=discord.Color.purple())
             active_mods = [m for m in country.modifiers if m.is_active]
             if active_mods:
                 for mod in active_mods:
-                    rounds_left = mod.expires_round if mod.expires_round else "Permanent"
+                    rounds_left = mod.expires_round if mod.expires_round else "állandó"
                     embed.add_field(
                         name=f"{mod.name} ({mod.modifier_type})",
-                        value=f"Value: `{mod.value:+.3f}`\nExpires: {rounds_left}\n{mod.description or ''}",
+                        value=f"Érték: `{mod.value:+.3f}`\nLejár: {rounds_left}{'. kör' if mod.expires_round else ''}\n{mod.description or ''}",
                         inline=False
                     )
             else:
-                embed.description = "No active modifiers."
+                embed.description = "Nincs érvényes módosító."
 
             await interaction.followup.send(embed=embed)
 
 
-    @app_commands.command(name="compare", description="Compare two countries side by side")
+    @app_commands.command(name="compare", description="Két ország egymás mellett")
     @app_commands.autocomplete(tag1=country_autocomplete, tag2=country_autocomplete)
     async def compare(self, interaction: discord.Interaction, tag1: str, tag2: str):
         """Compares two countries."""
@@ -119,18 +197,18 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
             c2 = await session.scalar(select(Country).where(Country.tag == tag2.upper()))
 
             if not c1 or not c2:
-                return await interaction.followup.send("One or both countries not found.", ephemeral=True)
+                return await interaction.followup.send("❌ Legalább az egyik ország nem létezik.", ephemeral=True)
 
-            embed = discord.Embed(title=f"⚔️ {c1.name} vs {c2.name}", color=discord.Color.blurple())
+            embed = discord.Embed(title=f"⚖️ {c1.name} és {c2.name}", color=discord.Color.blurple())
             embed.add_field(name="GDP", value=f"{format_currency(c1.gdp, c1.currency_symbol)}\nvs\n{format_currency(c2.gdp, c2.currency_symbol)}")
-            embed.add_field(name="Population", value=f"{format_population(c1.total_population)}\nvs\n{format_population(c2.total_population)}")
-            embed.add_field(name="Tech Level", value=f"{c1.technology_level:.1f}\nvs\n{c2.technology_level:.1f}")
-            embed.add_field(name="Stability", value=f"{c1.stability*100:.0f}%\nvs\n{c2.stability*100:.0f}%")
-            embed.add_field(name="GDP Growth", value=f"{format_percentage(c1.gdp_growth_rate)}\nvs\n{format_percentage(c2.gdp_growth_rate)}")
+            embed.add_field(name="Népesség", value=f"{format_population(c1.total_population)}\nvs\n{format_population(c2.total_population)}")
+            embed.add_field(name="Technológia", value=f"{c1.technology_level:.1f}\nvs\n{c2.technology_level:.1f}")
+            embed.add_field(name="Stabilitás", value=f"{c1.stability*100:.0f}%\nvs\n{c2.stability*100:.0f}%")
+            embed.add_field(name="GDP-növekedés", value=f"{format_percentage(c1.gdp_growth_rate)}\nvs\n{format_percentage(c2.gdp_growth_rate)}")
 
             await interaction.followup.send(embed=embed)
 
-    @app_commands.command(name="state_demographics", description="State level demographics")
+    @app_commands.command(name="state_demographics", description="Egy régió népessége nemzetiségek szerint")
     async def state_demographics(self, interaction: discord.Interaction, state_name: str):
         """Shows demographic breakdown for a state."""
         await interaction.response.defer()
@@ -139,12 +217,12 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
                 select(State).options(selectinload(State.demographic_groups)).where(State.name.ilike(f"%{state_name}%"))
             )
             if not state:
-                return await interaction.followup.send("State not found.", ephemeral=True)
+                return await interaction.followup.send("❌ Nincs ilyen régió.", ephemeral=True)
 
-            embed = discord.Embed(title=f"👥 Demographics: {state.name}", color=discord.Color.teal())
-            embed.add_field(name="Total Population", value=format_population(state.current_population), inline=True)
-            embed.add_field(name="Urbanization", value=f"{state.urbanization*100:.1f}%", inline=True)
-            embed.add_field(name="Development", value=f"{state.development_level:.1f}", inline=True)
+            embed = discord.Embed(title=f"👥 {state.name} népessége", color=discord.Color.teal())
+            embed.add_field(name="Népesség", value=format_population(state.current_population), inline=True)
+            embed.add_field(name="Városiasodás", value=f"{state.urbanization*100:.1f}%", inline=True)
+            embed.add_field(name="Fejlettség", value=f"{state.development_level:.1f}", inline=True)
 
             if state.demographic_groups:
                 lines = []
@@ -152,11 +230,11 @@ class CountryCog(commands.GroupCog, group_name="orszag"):
                     group_pop = d.age_0_14 + d.age_15_24 + d.age_25_54 + d.age_55_64 + d.age_65_plus
                     lines.append(
                         f"**{d.ethnicity}** ({d.religion} / {d.language}): {format_population(group_pop)} "
-                        f"| Birth: {d.birth_rate*100:.2f}% | Death: {d.death_rate*100:.2f}%"
+                        f"| születés {d.birth_rate*100:.1f}%, halálozás {d.death_rate*100:.1f}%"
                     )
-                embed.add_field(name="Demographic Groups", value="\n".join(lines), inline=False)
+                embed.add_field(name="Népcsoportok", value="\n".join(lines), inline=False)
             else:
-                embed.add_field(name="Demographic Groups", value="No detailed data available.", inline=False)
+                embed.add_field(name="Népcsoportok", value="Nincs részletes adat.", inline=False)
 
             await interaction.followup.send(embed=embed)
 
@@ -166,13 +244,13 @@ class RankingCog(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="ranglista", description="Show top 10 rankings by category")
+    @app_commands.command(name="ranglista", description="Az első tíz ország egy szempont szerint")
     @app_commands.choices(category=[
         app_commands.Choice(name="GDP", value="gdp"),
-        app_commands.Choice(name="Population", value="total_population"),
-        app_commands.Choice(name="Technology", value="technology_level"),
-        app_commands.Choice(name="Stability", value="stability"),
-        app_commands.Choice(name="GDP Growth", value="gdp_growth_rate"),
+        app_commands.Choice(name="Népesség", value="total_population"),
+        app_commands.Choice(name="Technológia", value="technology_level"),
+        app_commands.Choice(name="Stabilitás", value="stability"),
+        app_commands.Choice(name="GDP-növekedés", value="gdp_growth_rate"),
     ])
     async def rankings(self, interaction: discord.Interaction, category: str):
         """Shows top 10 list based on category."""
@@ -184,14 +262,14 @@ class RankingCog(commands.Cog):
             countries = result.scalars().all()
 
             label_map = {
-                "gdp": "GDP", "total_population": "Population",
-                "technology_level": "Technology", "stability": "Stability",
-                "gdp_growth_rate": "GDP Growth"
+                "gdp": "GDP", "total_population": "népesség",
+                "technology_level": "technológia", "stability": "stabilitás",
+                "gdp_growth_rate": "GDP-növekedés"
             }
-            embed = discord.Embed(title=f"🏆 Top 10 by {label_map.get(category, category)}", color=discord.Color.dark_gold())
+            embed = discord.Embed(title=f"🏆 Az első tíz: {label_map.get(category, category)}", color=discord.Color.dark_gold())
 
             if not countries:
-                embed.description = "No active countries found."
+                embed.description = "Nincs aktív ország."
             else:
                 lines = []
                 for i, c in enumerate(countries, 1):
@@ -209,7 +287,7 @@ class RankingCog(commands.Cog):
 
             await interaction.followup.send(embed=embed)
 
-    @app_commands.command(name="world_overview", description="Global economic and demographic overview")
+    @app_commands.command(name="world_overview", description="A világ összesített GDP-je és népessége")
     async def world_overview(self, interaction: discord.Interaction):
         """Shows global world GDP and population overview."""
         await interaction.response.defer()
@@ -221,14 +299,14 @@ class RankingCog(commands.Cog):
             top_gdp = sorted(countries, key=lambda c: c.gdp or 0.0, reverse=True)[:5]
             top_pop = sorted(countries, key=lambda c: c.total_population or 0, reverse=True)[:5]
 
-            embed = discord.Embed(title="🌐 World Overview", color=discord.Color.gold())
-            embed.add_field(name="Total World GDP", value=format_currency(total_gdp, "$"), inline=True)
-            embed.add_field(name="World Population", value=format_population(total_pop), inline=True)
+            embed = discord.Embed(title="🌐 A világ helyzete", color=discord.Color.gold())
+            embed.add_field(name="Világ GDP", value=format_currency(total_gdp, "$"), inline=True)
+            embed.add_field(name="Világnépesség", value=format_population(total_pop), inline=True)
 
             gdp_list = "\n".join([f"{i+1}. {c.name}: {format_currency(c.gdp, c.currency_symbol)}" for i, c in enumerate(top_gdp)])
             pop_list = "\n".join([f"{i+1}. {c.name}: {format_population(c.total_population)}" for i, c in enumerate(top_pop)])
-            embed.add_field(name="Top 5 by GDP", value=gdp_list or "No data.", inline=False)
-            embed.add_field(name="Top 5 by Population", value=pop_list or "No data.", inline=False)
+            embed.add_field(name="Legnagyobb gazdaságok", value=gdp_list or "Nincs adat.", inline=False)
+            embed.add_field(name="Legnépesebb országok", value=pop_list or "Nincs adat.", inline=False)
 
             await interaction.followup.send(embed=embed)
     @app_commands.command(name="ellenallas", description="[Ellenállás] Szabotázs vagy felszabadító felkelés indítása a megszálló ellen")
@@ -272,7 +350,7 @@ class RankingCog(commands.Cog):
                     return await interaction.followup.send("❌ Legalább `15` ellenállási erő és `$10,000` szükséges.", ephemeral=True)
                 country.resistance_strength = clamp(res_str - 15.0, 0.0, 100.0)
                 country.treasury -= 10_000
-                occupier.stability = clamp((occupier.stability or 0.5) - 0.025, 0.0, 0.95)
+                occupier.stability = clamp((nz(occupier.stability, 0.5)) - 0.025, 0.0, 0.95)
                 msg = (
                     f"💥 Sikeres szabotázs **{occupier.name}** hátországában! "
                     f"A megszálló stabilitása `-2.5%`-kal csökkent (maradék erő: `{country.resistance_strength:.0f}/100`)."
@@ -297,7 +375,7 @@ class RankingCog(commands.Cog):
                 country.status = "active"
                 country.occupier_country_id = None
                 msg = (
-                    f"🚩 **FELSZABADÍTÓ FELKELÉS GYŐZÖTT!** **{country.name}** partizánjai felszabadították "
+                    f"🚩 Győzött a felkelés: **{country.name}** partizánjai felszabadították "
                     f"**{info['state_name']}** régiót és visszaállították az államiságot!"
                 )
 

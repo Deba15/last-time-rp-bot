@@ -59,7 +59,7 @@ DATA = {
     "TMB": (None, "Alekszandr Antonov", "Felkelővezér", MIL, None, None, None),
     "UNG": (None, "Roman von Ungern-Sternberg", "Altábornagy", MIL, "monarchism", None, None),
     "TUR": ("Oszmán Birodalom", "VI. Mehmed", "Szultán", EMP, "monarchism", "sunni", None),
-    "USA": ("Amerikai Egyesült Államok", "Warren G. Harding", "Elnök", PRE, "conservatism", "none", "Republikánus Párt"),
+    "USA": ("Amerikai Egyesült Államok", "Warren G. Harding", "Elnök", PRE, "liberalism", "none", "Republikánus Párt"),
     "CAN": ("Kanadai Domínium", "Arthur Meighen", "Miniszterelnök", DOM, "conservatism", "none", "Konzervatív Párt"),
     "AST": ("Ausztrál Államszövetség", "Billy Hughes", "Miniszterelnök", DOM, "nationalism", "none", "Nacionalista Párt"),
     "NZL": ("Új-Zélandi Domínium", "William Massey", "Miniszterelnök", DOM, "conservatism", "none", "Reformpárt"),
@@ -127,6 +127,9 @@ def update_db(path):
         if f not in cols:
             db.execute(f"alter table countries add column {f} varchar")
     has_party = db.execute("select 1 from sqlite_master where type='table' and name='political_profiles'").fetchone()
+    # ahol már vannak pártok (tools/politika_1921.py), ott a kormánypárt onnan jön
+    partos = {r[0] for r in db.execute("select distinct country_id from political_parties")} if db.execute(
+        "select 1 from sqlite_master where type='table' and name='political_parties'").fetchone() else set()
     filled = 0
     for tag, (*values, party) in DATA.items():
         row = db.execute("select id, discord_user_id from countries where tag=?", (tag,)).fetchone()
@@ -139,7 +142,7 @@ def update_db(path):
                 filled += db.execute(
                     f"update countries set {field}=? where id=? and ({field} is null or {field}='')", (value, cid)
                 ).rowcount
-        if party and has_party and player is None:
+        if party and has_party and player is None and cid not in partos:
             # a "Nemzeti Kormány" a bot alapértéke, az felülírható
             filled += db.execute(
                 "update political_profiles set ruling_party=? where country_id=? and coalesce(ruling_party,'') in ('','Nemzeti Kormány')",

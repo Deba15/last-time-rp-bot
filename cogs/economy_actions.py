@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -8,6 +9,7 @@ from database.engine import engine, get_session
 from database.models import Base, Country, Sector, GameState, RoundLog, Modifier
 from utils.formatters import format_currency, create_progress_bar, format_percentage
 from utils.permissions import gm_only
+from utils.cimkek import ECON_LABELS_HU
 from simulation.utils import clamp
 from simulation.economy import (
     get_or_create_economic_policy,
@@ -238,7 +240,7 @@ class EconomyActionsCog(
             if not country:
                 return await interaction.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
 
-            old_rate = (country.tax_rate or 0.25) * 100.0
+            old_rate = (nz(country.tax_rate, 0.25)) * 100.0
             country.tax_rate = kulcs_szazalek / 100.0
 
             opt = get_optimal_tax_rate(country.economic_system or "hybrid") * 100.0
@@ -251,7 +253,7 @@ class EconomyActionsCog(
                     round_number=rnd,
                     country_id=country.id,
                     event_type="TAX_CHANGE",
-                    description=f"Adókulcs módosítva: {old_rate:.1f}% -> {kulcs_szazalek:.1f}%",
+                    description=f"Adókulcs módosítva: {old_rate:.1f}% → {kulcs_szazalek:.1f}%",
                 )
             )
             await session.commit()
@@ -452,7 +454,7 @@ class EconomyActionsCog(
                     round_number=rnd,
                     country_id=country.id,
                     event_type="INVESTMENT",
-                    description=f"Állami beruházás ({celpont.name}): {format_currency(osszeg, country.currency_symbol)}",
+                    description=f"Állami beruházás ({celpont.name.split(' (')[0]}): {format_currency(osszeg, country.currency_symbol)}",
                 )
             )
             await session.commit()
@@ -461,11 +463,11 @@ class EconomyActionsCog(
             embed = discord.Embed(
                 title=f"🏗️ Állami beruházás teljesítve — {country.name} ({country.tag})",
                 description=(
-                    f"• **Célterület:** {celpont.name}\n"
+                    f"• **Célterület:** {celpont.name.split(' (')[0]}\n"
                     f"• **Befektetett (effektív):** `{format_currency(osszeg, country.currency_symbol)}`{overdrive_note}\n"
                     f"• **Eredmény:** {result_txt}\n"
                     f"• **Maradék kincstár:** `{format_currency(country.treasury, country.currency_symbol)}`\n"
-                    f"• **Maradék Építési Kapacitás (Kör #{rnd}):** `{format_currency(new_rem, country.currency_symbol)}`"
+                    f"• **Ebben a körben még beruházható ({rnd}. kör):** `{format_currency(new_rem, country.currency_symbol)}`"
                 ),
                 color=discord.Color.green(),
             )
@@ -505,7 +507,7 @@ class EconomyActionsCog(
                     )
                 country.treasury = treasury - actual
                 country.national_debt = max(0.0, debt - actual)
-                country.stability = clamp((country.stability or 0.5) + 0.005, 0.0, 0.95)
+                country.stability = clamp((nz(country.stability, 0.5)) + 0.005, 0.0, 0.95)
                 msg = (
                     f"💳 **{country.name} ({country.tag})** törlesztett **`{format_currency(actual, country.currency_symbol)}`** államadósságot!\n"
                     f"• **Új államadósság:** `{format_currency(country.national_debt, country.currency_symbol)}` | "
@@ -522,7 +524,7 @@ class EconomyActionsCog(
                 country.national_debt = debt + osszeg
                 country.treasury = treasury + osszeg
                 stab_hit = min(0.03, (osszeg / gdp) * 0.08)
-                country.stability = clamp((country.stability or 0.5) - stab_hit, 0.0, 0.95)
+                country.stability = clamp((nz(country.stability, 0.5)) - stab_hit, 0.0, 0.95)
                 msg = (
                     f"🏦 **{country.name} ({country.tag})** **`{format_currency(osszeg, country.currency_symbol)}`** értékben államkötvényt bocsátott ki!\n"
                     f"• **Új államadósság:** `{format_currency(country.national_debt, country.currency_symbol)}` *(Kamat: 3%/kör)*\n"
@@ -564,7 +566,7 @@ class EconomyActionsCog(
 
             country.treasury = treasury_val - cost
             country.economic_system = uj_rendszer.value
-            country.stability = clamp((country.stability or 0.5) - 0.04, 0.0, 0.95)
+            country.stability = clamp((nz(country.stability, 0.5)) - 0.04, 0.0, 0.95)
 
             gs = await session.scalar(select(GameState).limit(1))
             rnd = gs.current_round if gs else 1
@@ -573,13 +575,13 @@ class EconomyActionsCog(
                     round_number=rnd,
                     country_id=country.id,
                     event_type="ECONOMIC_REFORM",
-                    description=f"Gazdasági rendszer átállítva: {uj_rendszer.value}",
+                    description=f"Gazdasági rendszer átállítva: {uj_rendszer.name.split(' (')[0]}",
                 )
             )
             await session.commit()
 
             await interaction.response.send_message(
-                f"⚙️ **GAZDASÁGI REFORM!** **{country.name} ({country.tag})** áttért a **{uj_rendszer.name}** rendszerre!\n"
+                f"⚙️ **{country.name} ({country.tag})** gazdasági rendszert váltott: mostantól **{uj_rendszer.name.split(' (')[0]}**.\n"
                 f"• Átállási költség: `{format_currency(cost, country.currency_symbol)}` | Átmeneti stabilitáscsökkenés: `-4.0%`"
             )
 
@@ -614,7 +616,7 @@ class EconomyActionsCog(
                 embed.add_field(
                     name=f"🏛️ Saját gazdasági kitettség — {country.name} ({country.tag})",
                     value=(
-                        f"• **Rendszerszintű kitettség:** `{exp['exposure_mult']:.2f}x` ({country.economic_system})\n"
+                        f"• **Rendszerszintű kitettség:** `{exp['exposure_mult']:.2f}x` ({ECON_LABELS_HU.get(country.economic_system, country.economic_system)})\n"
                         f"• **Világpiaci GDP-hatás:** `{exp['growth_delta'] * 100:+.2f}%` / kör | "
                         f"**Kereskedelmi szorzó:** `{exp['trade_mult']:.2f}x`\n"
                         f"• **Valutaállapot:** {tier_label}\n"
@@ -668,7 +670,7 @@ class EconomyActionsCog(
                 _, tier_label = get_inflation_tier(res["new_inflation"])
                 await session.commit()
                 return await interaction.response.send_message(
-                    f"🖨️ **PÉNZNYOMTATÁS!** **{country.name} ({country.tag})** **`{format_currency(amount, country.currency_symbol)}`** "
+                    f"🖨️ Pénznyomtatás: **{country.name} ({country.tag})** **`{format_currency(amount, country.currency_symbol)}`** "
                     f"fedezetlen bankjegyet bocsátott ki!\n"
                     f"• **Infláció:** `{res['old_inflation'] * 100:.1f}%` → **`{res['new_inflation'] * 100:.1f}%`** ({tier_label})\n"
                     f"• **Aranyfedezet:** `{res['gold_reserve'] * 100:.0f}%` | **Új kincstár:** `{format_currency(country.treasury, country.currency_symbol)}`"
@@ -680,7 +682,7 @@ class EconomyActionsCog(
                 old_inf = mon.inflation_rate
                 mon.inflation_rate = round(max(0.015, old_inf - 0.045), 4)
                 mon.gold_reserve_ratio = round(clamp(mon.gold_reserve_ratio + 0.02, 0.02, 0.90), 3)
-                country.stability = clamp((country.stability or 0.5) - 0.015, 0.0, 0.95)
+                country.stability = clamp((nz(country.stability, 0.5)) - 0.015, 0.0, 0.95)
                 await session.commit()
                 return await interaction.response.send_message(
                     f"📉 **Jegybanki kamatemelés!** **{country.name} ({country.tag})** szigorította a pénzpolitikát.\n"
@@ -873,9 +875,9 @@ class EconomyActionsCog(
             rnd = gs.current_round if gs else 1
 
             country.treasury = treasury - cost
-            country.stability = clamp((country.stability or 0.5) + stab_gain, 0.0, 0.95)
+            country.stability = clamp((nz(country.stability, 0.5)) + stab_gain, 0.0, 0.95)
             if corr_delta != 0.0:
-                country.corruption = clamp((country.corruption or 0.3) + corr_delta, 0.0, 1.0)
+                country.corruption = clamp((nz(country.corruption, 0.3)) + corr_delta, 0.0, 1.0)
 
             session.add(
                 Modifier(
@@ -969,13 +971,13 @@ class EconomyActionsCog(
                     round_number=rnd,
                     country_id=country.id,
                     event_type="GOLD_RESERVE",
-                    description=f"Aranytartalék-bővítés ({format_currency(osszeg, country.currency_symbol)}): fedezet {old_gold*100:.1f}% -> {mon.gold_reserve_ratio*100:.1f}%",
+                    description=f"Aranytartalék-bővítés ({format_currency(osszeg, country.currency_symbol)}): fedezet {old_gold*100:.1f}% → {mon.gold_reserve_ratio*100:.1f}%",
                 )
             )
             await session.commit()
 
             await interaction.response.send_message(
-                f"🪙 **ARANYTARTALÉK BŐVÍTVE — {country.name} ({country.tag})**\n"
+                f"🪙 **Bővült az aranytartalék: {country.name} ({country.tag})**\n"
                 f"• **Befektetett összeg:** `{format_currency(osszeg, country.currency_symbol)}` *(ÉK-t nem fogyaszt)*\n"
                 f"• **Aranyfedezet:** `{old_gold * 100:.1f}%` → **`{mon.gold_reserve_ratio * 100:.1f}%`**\n"
                 f"• **Infláció:** `{old_inf * 100:.2f}%` → **`{mon.inflation_rate * 100:.2f}%`**"
@@ -1041,13 +1043,13 @@ class EconomyActionsCog(
             rnd = gs.current_round if gs else 1
 
             sender.treasury = treasury - osszeg
-            risk_hit = (target.stability or 0.5) < 0.35
+            risk_hit = (nz(target.stability, 0.5)) < 0.35
 
             if tipus.value == "aid":
                 delivered = round(osszeg * 0.85, 2)
                 target.treasury = float(target.treasury or 0.0) + delivered
                 if not risk_hit:
-                    target.stability = clamp((target.stability or 0.5) + 0.015, 0.0, 0.95)
+                    target.stability = clamp((nz(target.stability, 0.5)) + 0.015, 0.0, 0.95)
                 target_note = f"{target.name} megkapta: `{format_currency(delivered, target.currency_symbol)}` (85%)"
             else:
                 target_note = f"100% elköltve {target.name} politikai szférájában"
@@ -1086,7 +1088,7 @@ class EconomyActionsCog(
                     round_number=rnd,
                     country_id=sender.id,
                     event_type="FOREIGN_AID",
-                    description=f"Külföldi művelet ({tipus.value}) -> {target.tag}: {format_currency(osszeg, sender.currency_symbol)}",
+                    description=f"Külföldi művelet ({tipus.value}) → {target.tag}: {format_currency(osszeg, sender.currency_symbol)}",
                 ),
                 RoundLog(
                     round_number=rnd,
@@ -1099,7 +1101,7 @@ class EconomyActionsCog(
 
             risk_txt = " ⚠️ *(Instabil célország miatt felezett hozam!)*" if risk_hit else ""
             await interaction.response.send_message(
-                f"🌐 **KÜLFÖLDI TŐKEEXPORT — {sender.name} ({sender.tag}) → {target.name} ({target.tag})**\n"
+                f"🌐 **Tőkeexport: {sender.name} ({sender.tag}) → {target.name} ({target.tag})**\n"
                 f"• **Típus:** {tipus.name} | **Költött összeg:** `{format_currency(osszeg, sender.currency_symbol)}`\n"
                 f"• **Hatás:** {target_note}\n"
                 f"• **Saját jutalom:** `TRADE {trade_gain:+.2%}` (4 kör){pp_note}{risk_txt}"
@@ -1107,4 +1109,4 @@ class EconomyActionsCog(
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(EconomyActionsCog(bot))
+    await bot.add_cog(EconomyActionsCog(bot))

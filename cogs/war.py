@@ -1,5 +1,6 @@
 import datetime
 import math
+import os
 import random
 import asyncio
 from typing import Dict, Any, Optional, List
@@ -26,7 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.engine import engine, get_session
 from database.models import Base, Country, State, Province, GameState, RoundLog
 from simulation.utils import clamp
+from simulation.kina_nev import PEKING_STATE, pekingi_nev_frissites
 from utils.permissions import gm_only
+from utils.cimkek import BEKE_FELTETELEK
+from utils.formatters import format_currency
 from cogs.country import country_autocomplete
 from cogs.military import (
     MilitaryProfile,
@@ -93,6 +97,11 @@ class StateOccupation(Base):
     key_battle_tactic = Column(String, default="standard")
     attacker_rp_notes = Column(Text, default="")
     defender_rp_notes = Column(Text, default="")
+
+
+# Új háborúk alap ütemideje percben (a GM háborúnként átállíthatja: /war set_tempo).
+# A tesztjáték 0-ra állítja, hogy egy körben több támadás is lefusson.
+WAR_MIN_TURN_MINUTES = int(os.getenv("WAR_MIN_TURN_MINUTES", "60"))
 
 
 # =====================================================================
@@ -287,13 +296,13 @@ async def transfer_state_ownership(
             country_id=new_owner.id,
             event_type="TERRITORY_CHANGE",
             description=(
-                f"{state.name}: {old_tag} -> {new_owner.tag} ({reason}, "
-                f"+{state_pop:,} lakos, +${transferred_gdp * 0.90:,.0f} GDP)"
+                f"{state.name}: {old_tag} → {new_owner.tag} ({reason}, "
+                f"+{state_pop:,} lakos, +{format_currency(transferred_gdp * 0.90)} GDP)"
             ),
         )
     )
 
-    return {
+    eredmeny = {
         "state_name": state.name,
         "old_owner_id": old_owner.id if old_owner else None,
         "old_owner_name": old_owner.name if old_owner else "Gazdátlan",
@@ -311,6 +320,9 @@ async def transfer_state_ownership(
         "rubber": float(res_row[5] or 0.0),
         "coastal": int(res_row[6] or 0),
     }
+    if state.hoi4_state_id == PEKING_STATE:
+        await pekingi_nev_frissites(session)
+    return eredmeny
 
 
 async def get_state_battle_environment(session: AsyncSession, state_id: int) -> Dict[str, Any]:
@@ -406,8 +418,11 @@ async def _evaluate_battle_metrics(
 ) -> Dict[str, Any]:
     """Kiszámítja két fél harci erőviszonyait a legújabb military.py és research.py alapján."""
     tactic_cfg = TACTIC_CONFIG.get(tactic_key, TACTIC_CONFIG["standard"])
-    att_sum = await calculate_military_summary(session, actor)
-    def_sum = await calculate_military_summary(session, defender)
+    from simulation import hadseregcsoport as hcs
+    att_front = await hcs.front(session, actor, war.id, vedekezik=False)
+    def_front = await hcs.front(session, defender, war.id, vedekezik=True)
+    att_sum = await calculate_military_summary(session, actor, att_front["kivalasztas"] if att_front else None)
+    def_sum = await calculate_military_summary(session, defender, def_front["kivalasztas"] if def_front else None)
     att_prof: MilitaryProfile = att_sum["profile"]
     def_prof: MilitaryProfile = def_sum["profile"]
 
@@ -506,13 +521,80 @@ async def _evaluate_battle_metrics(
         "plan_obj": wp,
         "plan_txt": plan_txt,
         "tactic_cfg": tactic_cfg,
+        "att_front": att_front,
+        "def_front": def_front,
     }
 
 
+_SZOMSZED = None
+
+
+def szomszedok() -> dict:
+    """HOI4 state ID -> szárazföldi szomszédok halmaza (data/map/geo.json); üres, ha nincs meg a fájl."""
+    global _SZOMSZED
+    if _SZOMSZED is None:
+        try:
+            import json as _json
+            with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "map", "geo.json"),
+                      encoding="utf-8") as f:
+                _SZOMSZED = {int(k): set(v[6]) for k, v in _json.load(f)["states"].items()}
+        except (OSError, ValueError, KeyError, IndexError):
+            _SZOMSZED = {}
+    return _SZOMSZED
+
+
+async def _hataros_regio(session: AsyncSession, state: "State", sajat_ids: set) -> bool:
+    """Igaz, ha a régió szárazföldön határos a támadó oldal (saját vagy elfoglalt) valamelyik régiójával.
+    Térképadat nélkül nem tilt."""
+    sz = szomszedok()
+    if not sz or not state.hoi4_state_id or state.hoi4_state_id not in sz:
+        return True
+    hatar = sz[state.hoi4_state_id]
+    if not hatar:
+        return False  # sziget: csak partraszállással
+    talalat = await session.scalar(
+        select(func.count(State.id)).where(State.hoi4_state_id.in_(hatar), State.country_id.in_(sajat_ids))
+    )
+    return bool(talalat)
+
+
+def _pontot_kap(war, oldal: str, pont: float) -> None:
+    """Kötélhúzás: a nyert pont előbb az ellenfél előnyét fogyasztja, csak a maradék kerül a nyerőhöz.
+    Így egyszerre legfeljebb az egyik félnek van előnye, és nem állhat mindkettő 100%-on."""
+    if pont <= 0:
+        return
+    sajat, ellen = ("attacker_war_score", "defender_war_score") if oldal == "attacker" else ("defender_war_score", "attacker_war_score")
+    elvesz = min(float(getattr(war, ellen) or 0.0), pont)
+    setattr(war, ellen, round(float(getattr(war, ellen) or 0.0) - elvesz, 1))
+    setattr(war, sajat, round(clamp(float(getattr(war, sajat) or 0.0) + pont - elvesz, 0.0, 100.0), 1))
+
+
+def _front_sor(front: Optional[dict]) -> str:
+    """A csatajelentés sora arról, kik harcoltak (csak ha az ország hadseregcsoportokat használ)."""
+    if not front:
+        return ""
+    nevek = ", ".join(front["csoportok"]) if front["csoportok"] else "nincs kiküldött hadseregcsoport"
+    return f"• Front: {nevek}" + (" + otthoni helyőrség (fél erővel)" if front.get("helyorseg") else "") + "\n"
+
+
+def _veszteseg_sor(arany: float, alakulat: int) -> str:
+    if alakulat > 0:
+        return f"• Veszteség: `{alakulat}` alakulat odaveszett (az aktív erők kb. `{arany * 100:.0f}%`-a)"
+    return f"• Veszteség: egész alakulat nem veszett oda, de a csapatok megtépázva vonultak vissza (`{arany * 100:.0f}%`)"
+
+
 async def _apply_battle_losses(
-    session: AsyncSession, country: Country, loss_ratio: float, include_naval: bool = True
+    session: AsyncSession, country: Country, loss_ratio: float, include_naval: bool = True,
+    war_id: Optional[int] = None, vedekezik: bool = False,
 ) -> int:
-    """Alkalmazza a csataveszteségeket az alapegységekre és az egyedi variánsokra is."""
+    """Alkalmazza a csataveszteségeket az alapegységekre és az egyedi variánsokra is.
+    Ha az országnak vannak hadseregcsoportjai, csak a frontra küldött csoportokat (és védekezéskor
+    fele arányban az otthoni erőt) éri veszteség."""
+    if war_id is not None:
+        from simulation import hadseregcsoport as hcs
+        eredmeny = await hcs.front_veszteseg(session, country, war_id, loss_ratio, include_naval, vedekezik)
+        if eredmeny is not None:
+            return eredmeny[0]
     units = (
         await session.scalars(select(MilitaryUnit).where(MilitaryUnit.country_id == country.id))
     ).all()
@@ -566,25 +648,25 @@ async def _finalize_combat_outcome(
     def_prof: MilitaryProfile = metrics["def_prof"]
 
     if ratio >= 1.45:
-        outcome_title = f"🏆 ÁTTÖRÉS! **{actor.name}** elsöpörte a védelmet"
+        outcome_title = f"🏆 Áttörés: **{actor.name}** elsöpörte a védelmet"
         base_att_loss = random.uniform(0.04, 0.09)
         base_def_loss = random.uniform(0.18, 0.30)
         base_progress = 100.0 if is_key_battle_resolution else random.uniform(25.0, 32.0)
         score_delta = 16.0 if is_key_battle_resolution else 12.0
     elif ratio >= 1.05:
-        outcome_title = f"⚔️ SIKERES OFFENZÍVA! **{actor.name}** teret nyert"
+        outcome_title = f"⚔️ **{actor.name}** teret nyert"
         base_att_loss = random.uniform(0.09, 0.15)
         base_def_loss = random.uniform(0.13, 0.22)
         base_progress = random.uniform(45.0, 70.0) if is_key_battle_resolution else random.uniform(18.0, 25.0)
         score_delta = 10.0 if is_key_battle_resolution else 7.0
     elif ratio >= 0.80:
-        outcome_title = f"⚖️ VÉRES ÁLLÓHÁBORÚ **{state.name}** határán"
+        outcome_title = f"⚖️ Véres állóháború **{state.name}** határán"
         base_att_loss = random.uniform(0.13, 0.20)
         base_def_loss = random.uniform(0.11, 0.18)
         base_progress = random.uniform(10.0, 16.0)
         score_delta = 2.0
     else:
-        outcome_title = f"🛡️ VISSZAVERT TÁMADÁS! **{defender.name}** tartja az állásait"
+        outcome_title = f"🛡️ Visszaverték a támadást, **{defender.name}** tartja az állásait"
         base_att_loss = random.uniform(0.20, 0.34)
         base_def_loss = random.uniform(0.05, 0.11)
         base_progress = 0.0
@@ -595,10 +677,10 @@ async def _finalize_combat_outcome(
     gained_progress = round(base_progress * (1.0 if is_key_battle_resolution else tactic_cfg["progress_mult"]), 1)
 
     att_lost_units = await _apply_battle_losses(
-        session, actor, att_loss_rate, include_naval=metrics["include_naval"]
+        session, actor, att_loss_rate, include_naval=metrics["include_naval"], war_id=war.id, vedekezik=False
     )
     def_lost_units = await _apply_battle_losses(
-        session, defender, def_loss_rate, include_naval=metrics["include_naval"]
+        session, defender, def_loss_rate, include_naval=metrics["include_naval"], war_id=war.id, vedekezik=True
     )
 
     att_doc_lvl_up = await _award_doctrine_xp_safe(session, actor.id, 22.0 if is_key_battle_resolution else 15.0)
@@ -627,13 +709,11 @@ async def _finalize_combat_outcome(
     war.last_battle_at = datetime.datetime.utcnow()
 
     if actor_side == "attacker":
-        war.attacker_war_score = clamp((war.attacker_war_score or 0.0) + max(0.0, score_delta), 0.0, 100.0)
-        war.defender_war_score = clamp((war.defender_war_score or 0.0) + max(0.0, -score_delta), 0.0, 100.0)
+        _pontot_kap(war, "attacker" if score_delta >= 0 else "defender", abs(score_delta))
         war.attacker_exhaustion = clamp((war.attacker_exhaustion or 0.0) + 0.02, 0.0, 1.0)
         war.defender_exhaustion = clamp((war.defender_exhaustion or 0.0) + 0.025, 0.0, 1.0)
     else:
-        war.defender_war_score = clamp((war.defender_war_score or 0.0) + max(0.0, score_delta), 0.0, 100.0)
-        war.attacker_war_score = clamp((war.attacker_war_score or 0.0) + max(0.0, -score_delta), 0.0, 100.0)
+        _pontot_kap(war, "defender" if score_delta >= 0 else "attacker", abs(score_delta))
         war.defender_exhaustion = clamp((war.defender_exhaustion or 0.0) + 0.02, 0.0, 1.0)
         war.attacker_exhaustion = clamp((war.attacker_exhaustion or 0.0) + 0.025, 0.0, 1.0)
 
@@ -646,13 +726,10 @@ async def _finalize_combat_outcome(
         transfer_info = await transfer_state_ownership(
             session, state, actor, rnd, f"Katonai elfoglalás ({war.name})"
         )
-        if actor_side == "attacker":
-            war.attacker_war_score = clamp((war.attacker_war_score or 0.0) + 15.0, 0.0, 100.0)
-        else:
-            war.defender_war_score = clamp((war.defender_war_score or 0.0) + 15.0, 0.0, 100.0)
+        _pontot_kap(war, actor_side, 15.0)
 
         capture_text = (
-            f"\n🚩 **RÉGIÓ ELFOGLALVA!** **{state.name}** átkerült **{actor.name} ({actor.tag})** fennhatósága alá!\n"
+            f"\n🚩 **{state.name}** elesett, mostantól **{actor.name}** kezén van.\n"
             f"  └ Lakosság: `+{transfer_info['population']:,}` fő | "
             f"Acél: `+{transfer_info['steel']:.0f}` | Olaj: `+{transfer_info['oil']:.0f}` | "
             f"Alumínium: `+{transfer_info['aluminium']:.0f}` | Kikötők: `+{transfer_info['coastal']}`"
@@ -671,7 +748,7 @@ async def _finalize_combat_outcome(
         if gm_summary:
             rp_line += f"\n• **Haditudósítás:** *{gm_summary[:300]}*"
 
-    title_prefix = "🔥 KULCSCSATA LEZÁRVA" if is_key_battle_resolution else "💥 Hadműveleti jelentés"
+    title_prefix = "🔥 Kulcscsata eldőlt" if is_key_battle_resolution else "💥 Hadműveleti jelentés"
     embed = discord.Embed(
         title=f"{title_prefix} — {state.name} ({war.battle_turn}. hadműveleti fázis)",
         description=(
@@ -686,7 +763,8 @@ async def _finalize_combat_outcome(
         name=f"⚔️ Támadó: {actor.name} ({actor.tag})",
         value=(
             f"• Bevetett harcérték: `{metrics['att_pwr']:,.0f}`\n"
-            f"• Veszteség: `-{att_loss_rate * 100:.1f}%` (`{att_lost_units}` alakulat)"
+            + _front_sor(metrics.get("att_front"))
+            + _veszteseg_sor(att_loss_rate, att_lost_units)
         ),
         inline=True,
     )
@@ -694,7 +772,8 @@ async def _finalize_combat_outcome(
         name=f"🛡️ Védő: {defender.name} ({defender.tag})",
         value=(
             f"• Védelmi harcérték: `{metrics['def_pwr']:,.0f}` *(Erőd: {def_prof.fortification_level}/10)*\n"
-            f"• Veszteség: `-{def_loss_rate * 100:.1f}%` (`{def_lost_units}` alakulat)"
+            + _front_sor(metrics.get("def_front"))
+            + _veszteseg_sor(def_loss_rate, def_lost_units)
         ),
         inline=True,
     )
@@ -795,7 +874,7 @@ async def execute_total_capitulation(
             event_type="TOTAL_CAPITULATION",
             description=(
                 f"{loser.name} ({loser.tag}) teljes kapitulációt szenvedett {victor.name} ({victor.tag}) ellen "
-                f"({annexed_count} régió, +${total_gdp_moved:,.0f} GDP, +${total_booty:,.0f} hadizsákmány)."
+                f"({annexed_count} régió, +{format_currency(total_gdp_moved)} GDP, +{format_currency(total_booty)} hadizsákmány)."
             ),
         )
     )
@@ -909,9 +988,9 @@ class CapitulationFateView(discord.ui.View):
             child.disabled = True
         await interaction.edit_original_response(
             content=(
-                f"🔥 **ELLENÁLLÁS MEGSZERVEZVE!** **{loser_name} (`{loser_tag}`)** földalatti ellenállásként és emigráns kormányként "
+                f"🔥 Ellenállás alakult: **{loser_name}** földalatti ellenállásként és emigráns kormányként "
                 f"folytatja a küzdelmet **{vic_name}** ellen!\n"
-                f"• Emigráns aranyalap: `${fund:,.0f}` | Ellenállási erő: `25/100`\n"
+                f"• Emigráns aranyalap: `{format_currency(fund)}` | Ellenállási erő: `25/100`\n"
                 f"• Használd az `/orszag ellenallas` parancsot szabotázsakciókhoz és felszabadító felkeléshez!"
             ),
             view=self,
@@ -1270,14 +1349,17 @@ async def add_subjects_to_war(session: AsyncSession, war: "War", attacker: Count
     """A hadviselők alattvalói automatikusan belépnek uruk oldalán. Függetlenségi háborúban
     (alattvaló az ura ellen) az úr többi alattvalója az úrral tart."""
     from simulation.subjects import subjects_of
-    names = []
+    reszek = []
     for lord, side in ((attacker, "attacker"), (defender, "defender")):
+        nevek = []
         for sub in await subjects_of(session, lord.id):
             if sub.id in (attacker.id, defender.id):
                 continue
             session.add(WarParticipant(war_id=war.id, country_id=sub.id, side=side, is_leader=False))
-            names.append(f"{sub.tag} ({lord.tag} oldalán)")
-    return ", ".join(names)
+            nevek.append(sub.name)
+        if nevek:
+            reszek.append(f"{lord.name} oldalán: {', '.join(nevek)}")
+    return "; ".join(reszek)
 
 
 class PeaceOfferView(discord.ui.View):
@@ -1408,7 +1490,7 @@ class PeaceOfferView(discord.ui.View):
                     )
                     summary_note = (
                         f"\n💸 **Békefeltételek:** A megszállt területek **{winner.name}** kezén maradnak, "
-                        f"**{loser.name}** pedig `{rep.remaining_rounds}` körön át `${rep.per_round_amount:,.0f}` / kör jóvátételt fizet!"
+                        f"**{loser.name}** pedig `{rep.remaining_rounds}` körön át körönként `{format_currency(rep.per_round_amount, loser.currency_symbol)}` jóvátételt fizet."
                     )
 
             elif self.terms == "capitulation":
@@ -1459,7 +1541,7 @@ class PeaceOfferView(discord.ui.View):
                     summary_note = (
                         f"\n📜 **Kapituláció:** **{len(annex_targets)}** régió került **{proposer.name}** fennhatósága alá "
                         f"({len(protected_ids)} magterület megmaradt), továbbá **{loser.name}** `{rep.remaining_rounds}` körön át "
-                        f"`${rep.per_round_amount:,.0f}` / kör jóvátételt fizet!"
+                        f"`{format_currency(rep.per_round_amount)}` / kör jóvátételt fizet!"
                     )
 
             await session.execute(
@@ -1481,7 +1563,7 @@ class PeaceOfferView(discord.ui.View):
         for child in self.children:
             child.disabled = True
         await interaction.edit_original_response(
-            content=f"🕊️ **BÉKESZERZŐDÉS ALÁÍRVA!** A **{war_name}** véget ért (`{self.terms}`).{summary_note}",
+            content=f"🕊️ Békét kötöttek, véget ért a **{war_name}**. Feltételek: **{BEKE_FELTETELEK.get(self.terms, self.terms)}**.{summary_note}",
             view=self,
         )
 
@@ -1676,7 +1758,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 status="active",
                 battle_turn=0,
                 started_round=rnd,
-                min_turn_minutes=60,
+                min_turn_minutes=WAR_MIN_TURN_MINUTES,
                 key_battles_enabled=True,
             )
             session.add(war)
@@ -1705,17 +1787,19 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             await session.commit()
 
             embed = discord.Embed(
-                title=f"🚨 HADÜZENET — {title} (#{war.id})",
+                title=f"🚨 Hadüzenet: {title} (#{war.id})",
                 description=(
                     f"**{attacker.name} ({attacker.tag})** hadat üzent **{defender.name} ({defender.tag})** országának!\n"
-                    f"• **Hadüzenet oka (Casus Belli):** `{casus_belli.value}`\n"
+                    f"• **Hadüzenet oka:** {casus_belli.value}\n"
                     f"• **Hadműveletek:** támadni a `/war attack` paranccsal lehet. Stratégiai régióknál és döntő áttörésnél "
                     f"**kulcscsata** nyílik, ott a felek RP-terve és a GM dönt."
-                    + (f"\n• **Alattvalók a háborúban:** {joined_subjects}" if joined_subjects else "")
+                    + (f"\n• **Az alattvalók is hadba léptek.** {joined_subjects}" if joined_subjects else "")
                 ),
                 color=discord.Color.dark_red(),
             )
-            await interaction.response.send_message(embed=embed)
+            from utils.arculat import arculat, diszit
+            fajlok = diszit(embed, await arculat(session, attacker))
+            await interaction.response.send_message(embed=embed, files=fajlok)
 
     # -----------------------------------------------------------------
     # 2. /war status — Aktív háborúk, Kulcscsaták és frontvonalak állása
@@ -1752,9 +1836,9 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     c = await session.get(Country, p.country_id)
                     if c:
                         if p.side == "attacker":
-                            att_allies.append(c.tag)
+                            att_allies.append(c.name)
                         else:
-                            def_allies.append(c.tag)
+                            def_allies.append(c.name)
 
                 occs = (
                     await session.scalars(select(StateOccupation).where(StateOccupation.war_id == w.id))
@@ -1765,21 +1849,27 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     occ_c = await session.get(Country, o.occupier_id)
                     if st and occ_c:
                         if o.is_captured:
-                            badge = "🚩 ELFOGLALVA"
+                            badge = "🚩 elfoglalva"
                         elif o.is_key_battle:
-                            badge = f"🔥 **KULCSCSATA ({o.progress:.0f}%) — RP/GM döntésre vár!**"
+                            badge = f"🔥 **kulcscsata ({o.progress:.0f}%)**, RP-re és GM-döntésre vár"
                         else:
-                            badge = f"⚔️ Ostrom: `{o.progress:.0f}%`"
-                        occ_lines.append(f"  └ **{st.name}** ({occ_c.tag}): {badge}")
+                            badge = f"⚔️ ostrom `{o.progress:.0f}%`"
+                        occ_lines.append(f"  └ **{st.name}** ({occ_c.name}): {badge}")
 
                 tempo_txt = f"{w.min_turn_minutes} perc/ütem" if (w.min_turn_minutes or 0) > 0 else "Szabad ütem"
                 kb_txt = "Aktív" if getattr(w, "key_battles_enabled", True) else "Kikapcsolva"
                 val = (
-                    f"• **Támadók:** `{', '.join(att_allies)}` | **Védők:** `{', '.join(def_allies)}`\n"
+                    f"• **Támadók:** {', '.join(att_allies)}\n• **Védők:** {', '.join(def_allies)}\n"
                     f"• **Hadműveleti ütem:** `{w.battle_turn}. fázis` *({tempo_txt} | Kulcscsaták: {kb_txt})*\n"
-                    f"• **Háborús pontszám:** {att.tag if att else 'ATT'} `{w.attacker_war_score:.0f}%` vs {defn.tag if defn else 'DEF'} `{w.defender_war_score:.0f}%`\n"
+                    f"• **Háborús pontszám:** {att.name if att else 'támadó'} `{w.attacker_war_score:.0f}` – {defn.name if defn else 'védő'} `{w.defender_war_score:.0f}`\n"
                     f"• **Háborús fáradtság:** `{w.attacker_exhaustion * 100:.0f}%` / `{w.defender_exhaustion * 100:.0f}%`"
                 )
+                from database.models import Hadseregcsoport
+                frontcs = (await session.scalars(select(Hadseregcsoport).where(Hadseregcsoport.war_id == w.id))).all()
+                if frontcs:
+                    tagok = {c.id: c.tag for c in (await session.scalars(
+                        select(Country).where(Country.id.in_({x.country_id for x in frontcs})))).all()}
+                    val += "\n• **A fronton:** " + ", ".join(f"{x.nev} ({tagok.get(x.country_id, '?')})" for x in frontcs[:8])
                 if occ_lines:
                     val += "\n" + "\n".join(occ_lines[:10])
 
@@ -1877,6 +1967,15 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     f"❌ A **{state.name}** régió nem rendelkezik tengerparttal partraszálláshoz!", ephemeral=True
                 )
 
+            if tactic_key != "amphibious":
+                sajat_ids = {cid for cid, s in part_map.items() if s == actor_side}
+                if not await _hataros_regio(session, state, sajat_ids):
+                    return await interaction.followup.send(
+                        f"❌ **{state.name}** nem határos egyetlen régiótokkal sem. Szárazföldön csak szomszédos régiót "
+                        f"támadhatsz meg; tengeren túlra partraszállással (`tactic: amphibious`) juthatsz el.",
+                        ephemeral=True,
+                    )
+
             metrics = await _evaluate_battle_metrics(
                 session, war, actor, defender, actor_side, env, tactic_key, deterministic=True
             )
@@ -1892,6 +1991,13 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             if tactic_key == "amphibious" and metrics["att_sum"]["naval_power"] <= 0:
                 return await interaction.followup.send(
                     "❌ Tengeri partraszálláshoz aktív haditengerészeti flottára van szükséged!", ephemeral=True
+                )
+
+            if metrics.get("att_front") is not None and not metrics["att_front"]["csoportok"]:
+                return await interaction.followup.send(
+                    "❌ Erre a frontra még nem küldtél hadseregcsoportot. Küldj ki egyet a "
+                    "`/hadseregcsoport kikuld` paranccsal, és azzal támadhatsz.",
+                    ephemeral=True,
                 )
 
             if metrics["att_theater_power"] <= 5.0:
@@ -1938,7 +2044,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     outlook = "🛡️ A védők erős állásban vannak. A támadónak merész bekerítő vagy áttörő RP-terv kell."
 
                 embed = discord.Embed(
-                    title=f"🔥 KULCSCSATA NYÍLT — {state.name} (#{war.id} {war.name})",
+                    title=f"🔥 Kulcscsata: {state.name} ({war.name})",
                     description=(
                         f"**Kiváltó ok:** {kb_reason}\n"
                         f"**Hadszíntér:** `{env['dominant_terrain']}` (`{env['terrain_mult']}x` védelem) | "
@@ -2224,7 +2330,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             view = PeaceOfferView(war.id, proposer.id, enemy.discord_user_id if enemy else None, terms.value)
             await interaction.response.send_message(
                 f"🕊️ {mention}! **{proposer.name} ({proposer.tag})** békeajánlatot küldött a **{war.name}** lezárására:\n"
-                f"• **Feltételek:** **{terms.name}**",
+                f"• **Feltételek:** **{terms.name.split(' (')[0]}**",
                 view=view,
             )
 

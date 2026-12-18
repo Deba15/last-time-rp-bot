@@ -1,5 +1,8 @@
 ﻿import csv
 import os
+
+from data.regio_nevek_hu import magyar_nev
+from data.orszag_nevek_hu import HU as ORSZAG_HU
 from typing import Dict, Any, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,9 +98,10 @@ class HOI4Importer:
         hoi4_names = _hoi4_names()
 
         for tag in unique_tags:
-            mapped_name = COUNTRY_NAME_MAP.get(tag) or hoi4_names.get(tag, tag)
+            mapped_name = ORSZAG_HU.get(tag) or hoi4_names.get(tag) or COUNTRY_NAME_MAP.get(tag) or tag
             if tag in countries:
-                if countries[tag].name == tag and mapped_name != tag:
+                # csak a gépi alapnevet cseréljük (tag vagy angol), a GM/játékos által adott nevet nem
+                if countries[tag].name in (tag, COUNTRY_NAME_MAP.get(tag)) and mapped_name != countries[tag].name:
                     countries[tag].name = mapped_name
             else:
                 country = Country(tag=tag, name=mapped_name)
@@ -133,7 +137,7 @@ class HOI4Importer:
             if state_id not in states_by_id:
                 state = State(
                     hoi4_state_id=state_id,
-                    name=row.get("state_name", "").strip(),
+                    name=magyar_nev(row.get("state_name", ""), country.tag if country else ""),
                     state_key=row.get("state_key", "").strip(),
                     category=state_cat,
                     country_id=country_id,

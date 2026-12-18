@@ -97,6 +97,7 @@ GAME_SYSTEMS = {
     "fascism": "Fasizmus",
     "communism": "Kommunizmus",
     "authoritarian": "Autoriter kormányzás / monarchia",
+    "monarchy": "Monarchia",
 }
 
 # countries.state_religion
@@ -117,7 +118,7 @@ RELIGIONS = {
     "atheist": _item("Államilag ateista", "barred", "#4a4a4a", "Az állam fellép a vallás befolyása ellen."),
 }
 
-TEXT_FIELDS = {"official_name": 120, "leader_name": 80, "leader_title": 80}
+TEXT_FIELDS = {"official_name": 120}
 CHOICE_FIELDS = {"state_form": STATE_FORMS, "ideology": IDEOLOGIES, "state_religion": RELIGIONS}
 
 
@@ -131,7 +132,7 @@ def clean_image_url(raw) -> Optional[str]:
     return url
 
 
-def apply_profile_form(country, data) -> None:
+async def apply_profile_form(session, country, data) -> None:
     """A szerkesztőűrlap panelmezőit az országra írja; hibás értékre ValueError."""
     for field, limit in TEXT_FIELDS.items():
         if field in data:
@@ -142,8 +143,29 @@ def apply_profile_form(country, data) -> None:
             if value and value not in catalog:
                 raise ValueError(f"Ismeretlen érték: {field}")
             setattr(country, field, value or None)
+    regi_kep = country.leader_image
     if "leader_image" in data:
         country.leader_image = clean_image_url(data["leader_image"])
+    if "leader_name" not in data and "leader_title" not in data:
+        return
+    # a vezető ugyanoda íródik, ahova a /orszag vezeto parancs ír; üresen az 1921-es alapadat tér vissza
+    from database.models import OrszagArculat
+    from utils.arculat import arculat
+    most = await arculat(session, country)
+    nev, cim = (str(data.get(k, "")).strip() for k in ("leader_name", "leader_title"))
+    uj_nev, uj_cim = nev[:80] != (most["nev"] or country.leader_name or ""), cim[:60] != (most["cim"] or country.leader_title or "")[:60]
+    if not (uj_nev or uj_cim):
+        return
+    sor = await session.get(OrszagArculat, country.id)
+    if not sor:
+        sor = OrszagArculat(country_id=country.id)
+        session.add(sor)
+    if uj_nev:
+        sor.vezeto_nev, sor.portre, country.leader_name = nev[:80] or None, None, None
+        if country.leader_image == regi_kep:  # a korábbi vezető képe
+            country.leader_image = None
+    if uj_cim:
+        sor.vezeto_cim, country.leader_title = cim[:60] or None, None
 
 
 def options_html(catalog: dict, current: Optional[str], empty: Optional[str] = None) -> str:
@@ -159,14 +181,17 @@ def options_html(catalog: dict, current: Optional[str], empty: Optional[str] = N
     )
 
 
-def country_payload(country, party: Optional[str]) -> dict:
+def country_payload(country, party: Optional[str], arc: Optional[dict] = None) -> dict:
     """Egy ország nyilvános panel-adatai (Discord-azonosító nélkül)."""
+    arc = arc or {}
+    kep = lambda rel: f"/kepek/{rel}" if rel else None
     return {
         "name": country.name,
+        "flag": kep(arc.get("zaszlo")),
         "official": country.official_name or country.name,
-        "leader": country.leader_name,
-        "title": country.leader_title,
-        "image": country.leader_image,
+        "leader": arc.get("nev") or country.leader_name,
+        "title": arc.get("cim") or country.leader_title,
+        "image": country.leader_image or kep(arc.get("portre")),
         "form": country.state_form,
         "ideology": country.ideology or (country.government_type or "").lower(),
         "economy": (country.economic_system or "").lower(),
@@ -205,6 +230,7 @@ PANEL_CSS = """
 .cp-status.taken { color: var(--red); } .cp-status.free { color: var(--green); } .cp-status.subject { color: var(--amber); }
 .cp-head h2 { display: block; margin: 12px 0 2px; font-size: 1.95rem; line-height: 1.05; overflow-wrap: anywhere; }
 .cp-head p { margin: 0; color: var(--muted); }
+.cp-flag { display: block; height: 52px; width: auto; margin-top: 12px; border: 1px solid rgba(0,0,0,.4); box-shadow: 2px 2px 0 rgba(43,38,32,.18); }
 .cp-row { display: flex; align-items: center; gap: 16px; padding: 16px 22px; border-bottom: 1px solid var(--border); }
 .cp-row > div:last-child { min-width: 0; }
 .cp-label { font-size: .8rem; color: var(--muted); }
@@ -269,7 +295,7 @@ function cpRegion(st) {
       <dt>Lakosság</dt><dd>${fmtPop(st.pop)} fő</dd>
       <dt>Fejlettség</dt><dd>${fmtNum(st.dev)}, infrastruktúra: ${fmtNum(st.inf)}</dd>
       <dt>Nyersanyag</dt><dd>${formatRes(st.res)}</dd></dl>
-    <div class="cp-actions"><button type="button" class="btn btn-sm btn-ghost" id="cpRegions">Az ország régiói</button>${edit}${admin}</div></section>`;
+    <div class="cp-actions"><button type="button" class="btn btn-sm btn-ghost" id="cpRegions">${IS_ADMIN ? 'Az ország régiói' : 'Kiemelés a térképen'}</button>${COUNTRIES[st.tag] ? `<a class="btn btn-sm btn-ghost" href="/valasztasok?orszag=${encodeURIComponent(st.tag)}">Választások</a>` : ''}${edit}${admin}</div></section>`;
 }
 
 function openCountryPanel(st) {
@@ -284,6 +310,7 @@ function openCountryPanel(st) {
     const sub = [c.official !== c.name ? c.name : '', lord ? `${lord.name} ${SUB_LABEL[st.sub] || 'alattvalója'}` : ''].filter(Boolean).join(', ');
     body.innerHTML = `
       <div class="cp-head cp-in" style="--i:0"><span class="cp-status ${status[0]}">${status[1]}</span>
+        ${c.flag ? `<img class="cp-flag" src="${cpEsc(c.flag)}" alt="">` : ''}
         <h2 id="cpName">${cpEsc(c.official)}</h2>${sub ? `<p>${cpEsc(sub)}</p>` : ''}</div>
       <div class="cp-row cp-in" style="--i:1"><div class="cp-face player ${c.player ? '' : 'vacant'}" id="cpAvatar">${c.player ? '…' : '+'}</div>
         <div><div class="cp-label">Játékos</div><div class="cp-value ${c.player ? '' : 'empty'}" id="cpPlayer">${c.player ? 'Betöltés…' : 'Még senki sem irányítja'}</div></div></div>
@@ -308,7 +335,8 @@ function openCountryPanel(st) {
   document.getElementById('cpRegions').onclick = () => {
     closeCountryPanel(true);
     focusCountryStates(st.tag);
-    document.getElementById('states-section').scrollIntoView({behavior: 'smooth'});
+    const tabla = document.getElementById('states-section');  // csak a játékvezetőnek van
+    if (tabla) tabla.scrollIntoView({behavior: 'smooth'});
   };
   if (!cpPanel.classList.contains('open')) cpReturnFocus = document.activeElement;
   cpPanel.scrollTop = 0;

@@ -4,6 +4,12 @@ Utility functions for mathematical operations in the simulation.
 import math
 from typing import List, Tuple, Dict, Any
 
+def nz(value, default: float) -> float:
+    """Alapérték CSAK hiányzó (None) adatnál. A `x or 0.5` a valódi 0-t is 0.5-re cserélné:
+    a nullára zuhant stabilitás így egy kör alatt 50%-ra „gyógyult”."""
+    return float(default if value is None else value)
+
+
 def clamp(value: float, min_val: float, max_val: float) -> float:
     """Clamps a value between a minimum and maximum."""
     return max(min_val, min(value, max_val))

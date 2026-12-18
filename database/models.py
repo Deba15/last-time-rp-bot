@@ -347,3 +347,149 @@ class TechProject(Base):
     progress_rp = Column(Float, default=0.0)
     required_rp = Column(Float, nullable=False)
     is_licensed = Column(Boolean, default=False)
+
+
+# ---------------------------------------------------------------- választások (cogs/elections.py)
+
+class ElectoralSystem(Base):
+    """Egy ország választási rendszere. has_elections=False: nincs versengő választás."""
+    __tablename__ = "electoral_systems"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), unique=True, index=True, nullable=False)
+    regime = Column(String, default="")
+    has_elections = Column(Boolean, default=False)
+    system = Column(String, default="arányos")       # arányos / többségi
+    seats_total = Column(Integer, default=100)
+    cycle_years = Column(Integer, default=4)
+    next_election_year = Column(Integer, nullable=True)
+    last_election_year = Column(Integer, nullable=True)
+    suffrage = Column(String, default="")
+    rigging = Column(Float, default=0.0)              # a kormánypárt előnye (százalékpont) irányított választáson
+    early_kind = Column(String, nullable=True)        # "előrehozott", ha a következő választást kiírták
+
+
+class PoliticalParty(Base):
+    __tablename__ = "political_parties"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    short = Column(String, default="")
+    name = Column(String, nullable=False)
+    ideology = Column(String, default="lib")
+    support = Column(Float, default=0.0)              # támogatottság, %
+    seats = Column(Integer, default=0)
+    in_government = Column(Boolean, default=False)
+    is_banned = Column(Boolean, default=False)
+    founded_round = Column(Integer, default=0)
+    founder_discord_id = Column(String, nullable=True)
+    last_campaign_round = Column(Integer, default=-1)
+
+
+class Election(Base):
+    __tablename__ = "elections"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    round_number = Column(Integer, default=0)
+    year = Column(Integer, default=0)
+    kind = Column(String, default="rendes")          # rendes / előrehozott
+    status = Column(String, default="jóváhagyásra vár")  # jóváhagyásra vár / kihirdetve
+    turnout = Column(Float, default=0.0)
+    results_json = Column(String, default="[]")       # [{party_id, short, name, ideology, share, seats}]
+    government_json = Column(String, default="[]")    # a kormányt alkotó pártok id-i
+    approved_by = Column(String, nullable=True)
+
+class KonyveloAllapot(Base):
+    """Miről szólt már a könyvelő (cogs/konyvelo.py) az ország játékosának; csoportonként egy sor."""
+    __tablename__ = "konyvelo_allapot"
+    __table_args__ = (UniqueConstraint("country_id", "csoport", name="uq_konyvelo_csoport"),)
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    user_id = Column(BigInteger, nullable=False)  # játékoscsere után tiszta lappal indul
+    csoport = Column(String, nullable=False)
+    kulcs = Column(String, default="", nullable=False)
+    suly = Column(Integer, default=0, nullable=False)
+    kor = Column(Integer, default=0, nullable=False)  # az utolsó üzenet köre
+    mikor = Column(DateTime, nullable=False)
+
+
+class OrszagArculat(Base):
+    """Az ország vezetője és képei. Ha nincs sor, az 1921-es alapadat (data/arculat_1921.py) érvényes;
+    a portre/zaszlo a data/kepek alatti relatív út (játékos vagy GM által feltöltött kép)."""
+    __tablename__ = "orszag_arculat"
+
+    country_id = Column(Integer, ForeignKey("countries.id"), primary_key=True)
+    vezeto_nev = Column(String, nullable=True)
+    vezeto_cim = Column(String, nullable=True)
+    portre = Column(String, nullable=True)
+    zaszlo = Column(String, nullable=True)
+
+
+class UsaValasztas(Base):
+    """Az amerikai választás részletei (elnök, képviselőház, szenátus, tagállamonként); az Election sorhoz."""
+    __tablename__ = "usa_valasztas"
+
+    election_id = Column(Integer, ForeignKey("elections.id"), primary_key=True)
+    adat_json = Column(Text, default="{}")
+
+
+class UsaSzenator(Base):
+    """A szenátus helyei: tagállamonként 2, három osztályban (kétévente egy osztály választ)."""
+    __tablename__ = "usa_szenatorok"
+    __table_args__ = (UniqueConstraint("allam", "osztaly", name="uq_usa_szenator"),)
+
+    id = Column(Integer, primary_key=True)
+    allam = Column(String, nullable=False)
+    osztaly = Column(Integer, nullable=False)
+    part = Column(String, nullable=False)  # a párt rövid neve (REP, DEM, ...)
+
+
+class Hadseregcsoport(Base):
+    """Az ország haderejének egy része, amely egy háború frontjára küldhető (war_id), vagy otthon áll (None)."""
+    __tablename__ = "hadseregcsoportok"
+    __table_args__ = (UniqueConstraint("country_id", "nev", name="uq_hadseregcsoport_nev"),)
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    nev = Column(String, nullable=False)
+    war_id = Column(Integer, nullable=True, index=True)
+    kikuldve_kor = Column(Integer, nullable=True)  # utolsó átcsoportosítás köre (körönként egy)
+
+
+class HadseregcsoportEgyseg(Base):
+    """Egy hadseregcsoportba beosztott alakulatok. kulcs: 'u:<egységkód>' vagy 'v:<variánskód>'."""
+    __tablename__ = "hadseregcsoport_egysegek"
+    __table_args__ = (UniqueConstraint("csoport_id", "kulcs", name="uq_hcs_egyseg"),)
+
+    id = Column(Integer, primary_key=True)
+    csoport_id = Column(Integer, ForeignKey("hadseregcsoportok.id"), index=True, nullable=False)
+    kulcs = Column(String, nullable=False)
+    darab = Column(Integer, default=0)
+
+
+class UsaJelolt(Base):
+    """Elnökjelölt egy választási évre. A REP és a DEM mindig indul (itt csak a jelölt neve van);
+    más párt sora harmadik jelöltet jelent, ebből évenként egy lehet."""
+    __tablename__ = "usa_jeloltek"
+    __table_args__ = (UniqueConstraint("ev", "part", name="uq_usa_jelolt"),)
+
+    id = Column(Integer, primary_key=True)
+    ev = Column(Integer, nullable=False)
+    part = Column(String, nullable=False)          # a párt rövid neve
+    nev = Column(String, default="", nullable=False)
+    bazis = Column(String, nullable=True)          # harmadik jelölt erős országrésze (usa_valasztas.REGIOK kulcsa)
+
+
+class UsaTenyezo(Base):
+    """Játékvezető által felvett befolyásoló tényező (történet, belügy) az elnökválasztáshoz."""
+    __tablename__ = "usa_tenyezok"
+
+    id = Column(Integer, primary_key=True)
+    nev = Column(String, nullable=False)           # nyilvánosan látszik a weboldalon
+    part = Column(String, nullable=False)          # ennek a pártnak kedvez
+    terulet = Column(String, default="orszagos", nullable=False)  # orszagos / REGIOK kulcsa / állam rövidítése
+    ertek = Column(Float, default=0.0, nullable=False)            # százalékpont
+    ev = Column(Integer, nullable=True)            # melyik elnökválasztásig él; üres: állandó
+    affair_id = Column(Integer, nullable=True)     # ha belügyhöz tartozik, az automatikus értékelés kihagyja

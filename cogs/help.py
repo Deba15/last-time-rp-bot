@@ -36,16 +36,16 @@ CATEGORY_CONFIG = [
     {
         "key": "politics",
         "label": "🏛️ Belpolitika & RP",
-        "title": "🏛️ Belpolitika, ideológiák és RP-ügyek",
+        "title": "🏛️ Belpolitika, választások és RP-ügyek",
         "color": discord.Color.dark_gold(),
-        "roots": ["belpolitika"],
+        "roots": ["belpolitika", "valasztas"],
     },
     {
         "key": "military",
         "label": "⚔️ Hadsereg, háború & kutatás",
         "title": "⚔️ Haderő, hadműveletek és kutatás-fejlesztés",
         "color": discord.Color.dark_red(),
-        "roots": ["hadsereg", "military", "haboru", "war", "kutatas", "research"],
+        "roots": ["hadsereg", "military", "hadseregcsoport", "haboru", "war", "kutatas", "research"],
     },
     {
         "key": "org_intel",
@@ -89,7 +89,7 @@ def _is_admin_or_gm_command(cmd: app_commands.Command) -> bool:
     root = cmd.root_parent.name if cmd.root_parent else cmd.name
     checks_str = " ".join(getattr(c, "__qualname__", "") for c in getattr(cmd, "checks", []))
     return (
-        root in ("gm", "admin", "rp-gm", "rp-admin")
+        root in ("gm", "admin", "rp-gm", "rp-admin", "konyvelo")
         or cmd.name
         in (
             "admin_sugo",
@@ -324,4 +324,4 @@ class HelpCog(commands.Cog):
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(HelpCog(bot))
+    await bot.add_cog(HelpCog(bot))

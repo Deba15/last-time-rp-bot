@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import datetime
 from typing import Dict, Any, List, Optional
 
@@ -13,6 +14,7 @@ from cogs.country import country_autocomplete
 from utils.audit import send_audit_log
 from utils.permissions import gm_only, is_gm, is_admin
 from simulation.utils import clamp
+from utils.formatters import format_currency
 
 try:
     from cogs.economy_actions import RoundInvestment
@@ -21,7 +23,7 @@ except ImportError:
 
 
 # =====================================================================
-# ADATBÁZIS MODELL ÉS SQLITE MIGRÁCIÓ (1919–1939 Belpolitika)
+# ADATBÁZIS MODELL ÉS SQLITE MIGRÁCIÓ (1921–1949 Belpolitika)
 # =====================================================================
 
 class PoliticalProfile(Base):
@@ -155,8 +157,8 @@ async def process_politics_round(session: AsyncSession, current_round: int) -> N
     countries = (await session.scalars(select(Country))).all()
     for c in countries:
         prof = await get_or_create_political_profile(session, c.id)
-        stab = float(c.stability or 0.5)
-        corr = float(c.corruption or 0.3)
+        stab = float(nz(c.stability, 0.5))
+        corr = float(nz(c.corruption, 0.3))
         lit = float(c.literacy_rate or 0.5)
         opp = float(prof.opposition_strength or 0.2)
 
@@ -234,7 +236,7 @@ def build_affair_preview_embeds(
     A teljes RP-szöveget 1000 karakteres mezőkre és több Embedre bontja,
     így Discordon belül hiánytalanul olvasható marad.
     """
-    secret_badge = "🔒 TITKOS BELÜGY" if getattr(affair, "is_secret", False) else "🌐 Publikus belügy"
+    secret_badge = "🔒 Titkos belügy" if getattr(affair, "is_secret", False) else "🌐 Publikus belügy"
     jump_url = ""
     if guild_id and getattr(affair, "channel_id", None) and getattr(affair, "message_id", None):
         jump_url = f" • [↗️ Ugrás az eredeti posztra](https://discord.com/channels/{guild_id}/{affair.channel_id}/{affair.message_id})"
@@ -529,7 +531,7 @@ class MultiEffectGradingView(discord.ui.View):
             sym = country.currency_symbol or "$"
             if money_cost > 0 and current_treasury < money_cost:
                 return await interaction.response.send_message(
-                    f"❌ Nincs elég fedezet a kincstárban! Szükséges: `{sym}{money_cost:,.0f}`, elérhető: `{sym}{current_treasury:,.0f}`.",
+                    f"❌ Nincs elég fedezet a kincstárban! Szükséges: `{format_currency(money_cost, sym)}`, elérhető: `{format_currency(current_treasury, sym)}`.",
                     ephemeral=True,
                 )
 
@@ -590,7 +592,7 @@ class MultiEffectGradingView(discord.ui.View):
                 elif t == "stability":
                     scale = {3: 0.12, 2: 0.08, 1: 0.04, 0: 0.0, -1: -0.04, -2: -0.08, -3: -0.14}
                     val = round(scale[grade] * combo_scale, 4)
-                    country.stability = clamp(float(country.stability or 0.5) + val, 0.0, 1.0)
+                    country.stability = clamp(float(nz(country.stability, 0.5)) + val, 0.0, 1.0)
                     effect_lines.append(
                         f"• ⚖️ **Stabilitás:** `{val * 100:+.1f}%` (új: `{country.stability * 100:.1f}%`)"
                     )
@@ -598,7 +600,7 @@ class MultiEffectGradingView(discord.ui.View):
                 elif t == "corruption":
                     scale = {3: -0.08, 2: -0.05, 1: -0.025, 0: 0.0, -1: 0.02, -2: 0.05, -3: 0.08}
                     val = round(scale[grade] * combo_scale, 4)
-                    country.corruption = clamp(float(country.corruption or 0.3) + val, 0.0, 1.0)
+                    country.corruption = clamp(float(nz(country.corruption, 0.3)) + val, 0.0, 1.0)
                     effect_lines.append(
                         f"• 🕵️ **Korrupció:** `{val * 100:+.1f}%` (új: `{country.corruption * 100:.1f}%`)"
                     )
@@ -714,11 +716,11 @@ class MultiEffectGradingView(discord.ui.View):
             )
             embed.add_field(name="📊 Eredmény", value=f"`{grade:+}`", inline=True)
             if money_cost > 0:
-                embed.add_field(name="💰 Kincstári költség", value=f"`-{sym}{money_cost:,.0f}`", inline=True)
+                embed.add_field(name="💰 Kincstári költség", value=f"`-{format_currency(money_cost, sym)}`", inline=True)
             elif money_cost < 0:
-                embed.add_field(name="💰 Kincstári bevétel", value=f"`+{sym}{abs(money_cost):,.0f}`", inline=True)
+                embed.add_field(name="💰 Kincstári bevétel", value=f"`+{format_currency(abs(money_cost), sym)}`", inline=True)
             if ek_cost > 0:
-                embed.add_field(name="🏗️ Építési kapacitás", value=f"`-{sym}{ek_cost:,.0f}`", inline=True)
+                embed.add_field(name="🏗️ Építési kapacitás", value=f"`-{format_currency(ek_cost, sym)}`", inline=True)
 
             embed.add_field(name="⚙️ Alkalmazott hatások", value=summary_text, inline=False)
             embed.set_footer(text=f"Elbírálta: {interaction.user.display_name}")
@@ -748,7 +750,7 @@ class MultiEffectGradingView(discord.ui.View):
                 interaction.client,
                 f"📝 Belügy elbírálva: {country.name} ({country.tag}) {'🔒' if is_secret else ''}",
                 f"**Ügy:** `#{affair.id}` — {affair.title}\n**GM:** {interaction.user.mention}\n"
-                f"**Osztályzat:** `{grade:+}` | **Költség:** `{sym}{money_cost:,.0f}` | **ÉK:** `{sym}{ek_cost:,.0f}`\n"
+                f"**Osztályzat:** `{grade:+}` | **Költség:** `{format_currency(money_cost, sym)}` | **ÉK:** `{format_currency(ek_cost, sym)}`\n"
                 f"{summary_text}",
                 discord.Color.gold(),
             )
@@ -993,8 +995,8 @@ class PoliticsCog(
                 gov_key = "authoritarian"
             cfg = IDEOLOGY_CONFIG.get(gov_key, IDEOLOGY_CONFIG["democracy"])
 
-            stab = float(country.stability or 0.5)
-            corr = float(country.corruption or 0.3)
+            stab = float(nz(country.stability, 0.5))
+            corr = float(nz(country.corruption, 0.3))
             lit = float(country.literacy_rate or 0.5)
             opp = float(prof.opposition_strength or 0.2)
             pp_gain = clamp(10.0 + (stab * 12.0) + (lit * 5.0) - (corr * 8.0) - (opp * 4.0), 3.0, 28.0)
@@ -1052,7 +1054,7 @@ class PoliticsCog(
                 prof.ruling_party = kormanyzo_part[:80]
             country.government_type = ideologia.value
             country.ideology = None  # a térkép panelje innentől az új rendszert mutatja
-            country.stability = clamp((country.stability or 0.5) - 0.08, 0.0, 1.0)
+            country.stability = clamp((nz(country.stability, 0.5)) - 0.08, 0.0, 1.0)
 
             await sync_ideology_modifiers(session, country, rnd)
             session.add(
@@ -1060,7 +1062,7 @@ class PoliticsCog(
                     round_number=rnd,
                     country_id=country.id,
                     event_type="REGIME_CHANGE",
-                    description=f"Államforma-váltás: {ideologia.name}",
+                    description=f"Államforma-váltás: {ideologia.name.split(' (')[0]}",
                 )
             )
             await session.commit()
@@ -1068,17 +1070,17 @@ class PoliticsCog(
             await send_audit_log(
                 self.bot,
                 f"🏛️ Államforma-váltás: {country.name} ({country.tag})",
-                f"Új rendszer: {ideologia.name}\nKormányzó erő: {prof.ruling_party}",
+                f"Új rendszer: {ideologia.name.split(' (')[0]}\nKormányzó erő: {prof.ruling_party}",
                 discord.Color.orange(),
             )
             await interaction.response.send_message(
-                f"🏛️ **ÁLLAMFORMA-VÁLTÁS!** **{country.name} ({country.tag})** új berendezkedése: **{ideologia.name}**!\n"
+                f"🏛️ Államforma-váltás: **{country.name} ({country.tag})** új berendezkedése: **{ideologia.name.split(' (')[0]}**.\n"
                 f"• Átmeneti stabilitáscsökkenés: `-8.0%` (jelenlegi stabilitás: `{country.stability * 100:.1f}%`)."
             )
 
     @app_commands.command(
         name="veszrendelet",
-        description="[CSAK VÁLSÁGHELYZETBEN] Szükségállapoti vészrendelet (utána 4 körig nem adható ki újra)",
+        description="Csak válsághelyzetben: szükségállapoti vészrendelet (utána 4 körig nem adható ki újra)",
     )
     @app_commands.choices(
         tipus=[
@@ -1094,8 +1096,8 @@ class PoliticsCog(
             if not country:
                 return await interaction.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
 
-            stab = float(country.stability or 0.5)
-            corr = float(country.corruption or 0.3)
+            stab = float(nz(country.stability, 0.5))
+            corr = float(nz(country.corruption, 0.3))
 
             if stab >= 0.35 and corr <= 0.65:
                 return await interaction.response.send_message(
@@ -1128,7 +1130,7 @@ class PoliticsCog(
             sym = country.currency_symbol or "$"
             if float(country.treasury or 0.0) < money_cost:
                 return await interaction.response.send_message(
-                    f"❌ Nincs elég fedezet a kincstárban! Szükséges: **`{sym}{money_cost:,.0f}`**.",
+                    f"❌ Nincs elég fedezet a kincstárban! Szükséges: **`{format_currency(money_cost, sym)}`**.",
                     ephemeral=True,
                 )
 
@@ -1173,7 +1175,7 @@ class PoliticsCog(
                 description=(
                     f"**Intézkedés:** {cfg['name']}\n"
                     f"**Hatás:** {cfg['effect_desc']}\n"
-                    f"**Költség:** `{cfg['pp_cost']:.0f} PP` és `{sym}{money_cost:,.0f}`\n"
+                    f"**Költség:** `{cfg['pp_cost']:.0f} PP` és `{format_currency(money_cost, sym)}`\n"
                     f"**Következő vészrendelet:** `4` kör múlva"
                 ),
                 color=discord.Color.dark_red(),

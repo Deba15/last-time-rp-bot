@@ -3,9 +3,11 @@
 Egy technológia akkor kutatható, ha legalább egy előfeltétele megvan, és nem kutattad
 a kizáró párját. Egyszerre annyi projekt futhat, ahány kutatóhelyed van.
 """
+from simulation.utils import nz
 from typing import Any, Dict, List, Optional, Set
 
 import discord
+from utils.formatters import format_currency, nevelo
 from discord import app_commands
 from discord.ext import commands
 from sqlalchemy import (
@@ -127,7 +129,7 @@ async def calculate_daily_rp(session: AsyncSession, country: Country, profile: O
         pass
     fx = sum_effects(await researched_set(session, country.id))
     science_mult = 1.0 + fx.get("rp", 0.0)
-    stab_mult = 0.75 + ((country.stability or 0.5) * 0.5)
+    stab_mult = 0.75 + ((nz(country.stability, 0.5)) * 0.5)
     gs = await session.scalar(select(GameState).limit(1))
     years = float(gs.game_years_per_round or 1.0) if gs else 1.0
     yearly = (tech_base + infra_bonus) * budget_mult * mod_mult * stab_mult * science_mult * RP_PER_YEAR
@@ -193,7 +195,7 @@ async def process_research_round(session: AsyncSession, current_round: int) -> D
                 ))
         s_bonus = fx.get("stab", 0.0)
         if s_bonus > 0:
-            country.stability = clamp((country.stability or 0.5) + s_bonus, 0.0, 0.95)
+            country.stability = clamp((nz(country.stability, 0.5)) + s_bonus, 0.0, 0.95)
 
         projects = (await session.scalars(select(TechProject).where(TechProject.country_id == country.id))).all()
         if not projects:
@@ -229,7 +231,7 @@ async def process_research_round(session: AsyncSession, current_round: int) -> D
 def _tech_line(t: dict, cur_year: int, gdp: float, sym: str) -> str:
     c = cost_and_rp(t["key"], cur_year, gdp)
     ahead = f" ⚠️ +{(c['ahead_mult'] - 1) * 100:.0f}% korai" if c["years_ahead"] else ""
-    return (f"**{t['name']}** ({t['year']}) · `{c['required_rp']:.0f} RP`, `{sym}{c['cost']:,.0f}`{ahead}\n"
+    return (f"**{t['name']}** ({t['year']}) · `{c['required_rp']:.0f} RP`, `{format_currency(c['cost'], sym)}`{ahead}\n"
             f"└ {effect_text(t['fx'])}")
 
 
@@ -365,7 +367,7 @@ class ResearchCog(commands.GroupCog, group_name="research", description="Kutatá
                 seller = await session.get(Country, seller.id)
             have = await researched_set(session, country.id)
             if tech in have:
-                return await interaction.response.send_message(f"❌ A(z) **{t['name']}** már megvan.", ephemeral=True)
+                return await interaction.response.send_message(f"❌ {nevelo(t['name'], True)} **{t['name']}** már megvan.", ephemeral=True)
             if not is_available(tech, have):
                 if any(x in have for x in t["xor"]):
                     why = "a kizáró párját (" + ", ".join(tech_name(x) for x in t["xor"] if x in have) + ") már kutattad"
@@ -394,7 +396,7 @@ class ResearchCog(commands.GroupCog, group_name="research", description="Kutatá
                 req_rp = round(req_rp * 0.6, 1)
             if (country.treasury or 0.0) < cost:
                 return await interaction.response.send_message(
-                    f"❌ Nincs rá elég pénz: `{sym}{cost:,.0f}` kellene, a kincstárban `{sym}{country.treasury or 0:,.0f}` van.",
+                    f"❌ Nincs rá elég pénz: `{format_currency(cost, sym)}` kellene, a kincstárban `{format_currency(country.treasury or 0, sym)}` van.",
                     ephemeral=True)
             country.treasury -= cost
             if seller:
@@ -407,11 +409,11 @@ class ResearchCog(commands.GroupCog, group_name="research", description="Kutatá
                  if calc["years_ahead"] else "")
         if seller:
             msg = (f"📜 **{country.name}** licencet vett **{seller.name}** országtól: **{t['name']}**.\n"
-                   f"Licencdíj {seller.name} részére: `{sym}{fee:,.0f}`, teljes költség: `{sym}{cost:,.0f}`, "
+                   f"Licencdíj {seller.name} részére: `{format_currency(fee, sym)}`, teljes költség: `{format_currency(cost, sym)}`, "
                    f"kutatási igény: `{req_rp:.0f} RP` (40%-kal kevesebb).")
         else:
             msg = (f"🔬 **{country.name}** elkezdte kutatni: **{t['name']}** ({BRANCHES[t['branch']]['short']}).\n"
-                   f"Költség: `{sym}{cost:,.0f}`, kutatási igény: `{req_rp:.0f} RP`. Hatás: {effect_text(t['fx'])}.")
+                   f"Költség: `{format_currency(cost, sym)}`, kutatási igény: `{req_rp:.0f} RP`. Hatás: {effect_text(t['fx'])}.")
         await interaction.response.send_message(msg + early)
 
     @app_commands.command(name="start", description="Új technológia kutatásának indítása")

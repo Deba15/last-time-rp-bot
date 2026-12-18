@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import math
 from typing import Dict, Any, Optional, List
 
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.engine import engine, get_session
 from database.models import Base, Country, State, Province, Sector, GameState, RoundLog, Treaty
 from simulation.utils import clamp
-from utils.formatters import format_currency
+from utils.formatters import nevelo, format_currency
 from utils.audit import send_audit_log
 from cogs.country import country_autocomplete
 
@@ -509,7 +510,7 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
                     country_id=buyer.id,
                     event_type="TRADE_EXPIRED",
                     description=(
-                        f"Lejárt a(z) #{c.id} nyersanyag-szerződés ({seller.tag} → {buyer.tag}: "
+                        f"Lejárt a {c.id}. számú nyersanyag-szerződés ({seller.tag} → {buyer.tag}: "
                         f"{c.quantity_per_round:.0f} {meta['short']}/kör)."
                     ),
                 )
@@ -536,7 +537,7 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
                     round_number=current_round,
                     country_id=buyer.id,
                     event_type="TRADE_DEFAULT",
-                    description=f"Fizetésképtelenség miatt szünetelt a(z) #{c.id} nyersanyag-szerződés ({seller.tag}).",
+                    description=f"Fizetésképtelenség miatt szünetel a {c.id}. számú nyersanyag-szerződés ({seller.tag}).",
                 )
             )
             continue
@@ -668,7 +669,7 @@ class TradeOfferView(discord.ui.View):
                     round_number=rnd,
                     country_id=buyer.id,
                     event_type="TRADE_CONTRACT",
-                    description=f"Nyersanyag-szerződés: {seller.tag} -> {buyer.tag} ({self.qty:.0f} {self.resource}/kör)",
+                    description=f"Nyersanyag-szerződés: {seller.tag} → {buyer.tag} ({self.qty:.0f} {self.resource}/kör)",
                 )
             )
             await session.commit()
@@ -748,7 +749,7 @@ class TradeCog(
                 trend = "📈 Hiány (drága)" if item.stock < 380 else ("📉 Túlkínálat (olcsó)" if item.stock > 650 else "⚖️ Egyensúlyi")
                 market_lines.append(
                     f"• **{meta['name']}** — Készlet: `{item.stock:.0f}` ({trend})\n"
-                    f"  └ Vétel: `${buy_p:,.2f}/egys.` | Eladás: `${sell_p:,.2f}/egys.`"
+                    f"  └ Vétel: `{format_currency(buy_p)}/egys.` | Eladás: `{format_currency(sell_p)}/egys.`"
                 )
             embed.add_field(name="📊 Világpiaci árfolyamok", value="\n".join(market_lines), inline=False)
 
@@ -800,7 +801,7 @@ class TradeCog(
             if cur_lvl >= info["max_level"]:
                 reason = "természetes lelőhellyel max. 10. szint" if info["has_deposit"] else "lelőhely nélküli szintetikus/mélyfúrásos üzem max. 5. szint"
                 return await interaction.followup.send(
-                    f"🏆 A(z) **{meta['name']}** kitermelése elérte a maximális szintet ({reason})!",
+                    f"🏆 {nevelo(meta['short'], True)} **{meta['name']}** kitermelése elérte a maximális szintet ({reason})!",
                     ephemeral=True,
                 )
 
@@ -930,7 +931,7 @@ class TradeCog(
         await interaction.followup.send(
             f"🚢 **{country.name} ({country.tag})** vásárolt **{mennyiseg} egység {meta['name']}** nyersanyagot a világpiacról "
             f"`{format_currency(total_cost, sym)}` értékben.\n"
-            f"• Új világpiaci spot ár: `${new_spot:,.2f}/egys.` (maradék piaci készlet: `{item.stock:.0f}`)"
+            f"• Új világpiaci spot ár: `{format_currency(new_spot)}/egys.` (maradék piaci készlet: `{item.stock:.0f}`)"
         )
 
     # -----------------------------------------------------------------
@@ -989,7 +990,7 @@ class TradeCog(
         await interaction.followup.send(
             f"💰 **{country.name} ({country.tag})** értékesített **{mennyiseg} egység {meta['name']}** nyersanyagot a világpiacon "
             f"`{format_currency(total_revenue, sym)}` bevételért (-10% fuvardíj levonva).\n"
-            f"• Új világpiaci spot ár: `${new_spot:,.2f}/egys.` (piaci készlet: `{item.stock:.0f}`)"
+            f"• Új világpiaci spot ár: `{format_currency(new_spot)}/egys.` (piaci készlet: `{item.stock:.0f}`)"
         )
 
     # -----------------------------------------------------------------
@@ -1123,7 +1124,7 @@ class TradeCog(
                 return await interaction.response.send_message("❌ Nem található ilyen aktív szerződésed.", ephemeral=True)
 
             contract.is_active = False
-            country.stability = clamp((country.stability or 0.5) - 0.02, 0.0, 1.0)
+            country.stability = clamp((nz(country.stability, 0.5)) - 0.02, 0.0, 1.0)
             await session.commit()
 
         await interaction.response.send_message(
@@ -1148,10 +1149,10 @@ class TradeCog(
             await session.commit()
 
         await interaction.response.send_message(
-            f"🛠️ **[GM]** A(z) **{RESOURCE_META[nyersanyag.value]['name']}** világpiaci készlete `{item.stock:.0f}` egységre módosult (új spot ár: `${new_spot:,.2f}`).",
+            f"🛠️ **[GM]** {nevelo(RESOURCE_META[nyersanyag.value]['short'], True)} **{RESOURCE_META[nyersanyag.value]['name']}** világpiaci készlete `{item.stock:.0f}` egységre módosult (új spot ár: `{format_currency(new_spot)}`).",
             ephemeral=True,
         )
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(TradeCog(bot))
+    await bot.add_cog(TradeCog(bot))

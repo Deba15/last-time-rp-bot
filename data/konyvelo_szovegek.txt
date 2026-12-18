@@ -1,0 +1,219 @@
+# A KÖNYVELŐ SZÖVEGEI
+# ------------------
+# Ezeket az üzeneteket küldi a bot privátban a játékosoknak.
+#
+#  - A [szögletes zárójeles] nevet NE írd át, arról ismeri fel a bot a helyzetet.
+#  - Alatta az első sor a cím, a többi a megjegyzés.
+#  - Több változatot is írhatsz: tegyél közéjük egy === sort, a bot véletlenül választ.
+#  - Ha egy helyzet alatt nincs szöveg, arról a bot nem küld üzenetet.
+#  - A # jellel kezdődő sorok csak nektek szólnak, nem mennek ki.
+#  - Behelyettesíthető: {orszag} = az ország neve, {ertek} = az aktuális adat,
+#    {nev} = a másik fél, háború, régió vagy szerződés neve (ahol van ilyen).
+#  - Mentés után újraindítás nélkül is az új szöveg megy ki.
+
+
+# ==================== RP ÉS BELÜGYEK ====================
+
+[rp_emlekezteto]
+# Mikor: 3 napja nem küldött be belügyet. {ertek} = hány napja
+📜 {orszag} népe a vezetőjére vár!
+Megjegyzés: {ertek} napja nem érkezett tőled belügy. Írj egy RP-t!
+
+[keves_belugy]
+# Mikor: az utolsó 3 lezárt körben 2-nél kevesebb belügyet írt. {ertek} = hányat
+🖋️ Kevés belügyet írsz!
+Megjegyzés: Az utolsó 3 körben ennyi belügyed volt: {ertek}. Belügyekkel javíthatsz az országod helyzetén.
+
+[kulcscsata_rp]
+# Mikor: nyitott kulcscsatája van, de még nem csatolt hozzá hadi RP-t. {nev} = régió és háború
+⚔️ Kulcscsata vár a parancsodra!
+Megjegyzés: {nev}. Írd meg a hadi RP-t, mert anélkül bírálják el a csatát.
+
+
+# ==================== AMERIKAI ELNÖKVÁLASZTÁS ====================
+
+[valasztas_gyozelem]
+# Mikor: kihirdették az elnökválasztást, és a kormányzó párt hatalmon maradt.
+# {nev} = az új elnök és pártja, {ertek} = a jelöltek elektorai
+🗳️ Megtartottad a Fehér Házat!
+Megjegyzés: Megválasztott elnök: {nev}. Elektorok: {ertek}.
+
+[valasztas_vereseg]
+# Mikor: kihirdették az elnökválasztást, és más párt győzött.
+# {nev} = az új elnök és pártja, {ertek} = a jelöltek elektorai
+🗳️ Elbukott a kormánypárt! Új elnök költözik a Fehér Házba
+Megjegyzés: Megválasztott elnök: {nev}. Elektorok: {ertek}.
+
+
+# ==================== INFLÁCIÓ ÉS VALUTA ====================
+
+[inflacio_emelkedik]
+# Mikor: infláció 8% fölött. {ertek} = infláció
+❗Az infláció emelkedik! Országodban elszállnak az árak❗
+Megjegyzés: Az infláció emelkedik, de még kezelhető.
+
+[inflacio_kritikus]
+# Mikor: infláció 20% fölött. {ertek} = infláció
+‼️Az infláció kritikus! Drága a kenyér‼️
+Megjegyzés: Az infláció veszélyesen nő. Ha nincs kezelve, hiperinflációba fordulhat át.
+
+[hiperinflacio]
+# Mikor: infláció 50% fölött. {ertek} = infláció
+❌ Hiperinfláció következett be! A kenyeret lopják ❌
+
+[deflacio]
+# Mikor: infláció 0% alatt. {ertek} = infláció
+❄️ Defláció! Esnek az árak, áll a kereskedelem
+Megjegyzés: Az infláció {ertek}. A kereslet hiánya fékezi a gazdaságot.
+
+[valutafedezet_alacsony]
+# Mikor: aranyfedezet 15% alatt. {ertek} = fedezet
+🪙 Fogy az arany a pénz mögül!
+Megjegyzés: A valuta fedezete már csak {ertek}. Minél kisebb, annál jobban növeli az inflációt a pénznyomtatás.
+
+
+# ==================== KINCSTÁR, ADÓSSÁG, GAZDASÁG ====================
+
+[kincstar_fogy]
+# Mikor: hiányos a költségvetés, és a pénz legfeljebb 2 körre elég. {ertek} = kincstár
+💸 Fogy a pénz a kincstárból!
+Megjegyzés: A kincstárban {ertek} maradt. Ekkora hiánnyal legfeljebb 2 körig elég.
+
+[kincstar_ures]
+# Mikor: a kincstár üres. {ertek} = kincstár
+🕳️ Üres a kincstár!
+Megjegyzés: A további hiány államadósság lesz, vagy ha be van kapcsolva, pénznyomtatás fedezi.
+
+[adossag_magas]
+# Mikor: államadósság a GDP 60%-a fölött. {ertek} = GDP-arány
+🏦 Nő az államadósság!
+Megjegyzés: Az adósság már a GDP {ertek}-a. A kamatot minden körben fizetned kell.
+
+[adossag_kritikus]
+# Mikor: államadósság a GDP 100%-a fölött. {ertek} = GDP-arány
+🏦 Az ország nyakig ül az adósságban!
+Megjegyzés: Az adósság a GDP {ertek}-a. Törleszts vagy csökkentsd a kiadásokat!
+
+[gazdasag_zsugorodik]
+# Mikor: a GDP csökken. {ertek} = növekedés
+📉 Zsugorodik a gazdaság!
+Megjegyzés: A GDP változása: {ertek}.
+
+[gazdasag_osszeomlik]
+# Mikor: a GDP legalább 5%-kal csökken. {ertek} = növekedés
+🏚️ Összeomlóban a gazdaság! Bezárnak a gyárak
+Megjegyzés: A GDP változása: {ertek}.
+
+[jovatetel_veszelyben]
+# Mikor: nincs elég pénze a következő jóvátételi részletre. {ertek} = részlet, {nev} = kinek fizet
+📄 Nincs meg a pénz a jóvátételre!
+Megjegyzés: A következő részlet {ertek}, a jogosult: {nev}.
+
+[jovatetel_elmaradt]
+# Mikor: már elmaradt fizetése van, és a következőre sincs pénze. {ertek} = elmaradások száma, {nev} = kinek
+📄 Elmaradt a jóvátétel!
+Megjegyzés: A jogosult: {nev}. Elmaradt részletek: {ertek}. Minden mulasztás rontja a stabilitást.
+
+
+# ==================== BELPOLITIKA ====================
+
+[stabilitas_alacsony]
+# Mikor: stabilitás 35% alatt. {ertek} = stabilitás
+😠 Nő az elégedetlenség az országban!
+Megjegyzés: A stabilitás {ertek}. Az ellenzék erősödik.
+
+[stabilitas_kritikus]
+# Mikor: stabilitás 25% alatt. {ertek} = stabilitás
+🔥 Tüntetések az utcákon! Inog a kormány
+Megjegyzés: A stabilitás {ertek}. 15% alatt forradalmi válság tör ki.
+
+[forradalom]
+# Mikor: stabilitás 15% alatt. {ertek} = stabilitás
+🚩 Forradalmi válság! A nép az utcán van
+Megjegyzés: A stabilitás {ertek}. Azonnal lépned kell!
+
+[ellenzek_erosodik]
+# Mikor: ellenzék ereje 50% fölött. {ertek} = ellenzék ereje
+📢 Erősödik az ellenzék!
+Megjegyzés: Az ellenzék ereje {ertek}.
+
+[ellenzek_kritikus]
+# Mikor: ellenzék ereje 75% fölött. {ertek} = ellenzék ereje
+📢 Az ellenzék a hatalom kapujában!
+Megjegyzés: Az ellenzék ereje {ertek}.
+
+[korrupcio_magas]
+# Mikor: korrupció 50% fölött. {ertek} = korrupció
+🤝 Kenőpénz nélkül semmi sem megy!
+Megjegyzés: A korrupció {ertek}. Csökkenti az adóbevételt és a stabilitást.
+
+[korrupcio_kritikus]
+# Mikor: korrupció 70% fölött. {ertek} = korrupció
+🐀 Széthordják az országot!
+Megjegyzés: A korrupció {ertek}.
+
+
+# ==================== HADSEREG ÉS HÁBORÚ ====================
+
+[hadsereg_elegedetlen]
+# Mikor: a hadsereg lojalitása 50% alatt. {ertek} = lojalitás
+🎖️ Zúgolódik a hadsereg!
+Megjegyzés: A lojalitás {ertek}. 30% alatt puccs fenyeget.
+
+[puccsveszely]
+# Mikor: a hadsereg lojalitása 30% alatt. {ertek} = lojalitás
+🗡️ Puccsveszély! A tisztek szervezkednek
+Megjegyzés: A lojalitás {ertek}.
+
+[haboru]
+# Mikor: az ország hadban áll (háborúnként egyszer). {nev} = a háború neve
+⚔️ Országod hadban áll!
+Megjegyzés: {nev}
+
+[haborus_faradtsag]
+# Mikor: háborús fáradtság 50% fölött. {ertek} = fáradtság, {nev} = a háború neve
+🥀 A nép belefáradt a háborúba!
+Megjegyzés: {nev}, háborús fáradtság: {ertek}.
+
+[haborus_kimerules]
+# Mikor: háborús fáradtság 80% fölött. {ertek} = fáradtság, {nev} = a háború neve
+⚰️ Az ország kimerült, elfogytak a tartalékok!
+Megjegyzés: {nev}, háborús fáradtság: {ertek}.
+
+[terulet_elveszett]
+# Mikor: az ellenség elfoglalta legalább egy régióját. {ertek} = hány régiót, {nev} = melyeket
+🗺️ Az ellenség a földünkön áll!
+Megjegyzés: Elfoglalt régiók ({ertek}): {nev}
+
+
+# ==================== KÜLÜGY, GYARMATOK, KUTATÁS, VILÁG ====================
+
+[szerzodes_lejar]
+# Mikor: egy szerződése a mostani vagy a következő kör zárásakor lejár. {nev} = másik ország
+📜 Lejár egy szerződésed!
+Megjegyzés: A másik fél: {nev}. Ha kell még, kössetek újat.
+
+[gyarmat_autonomia]
+# Mikor: egy alattvalója 75 fölötti autonómiát ért el. {ertek} = autonómia, {nev} = alattvaló
+🏴 Mozgolódnak a gyarmaton!
+Megjegyzés: {nev} autonómiája {ertek}/100. 100-nál békésen is kiválhat.
+
+[gyarmat_kivalhat]
+# Mikor: egy alattvalója elérte a 100-as autonómiát. {nev} = alattvaló
+🏴 Egy alattvalód bármikor kiválhat!
+Megjegyzés: {nev} autonómiája elérte a 100-at.
+
+[kutatas_all]
+# Mikor: egyetlen kutatása sem fut
+🔬 Tétlenül ülnek a tudósok!
+Megjegyzés: Most nem fut kutatásod. Indíts egyet!
+
+[vilaggazdasag_tulfutott]
+# Mikor: túlfűtött a világpiac
+🎈 Túlfűtött a világpiac! Tőzsdekrach fenyeget
+Megjegyzés: Érdemes tartalékot gyűjteni és csökkenteni az adósságot.
+
+[vilagvalsag]
+# Mikor: világgazdasági válság van
+📉 Kitört a világválság!
+Megjegyzés: A válság a te országod gazdaságát is visszafogja.

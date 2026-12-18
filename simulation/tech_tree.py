@@ -245,7 +245,8 @@ def _hoi4_effect(key: str, t: dict, n_branch: Dict[str, int]) -> Dict[str, float
 
 
 def _load() -> Dict[str, dict]:
-    raw = json.load(open(os.path.join(ROOT, "data", "tech_hoi4.json"), encoding="utf-8"))
+    with open(os.path.join(ROOT, "data", "tech_hoi4.json"), encoding="utf-8") as f:
+        raw = json.load(f)
     src = raw["techs"]
     # kihagyott technológiák kiiktatása: a gyerek a kihagyott szülő előfeltételeit örökli
     def real_reqs(k, seen=()):
@@ -293,8 +294,8 @@ def _load() -> Dict[str, dict]:
 
 
 TECHS: Dict[str, dict] = _load()
-START_1936: Dict[str, List[str]] = json.load(
-    open(os.path.join(ROOT, "data", "tech_hoi4.json"), encoding="utf-8"))["start_1936"]
+with open(os.path.join(ROOT, "data", "tech_hoi4.json"), encoding="utf-8") as _f:
+    START_1936: Dict[str, List[str]] = json.load(_f)["start_1936"]
 
 
 FOLDERS: Dict[str, str] = {

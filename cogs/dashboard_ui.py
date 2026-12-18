@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import datetime
 from typing import Optional
 
@@ -28,19 +29,7 @@ from simulation.utils import clamp
 from cogs.country import country_autocomplete
 
 
-GOV_LABELS_HU = {
-    "democracy": "🏛️ Parlamentáris demokrácia",
-    "fascism": "🦅 Totalitárius nacionalizmus / fasizmus",
-    "communism": "☭ Kommunizmus / tanácsrendszer",
-    "authoritarian": "👑 Autoriter / Monarchia",
-    "monarchy": "👑 Monarchia",
-}
-
-ECON_LABELS_HU = {
-    "free_market": "🏛️ Szabadpiaci kapitalizmus",
-    "hybrid": "⚖️ Vegyes / irányított gazdaság",
-    "planned": "🏭 Állami tervgazdaság",
-}
+from utils.cimkek import GOV_LABELS_HU, ECON_LABELS_HU  # noqa: E402
 
 SECTOR_LABELS_HU = {
     "agriculture": "🌾 Mezőgazdaság",
@@ -85,7 +74,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
         gs = await session.scalar(select(GameState).limit(1))
         cur_round = gs.current_round if gs else 0
         game_years_per_round = float(gs.game_years_per_round or 0.5) if gs else 0.5
-        game_year = (gs.start_year + int(cur_round * game_years_per_round)) if gs else 1936
+        game_year = (gs.start_year + int(cur_round * game_years_per_round)) if gs else 1921
         sym = country.currency_symbol or "$"
 
         # Opcionális almodul-adatok biztonságos lekérdezése
@@ -102,8 +91,8 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 pp_val = float(prof.political_power or 0.0)
                 ruling_party = prof.ruling_party or "Nemzeti Kormány"
                 opposition = float(prof.opposition_strength or 0.20)
-            stab = float(country.stability or 0.5)
-            corr = float(country.corruption or 0.3)
+            stab = float(nz(country.stability, 0.5))
+            corr = float(nz(country.corruption, 0.3))
             lit = float(country.literacy_rate or 0.5)
             pp_gain = clamp(10.0 + (stab * 12.0) + (lit * 5.0) - (corr * 8.0), 3.0, 28.0)
         except Exception:
@@ -153,7 +142,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
             debt_ratio = ((country.national_debt or 0.0) / country.gdp * 100.0) if (country.gdp or 0) > 0 else 0.0
 
             war_banner = (
-                f"🚨 **AKTÍV HÁBORÚ ({len(active_wars)} db)**"
+                f"🚨 **Háborúban áll** ({len(active_wars)} háború)"
                 if active_wars
                 else "🕊️ Békeállapot"
             )
@@ -173,7 +162,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                     f"• **GDP:** `{format_currency(country.gdp or 0, sym)}` ({format_percentage(country.gdp_growth_rate or 0)})\n"
                     f"• **Kincstár:** `{format_currency(country.treasury or 0, sym)}`\n"
                     f"• **Államadósság:** `{format_currency(country.national_debt or 0, sym)}` (`{debt_ratio:.1f}%` GDP)\n"
-                    f"• **Adókulcs:** `{(country.tax_rate or 0.25) * 100:.1f}%`"
+                    f"• **Adókulcs:** `{(nz(country.tax_rate, 0.25)) * 100:.1f}%`"
                 ),
                 inline=True,
             )
@@ -189,8 +178,8 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 inline=True,
             )
 
-            stab_bar = create_progress_bar(country.stability or 0.5, 1.0, length=8)
-            corr_bar = create_progress_bar(country.corruption or 0.3, 1.0, length=8)
+            stab_bar = create_progress_bar(nz(country.stability, 0.5), 1.0, length=8)
+            corr_bar = create_progress_bar(nz(country.corruption, 0.3), 1.0, length=8)
             embed.add_field(
                 name="⚖️ Belpolitikai egyensúly",
                 value=(

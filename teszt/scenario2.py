@@ -60,6 +60,31 @@ def aktiv(nev):
     return r is not None and r[1] == "active"
 
 
+def kovetkezo_tech(tag, ag):
+    """Az ág legkorábbi évszámú, most kutatható technológiája (ami még nem kész és nem fut)."""
+    from simulation.tech_tree import TECHS, available
+    c = db()
+    cid = c.execute("select id from countries where tag=?", (tag,)).fetchone()[0]
+    have = {r[0] for r in c.execute("select tech_key from researched_techs where country_id=?", (cid,))}
+    futo = {r[0] for r in c.execute("select tech_key from tech_projects where country_id=?", (cid,))}
+    for t in sorted(available(have, ag), key=lambda t: t["year"]):
+        if t["key"] not in futo:
+            return t["key"]
+    return None
+
+
+def partok(tag):
+    c = db()
+    return [r for r in c.execute("select p.id, p.short from political_parties p join countries c on c.id=p.country_id "
+                                 "where c.tag=? and not p.is_banned order by p.support desc", (tag,))]
+
+
+def fuggo_valasztasok():
+    c = db()
+    return [r[0] for r in c.execute("select c.tag from elections e join countries c on c.id=e.country_id "
+                                    "where e.status='jóváhagyásra vár'")]
+
+
 def egyseg(tag, ev):
     if tag in FLOTTA and ev % 4 == 0:
         return "destroyer" if ev < 1938 else "cruiser"
@@ -163,7 +188,16 @@ async def FORGATOKONYV(h, KOR, osszesito):
         # ---------- minden ország rutinja ----------
         for n, t in enumerate(ORSZAGOK):
             ag = KUTATAS.get(t, KUTATAS["default"])
-            await run(t, "research start", branch=ag[kor % len(ag)])
+            tk = kovetkezo_tech(t, ag[kor % len(ag)]) or kovetkezo_tech(t, ag[(kor + 1) % len(ag)])
+            if tk:
+                await run(t, "research start", technologia=tk)
+            # választás: a kormánypárt kampánya minden második évben
+            if (kor + n) % 2 == 1:
+                pp = partok(t)
+                if pp:
+                    tr, gdp = kassza(t)
+                    if tr and tr > 0:
+                        await run(t, "valasztas kampany", part=str(pp[0][0]), osszeg=max(1, int(min(tr * 0.02, gdp * 0.002))))
             if (kor + n) % 2 == 0:
                 tr, gdp = kassza(t)
                 db_szam = max(1, min(20, int(gdp / 15e9)))
@@ -331,6 +365,29 @@ async def FORGATOKONYV(h, KOR, osszesito):
                 if (kor - hb.kezd) % 3 == 0:
                     w = war_id(nev)
                     await run(hb.vedo, "war status", cel="info", war_id=w[0])
+
+        # ---------- választások ----------
+        if kor == 1:
+            await run("HUN", "valasztas info", cel="info")
+            await run("SOV", "valasztas info", cel="info", orszag="SOV")
+        if kor == 4:
+            await run("ENG", "valasztas elorehozott", megj="Előrehozott választás Nagy-Britanniában")
+        if kor == 5:
+            await run("HUN", "valasztas part_alapitas", nev="Nemzeti Radikális Párt", ideologia="nac", rovidites="NRP")
+        if kor == 8:
+            await run("SWE", "valasztas part_alapitas", nev="Svéd Agrárszövetség", ideologia="agrar")
+            await run("GER", "valasztas part_alapitas", nev="Szovjetbarát tömb", ideologia="komm", megj="Nem demokratikus államban is lehet?")
+        if kor == 14:
+            await run("SOV", "valasztas part_alapitas", nev="Ellenzéki Blokk", ideologia="lib", megj="Kommunista államban tiltott kell legyen")
+        if kor == 10:
+            await run("GM", "valasztas gm_tamogatottsag", orszag="GER", part="NSDAP", ertek=18.0, megj="Válság: az NSDAP megugrik")
+        fv = fuggo_valasztasok()
+        if fv:
+            await run("GM", "valasztas gm_varolista", cel="info")
+            for i, tg in enumerate(fv):
+                if i % 2 == 0:  # a felét a GM hagyja jóvá, a többit a bot hirdeti ki körzáráskor
+                    await run("GM", "valasztas gm_jovahagy", orszag=tg)
+            await run("GM", "valasztas eredmenyek", cel="info", orszag=fv[0])
 
         # ---------- GM körzárás ----------
         await run("GM", "kor close")
