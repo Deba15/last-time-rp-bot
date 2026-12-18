@@ -2,18 +2,20 @@
 Game constants and configuration values for the simulation engine.
 """
 
-MAX_GROWTH_RATE = 0.035
+MAX_GROWTH_RATE = 0.06            # felzárkózó, jól kormányzott ország + konjunktúra
 MIN_GROWTH_RATE = -0.20
-BASE_PRODUCTIVITY = 5000
-MAX_PRODUCTIVITY = 80000
+# 1921-es szintre kalibrálva: az USA a potenciálja közelében, a szegény országok 20-50%-on állnak,
+# így van hova felzárkózni, és a kormányzás minősége (stabilitás, korrupció, adó) számít.
+BASE_PRODUCTIVITY = 300
+MAX_PRODUCTIVITY = 6800
 OPTIMAL_TAX_RATES = {'free_market': 0.22, 'planned': 0.55, 'hybrid': 0.35}
 WORKING_AGE_RATIO = 0.65
 DEBT_INTEREST_RATE = 0.03
 
 # Növekedés: évi trend + a potenciáltól való lemaradás arányában plafonos felzárkózás
-GROWTH_TREND = 0.015
+GROWTH_TREND = 0.010
 GROWTH_CATCHUP_MAX = 0.02
-GROWTH_MULT_DAMPING = 0.5          # stabilitás/tech/infra szorzó hatásának tompítása
+GROWTH_MULT_DAMPING = 0.75         # stabilitás/tech/infra szorzó hatásának tompítása
 STATE_ENTERPRISE_INCOME_RATIO = 0.015  # állami vállalati bevétel a szektortermelés arányában
 
 SECTOR_DEFINITIONS = {

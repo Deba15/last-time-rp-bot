@@ -1,6 +1,7 @@
 """
 Round management system.
 """
+from simulation.utils import nz
 import asyncio
 import importlib
 from typing import Dict, Any, List
@@ -165,7 +166,7 @@ class RoundManager:
             underfunded_floors = budget_result.get("underfunded_floors") or []
             if cash_depleted:
                 country.infrastructure_level = clamp((country.infrastructure_level or 3.0) - 0.05 * game_years, 0.5, 10.0)
-                country.stability = clamp((country.stability or 0.5) - 0.02, 0.0, 0.95)
+                country.stability = clamp((nz(country.stability, 0.5)) - 0.02, 0.0, 0.95)
                 country.literacy_rate = clamp((country.literacy_rate or 0.5) - 0.005 * game_years, 0.05, 1.0)
                 if demo_result["total_change"] > 0:
                     demo_result["total_change"] = int(demo_result["total_change"] * 0.8)
@@ -185,19 +186,19 @@ class RoundManager:
             corruption_floor = max(0.05, base_floor - (country.technology_level or 3.0) * 0.004)
 
             if civ_ratio >= 0.02:
-                if (country.corruption or 0.3) > corruption_floor:
+                if (nz(country.corruption, 0.3)) > corruption_floor:
                     country.corruption = max(
                         corruption_floor,
-                        (country.corruption or 0.3) - clamp(civ_ratio * 0.20, 0.002, 0.010),
+                        (nz(country.corruption, 0.3)) - clamp(civ_ratio * 0.20, 0.002, 0.010),
                     )
                 country.stability = clamp(
-                    (country.stability or 0.5) + clamp(civ_ratio * 0.12, 0.001, 0.008),
+                    (nz(country.stability, 0.5)) + clamp(civ_ratio * 0.12, 0.001, 0.008),
                     0.0,
                     0.95,
                 )
             else:
-                country.corruption = clamp((country.corruption or 0.3) + 0.01, 0.0, 1.0)
-                country.stability = clamp((country.stability or 0.5) - 0.01, 0.0, 0.95)
+                country.corruption = clamp((nz(country.corruption, 0.3)) + 0.01, 0.0, 1.0)
+                country.stability = clamp((nz(country.stability, 0.5)) - 0.01, 0.0, 0.95)
 
             for state in country.states:
                 if state.id in demo_result.get("state_results", {}):
@@ -210,14 +211,16 @@ class RoundManager:
 
             country.treasury = (country.treasury or 0) + budget_result["balance"]
 
-            # Parlagon heverő kincstár (lágy fék)
+            # Parlagon heverő kincstár: a GDP 25%-a feletti rész évi 20%-a elfolyik
+            # (pazarlás, lobbik, árfolyamveszteség). Így a pénzt érdemes elkölteni, nem halmozni.
             hoard_unrest = False
-            if (country.gdp or 0.0) > 0 and country.treasury > country.gdp * 0.50:
-                excess = country.treasury - (country.gdp * 0.50)
-                erosion = excess * 0.03 * game_years
-                country.treasury -= erosion
-                if (country.tax_rate or 0.25) > 0.30:
-                    country.stability = clamp((country.stability or 0.5) - 0.015 * game_years, 0.0, 0.95)
+            hoard_erosion = 0.0
+            if (country.gdp or 0.0) > 0 and country.treasury > country.gdp * 0.25:
+                excess = country.treasury - (country.gdp * 0.25)
+                hoard_erosion = excess * 0.20 * game_years
+                country.treasury -= hoard_erosion
+                if (nz(country.tax_rate, 0.25)) > 0.30:
+                    country.stability = clamp((nz(country.stability, 0.5)) - 0.015 * game_years, 0.0, 0.95)
                     hoard_unrest = True
 
             # Ha mínuszba megy a kincstár és nincs bekapcsolva az automatikus pénznyomtatás,
@@ -230,14 +233,14 @@ class RoundManager:
             # Világgazdasági ciklus stabilitási hatása
             crisis_fx = calculate_country_crisis_exposure(country, global_eco)
             if crisis_fx["stability_delta"] != 0.0:
-                country.stability = clamp((country.stability or 0.5) + crisis_fx["stability_delta"], 0.0, 0.95)
+                country.stability = clamp((nz(country.stability, 0.5)) + crisis_fx["stability_delta"], 0.0, 0.95)
 
             country.construction_used_this_round = 0.0
 
             await expire_modifiers(country.id, current_round, session)
             await self.update_stability(country, budget_result, demo_result, session)
 
-            events = await self.check_automatic_events(country, session)
+            events = await self.check_automatic_events(country, session, current_round)
             if underfunded_floors:
                 events.append({
                     "type": "mandatory_floor_topup",
@@ -247,6 +250,12 @@ class RoundManager:
                 events.append({
                     "type": "fiscal_amortization",
                     "message": "Deficit és üres kincstár miatti amortizáció (-0.05 infra, -2% stab, -0.5% írástudás).",
+                })
+            if hoard_erosion > 0:
+                events.append({
+                    "type": "treasury_idle",
+                    "message": (f"Parlagon heverő kincstár: a GDP 25%-a feletti tartalékból "
+                                f"{format_currency(hoard_erosion, country.currency_symbol or '$')} elfolyt."),
                 })
             if hoard_unrest:
                 events.append({
@@ -269,7 +278,7 @@ class RoundManager:
                 data={
                     "gdp": round(float(country.gdp or 0.0), 2),
                     "total_population": int(pop_now),
-                    "stability": round(float(country.stability or 0.5), 4),
+                    "stability": round(float(nz(country.stability, 0.5)), 4),
                     "events": events,
                 },
             )
@@ -336,29 +345,65 @@ class RoundManager:
         if budget_result["balance"] > 0:
             stability_change += 0.008
         else:
-            stability_change -= 0.02
+            # Hiány: csak akkor rázza meg az országot, ha nincs mögötte tartalék. Egy gyarmati
+            # sarcból hízó kincstárú birodalom kis költségvetési hiánya nem okoz zavargást.
+            gdp = max(1.0, float(country.gdp or 0.0))
+            tartalek = float(country.treasury or 0.0) / gdp
+            if tartalek < 0.10:
+                stability_change -= 0.02
 
         corr = getattr(country, "corruption", 0.3)
         stability_change -= corr * 0.05
 
-        stab = float(country.stability or 0.5)
+        stab = float(nz(country.stability, 0.5))
         high_stab_drag = max(0.0, (stab - 0.72) * 0.06)
 
         country.stability = clamp(stab + stability_change - high_stab_drag, 0.0, 0.95)
 
-    async def check_automatic_events(self, country: Country, session: AsyncSession) -> List[Dict[str, Any]]:
+    async def check_automatic_events(self, country: Country, session: AsyncSession,
+                                     current_round: int = 0) -> List[Dict[str, Any]]:
         """Check thresholds for automatic events."""
         events = []
-        stability = getattr(country, "stability", 0.5)
+        stability = nz(country.stability, 0.5)
         eco_sys = getattr(country, "economic_system", "hybrid")
 
         if stability < 0.15:
-            events.append({"type": "revolution", "message": "Forradalmi válság tört ki az alacsony stabilitás miatt!"})
+            events.extend(await self._forradalmi_valsag(country, session, current_round))
 
         if stability < 0.25 and eco_sys == "free_market":
             events.append({"type": "capital_flight", "message": "Súlyos tőkemenekülés indult meg az országból."})
 
         return events
+
+    async def _forradalmi_valsag(self, country: Country, session: AsyncSession, current_round: int) -> List[Dict[str, Any]]:
+        """15% alatti stabilitásnál a válság kitör: zavargások, tőkekivonás, gazdasági visszaesés.
+        Utána az új rend (vagy a megtorlás) ideiglenesen konszolidál, így az ország nem ragad 0%-on.
+        Négy körön belül csak egyszer törhet ki."""
+        from database.models import Modifier
+        NEV = "Forradalmi zűrzavar"
+        korabbi = (await session.execute(
+            select(Modifier).where(Modifier.country_id == country.id, Modifier.name == NEV,
+                                   Modifier.applied_round > current_round - 4)
+        )).scalars().first()
+        if korabbi:
+            return [{"type": "revolution_unrest",
+                     "message": "A forradalmi válság még tart, az ország nem konszolidálódott."}]
+
+        veszteseg = max(0.0, float(country.treasury or 0.0)) * 0.10
+        country.treasury = float(country.treasury or 0.0) - veszteseg
+        country.corruption = clamp(nz(country.corruption, 0.3) + 0.05, 0.0, 1.0)
+        country.stability = clamp(nz(country.stability, 0.5) + 0.15, 0.0, 0.95)
+        session.add(Modifier(
+            country_id=country.id, name=NEV, modifier_type="GROWTH", value=-0.03,
+            description="Sztrájkok, zavargások, tőkemenekülés a forradalmi válság után",
+            applied_round=current_round, expires_round=current_round + 2, is_active=True,
+        ))
+        szoveg = (f"Forradalmi válság tört ki ({country.name}): zavargások és sztrájkok, "
+                  f"a kincstár 10%-a elúszott, két évig -3% GDP-növekedés, +5% korrupció. "
+                  f"A rend helyreállítása után a stabilitás {country.stability * 100:.0f}%.")
+        session.add(RoundLog(round_number=current_round, country_id=country.id,
+                             event_type="REVOLUTION", description=szoveg))
+        return [{"type": "revolution", "message": szoveg}]
 
     async def generate_round_report(self, country: Country, results: Dict[str, Any], session: AsyncSession) -> Dict[str, Any]:
         """Create structured report for Discord display."""

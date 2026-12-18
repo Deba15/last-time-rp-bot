@@ -3,6 +3,7 @@
 Egy technológia akkor kutatható, ha legalább egy előfeltétele megvan, és nem kutattad
 a kizáró párját. Egyszerre annyi projekt futhat, ahány kutatóhelyed van.
 """
+from simulation.utils import nz
 from typing import Any, Dict, List, Optional, Set
 
 import discord
@@ -128,7 +129,7 @@ async def calculate_daily_rp(session: AsyncSession, country: Country, profile: O
         pass
     fx = sum_effects(await researched_set(session, country.id))
     science_mult = 1.0 + fx.get("rp", 0.0)
-    stab_mult = 0.75 + ((country.stability or 0.5) * 0.5)
+    stab_mult = 0.75 + ((nz(country.stability, 0.5)) * 0.5)
     gs = await session.scalar(select(GameState).limit(1))
     years = float(gs.game_years_per_round or 1.0) if gs else 1.0
     yearly = (tech_base + infra_bonus) * budget_mult * mod_mult * stab_mult * science_mult * RP_PER_YEAR
@@ -194,7 +195,7 @@ async def process_research_round(session: AsyncSession, current_round: int) -> D
                 ))
         s_bonus = fx.get("stab", 0.0)
         if s_bonus > 0:
-            country.stability = clamp((country.stability or 0.5) + s_bonus, 0.0, 0.95)
+            country.stability = clamp((nz(country.stability, 0.5)) + s_bonus, 0.0, 0.95)
 
         projects = (await session.scalars(select(TechProject).where(TechProject.country_id == country.id))).all()
         if not projects:

@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import datetime
 from typing import Optional
 
@@ -90,8 +91,8 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 pp_val = float(prof.political_power or 0.0)
                 ruling_party = prof.ruling_party or "Nemzeti Kormány"
                 opposition = float(prof.opposition_strength or 0.20)
-            stab = float(country.stability or 0.5)
-            corr = float(country.corruption or 0.3)
+            stab = float(nz(country.stability, 0.5))
+            corr = float(nz(country.corruption, 0.3))
             lit = float(country.literacy_rate or 0.5)
             pp_gain = clamp(10.0 + (stab * 12.0) + (lit * 5.0) - (corr * 8.0), 3.0, 28.0)
         except Exception:
@@ -161,7 +162,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                     f"• **GDP:** `{format_currency(country.gdp or 0, sym)}` ({format_percentage(country.gdp_growth_rate or 0)})\n"
                     f"• **Kincstár:** `{format_currency(country.treasury or 0, sym)}`\n"
                     f"• **Államadósság:** `{format_currency(country.national_debt or 0, sym)}` (`{debt_ratio:.1f}%` GDP)\n"
-                    f"• **Adókulcs:** `{(country.tax_rate or 0.25) * 100:.1f}%`"
+                    f"• **Adókulcs:** `{(nz(country.tax_rate, 0.25)) * 100:.1f}%`"
                 ),
                 inline=True,
             )
@@ -177,8 +178,8 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 inline=True,
             )
 
-            stab_bar = create_progress_bar(country.stability or 0.5, 1.0, length=8)
-            corr_bar = create_progress_bar(country.corruption or 0.3, 1.0, length=8)
+            stab_bar = create_progress_bar(nz(country.stability, 0.5), 1.0, length=8)
+            corr_bar = create_progress_bar(nz(country.corruption, 0.3), 1.0, length=8)
             embed.add_field(
                 name="⚖️ Belpolitikai egyensúly",
                 value=(

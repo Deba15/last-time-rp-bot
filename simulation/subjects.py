@@ -5,6 +5,7 @@ Egy ország akkor alattvaló, ha overlord_id ki van töltve. A típus ('colony' 
 autonómiája. 100-as autonómiánál az alattvaló béke útján kiválhat, előtte csak
 függetlenségi háborúval.
 """
+from simulation.utils import nz
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
@@ -47,7 +48,7 @@ def release_subject(subject: Country) -> None:
 
 def tribute_for_round(subject: Country, game_years: float) -> float:
     """Az alattvaló adóbevételének tribute_rate része, legfeljebb a kincstára."""
-    revenue = float(subject.gdp or 0.0) * float(subject.tax_rate or 0.2) * game_years
+    revenue = float(subject.gdp or 0.0) * float(nz(subject.tax_rate, 0.2)) * game_years
     due = revenue * float(subject.tribute_rate or 0.0)
     return max(0.0, min(due, float(subject.treasury or 0.0)))
 
@@ -56,7 +57,7 @@ def autonomy_growth(subject: Country, overlord: Country, overlord_at_war: bool, 
     """Körönkénti autonómia-változás. Nagy adó, gyenge úr, erős alattvaló gyorsítja."""
     g = BASE_GROWTH.get(subject.subject_type or "", 1.5)
     g += float(subject.tribute_rate or 0.0) * 6.0          # 15% adó: +0.9
-    g += (0.5 - float(overlord.stability or 0.5)) * 4.0     # instabil úr gyorsít
+    g += (0.5 - float(nz(overlord.stability, 0.5))) * 4.0     # instabil úr gyorsít
     if overlord_at_war:
         g += 1.0
     ratio = float(subject.gdp or 0.0) / max(float(overlord.gdp or 1.0), 1.0)

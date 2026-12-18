@@ -4,6 +4,7 @@ A választás a körzáráskor fut le, ha eljött az éve. Az eredmény „jóv�
 a játékvezető kihirdetheti vagy átírhatja (/valasztas gm_jovahagy, weboldal). Ha a következő körzárásig
 nem nyúl hozzá, a bot magától kihirdeti, hogy ne akadjon el a játék.
 """
+from simulation.utils import nz
 import json
 import math
 import random
@@ -156,8 +157,8 @@ async def drift_support(session: AsyncSession, country: Country, parties: List[P
     opp = [p for p in parties if not p.in_government and not p.is_banned]
     if not gov or not opp:
         return
-    stab = float(country.stability or 0.5)
-    corr = float(country.corruption or 0.3)
+    stab = float(nz(country.stability, 0.5))
+    corr = float(nz(country.corruption, 0.3))
     delta = (stab - 0.60) * 3.0 - (corr - 0.30) * 3.0 - (0.8 if at_war else 0.0) - 0.4
     delta = clamp(delta + random.gauss(0, 0.4), -3.0, 1.5)
     gsum = sum(p.support for p in gov) or 1.0
@@ -191,7 +192,7 @@ async def run_election(session: AsyncSession, country: Country, system: Electora
     rows.sort(key=lambda r: (r["seats"], r["share"]), reverse=True)
     gov = form_government(rows, int(system.seats_total or 100), [p.id for p in parties if p.in_government])
     lit = float(country.literacy_rate or 0.5)
-    turnout = clamp(0.40 + 0.35 * lit + 0.15 * float(country.stability or 0.5) + random.uniform(-0.04, 0.04), 0.25, 0.95)
+    turnout = clamp(0.40 + 0.35 * lit + 0.15 * float(nz(country.stability, 0.5)) + random.uniform(-0.04, 0.04), 0.25, 0.95)
     el = Election(country_id=country.id, round_number=round_number, year=year,
                   kind=system.early_kind or "rendes", status=PENDING, turnout=round(turnout, 3),
                   results_json=json.dumps(rows, ensure_ascii=False), government_json=json.dumps(gov))
@@ -279,7 +280,7 @@ async def announce(session: AsyncSession, el: Election, approved_by: str, overri
         stab -= 0.02
     if sorted(gov) != old_gov:
         stab -= 0.02
-    country.stability = clamp((country.stability or 0.5) + stab, 0.0, 1.0)
+    country.stability = clamp((nz(country.stability, 0.5)) + stab, 0.0, 1.0)
 
     system.last_election_year = el.year
     system.next_election_year = el.year + int(system.cycle_years or 4)

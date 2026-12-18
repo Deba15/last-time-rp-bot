@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import os
 import hmac
 import html
@@ -1596,19 +1597,19 @@ async def handle_country_edit(request: web.Request) -> web.Response:
 
                         c_edit.tax_rate = (
                             _parse_finite_float(
-                                data.get("tax_rate_pct"), (c_edit.tax_rate or 0.25) * 100.0, min_val=0.0, max_val=100.0
+                                data.get("tax_rate_pct"), (nz(c_edit.tax_rate, 0.25)) * 100.0, min_val=0.0, max_val=100.0
                             )
                             / 100.0
                         )
                         c_edit.stability = (
                             _parse_finite_float(
-                                data.get("stability_pct"), (c_edit.stability or 0.5) * 100.0, min_val=0.0, max_val=100.0
+                                data.get("stability_pct"), (nz(c_edit.stability, 0.5)) * 100.0, min_val=0.0, max_val=100.0
                             )
                             / 100.0
                         )
                         c_edit.corruption = (
                             _parse_finite_float(
-                                data.get("corruption_pct"), (c_edit.corruption or 0.3) * 100.0, min_val=0.0, max_val=100.0
+                                data.get("corruption_pct"), (nz(c_edit.corruption, 0.3)) * 100.0, min_val=0.0, max_val=100.0
                             )
                             / 100.0
                         )

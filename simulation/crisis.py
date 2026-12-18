@@ -1,3 +1,4 @@
+from simulation.utils import nz
 from typing import Dict, Any, List, Tuple
 from sqlalchemy import Column, Integer, Float, String, Boolean, ForeignKey, select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -322,7 +323,7 @@ async def execute_currency_reform(
     old_inf = monetary.inflation_rate
     monetary.inflation_rate = 0.035
     monetary.gold_reserve_ratio = max(0.40, monetary.gold_reserve_ratio)
-    country.stability = clamp((country.stability or 0.5) + 0.02, 0.0, 1.0)
+    country.stability = clamp((nz(country.stability, 0.5)) + 0.02, 0.0, 1.0)
 
     session.add(
         RoundLog(
@@ -403,7 +404,7 @@ async def process_reparations_and_inflation_round(
             rep.remaining_amount = round(max(0.0, rep.remaining_amount - partial), 2)
             rep.missed_payments += 1
             payer_mon.default_strikes += 1
-            payer.stability = clamp((payer.stability or 0.5) - 0.03, 0.0, 1.0)
+            payer.stability = clamp((nz(payer.stability, 0.5)) - 0.03, 0.0, 1.0)
             paid_note = f"⚠️ {payer.name} nem tudta kifizetni a jóvátétel esedékes részletét."
             session.add(
                 RoundLog(
@@ -443,7 +444,7 @@ async def process_reparations_and_inflation_round(
 
         fx = calculate_inflation_effects(mon.inflation_rate)
         if fx["stability_delta"] != 0.0:
-            c.stability = clamp((c.stability or 0.5) + fx["stability_delta"], 0.0, 1.0)
+            c.stability = clamp((nz(c.stability, 0.5)) + fx["stability_delta"], 0.0, 1.0)
 
         if (c.national_debt or 0.0) > 0 and fx["debt_erosion_rate"] > 0:
             c.national_debt = round(max(0.0, float(c.national_debt) * (1.0 - fx["debt_erosion_rate"])), 2)
@@ -520,10 +521,11 @@ async def process_global_economy_round(session: AsyncSession, current_round: int
             + max(0.0, (finance_share - 0.14) * 35.0)
             + (state.protectionism_heat * 2.5)
             + min(3.0, active_rep_count * 0.8)
-            - min(4.0, active_trade_treaties * 0.6)
+            - min(2.0, active_trade_treaties * 0.3)
         )
-        if weighted_debt_ratio < 0.25:
-            bubble_delta -= 2.5
+        # A tőzsdei spekuláció akkor is fúvódik, ha a nagyhatalmak nem adósodnak el: játékosi
+        # beavatkozás nélkül a krach a 10-12. kör táján (1931-33) jön. Kereskedelmi szerződések
+        # lassítják, adósság, szabadpiac és jóvátételek gyorsítják.
 
         state.bubble_index = round(clamp(state.bubble_index + bubble_delta, 0.0, 100.0), 1)
         state.protectionism_heat = max(0.0, round(state.protectionism_heat - 0.3, 2))

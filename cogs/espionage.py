@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import random
 import discord
 from discord.ext import commands
@@ -177,7 +178,7 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
                 fuzz = lambda v: v * random.uniform(0.92, 1.08)
                 est_gdp = fuzz(target.gdp or 0.0)
                 est_treasury = fuzz(target.treasury or 0.0)
-                est_stab = clamp(fuzz(target.stability or 0.5), 0.0, 1.0)
+                est_stab = clamp(fuzz(nz(target.stability, 0.5)), 0.0, 1.0)
                 est_tech = clamp(fuzz(target.technology_level or 3.0), 0.0, 10.0)
 
                 embed = discord.Embed(
@@ -201,7 +202,7 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
                 return await interaction.followup.send(embed=embed, ephemeral=True)
 
             # Caught!
-            attacker.stability = clamp((attacker.stability or 0.5) - 0.03, 0.0, 1.0)
+            attacker.stability = clamp((nz(attacker.stability, 0.5)) - 0.03, 0.0, 1.0)
             await session.commit()
 
         await send_audit_log(

@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -398,7 +399,7 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
             cfg = TREATY_CONFIG.get(treaty.treaty_type, {})
             penalty = float(cfg.get("break_stability_penalty", 0.0))
             if penalty < 0:
-                country.stability = clamp((country.stability or 0.5) + penalty, 0.0, 1.0)
+                country.stability = clamp((nz(country.stability, 0.5)) + penalty, 0.0, 1.0)
 
             await session.commit()
 

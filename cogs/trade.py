@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import math
 from typing import Dict, Any, Optional, List
 
@@ -1123,7 +1124,7 @@ class TradeCog(
                 return await interaction.response.send_message("❌ Nem található ilyen aktív szerződésed.", ephemeral=True)
 
             contract.is_active = False
-            country.stability = clamp((country.stability or 0.5) - 0.02, 0.0, 1.0)
+            country.stability = clamp((nz(country.stability, 0.5)) - 0.02, 0.0, 1.0)
             await session.commit()
 
         await interaction.response.send_message(

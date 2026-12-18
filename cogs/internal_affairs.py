@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import datetime
 from typing import Dict, Any, List, Optional
 
@@ -156,8 +157,8 @@ async def process_politics_round(session: AsyncSession, current_round: int) -> N
     countries = (await session.scalars(select(Country))).all()
     for c in countries:
         prof = await get_or_create_political_profile(session, c.id)
-        stab = float(c.stability or 0.5)
-        corr = float(c.corruption or 0.3)
+        stab = float(nz(c.stability, 0.5))
+        corr = float(nz(c.corruption, 0.3))
         lit = float(c.literacy_rate or 0.5)
         opp = float(prof.opposition_strength or 0.2)
 
@@ -591,7 +592,7 @@ class MultiEffectGradingView(discord.ui.View):
                 elif t == "stability":
                     scale = {3: 0.12, 2: 0.08, 1: 0.04, 0: 0.0, -1: -0.04, -2: -0.08, -3: -0.14}
                     val = round(scale[grade] * combo_scale, 4)
-                    country.stability = clamp(float(country.stability or 0.5) + val, 0.0, 1.0)
+                    country.stability = clamp(float(nz(country.stability, 0.5)) + val, 0.0, 1.0)
                     effect_lines.append(
                         f"• ⚖️ **Stabilitás:** `{val * 100:+.1f}%` (új: `{country.stability * 100:.1f}%`)"
                     )
@@ -599,7 +600,7 @@ class MultiEffectGradingView(discord.ui.View):
                 elif t == "corruption":
                     scale = {3: -0.08, 2: -0.05, 1: -0.025, 0: 0.0, -1: 0.02, -2: 0.05, -3: 0.08}
                     val = round(scale[grade] * combo_scale, 4)
-                    country.corruption = clamp(float(country.corruption or 0.3) + val, 0.0, 1.0)
+                    country.corruption = clamp(float(nz(country.corruption, 0.3)) + val, 0.0, 1.0)
                     effect_lines.append(
                         f"• 🕵️ **Korrupció:** `{val * 100:+.1f}%` (új: `{country.corruption * 100:.1f}%`)"
                     )
@@ -994,8 +995,8 @@ class PoliticsCog(
                 gov_key = "authoritarian"
             cfg = IDEOLOGY_CONFIG.get(gov_key, IDEOLOGY_CONFIG["democracy"])
 
-            stab = float(country.stability or 0.5)
-            corr = float(country.corruption or 0.3)
+            stab = float(nz(country.stability, 0.5))
+            corr = float(nz(country.corruption, 0.3))
             lit = float(country.literacy_rate or 0.5)
             opp = float(prof.opposition_strength or 0.2)
             pp_gain = clamp(10.0 + (stab * 12.0) + (lit * 5.0) - (corr * 8.0) - (opp * 4.0), 3.0, 28.0)
@@ -1052,7 +1053,7 @@ class PoliticsCog(
             if kormanyzo_part:
                 prof.ruling_party = kormanyzo_part[:80]
             country.government_type = ideologia.value
-            country.stability = clamp((country.stability or 0.5) - 0.08, 0.0, 1.0)
+            country.stability = clamp((nz(country.stability, 0.5)) - 0.08, 0.0, 1.0)
 
             await sync_ideology_modifiers(session, country, rnd)
             session.add(
@@ -1094,8 +1095,8 @@ class PoliticsCog(
             if not country:
                 return await interaction.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
 
-            stab = float(country.stability or 0.5)
-            corr = float(country.corruption or 0.3)
+            stab = float(nz(country.stability, 0.5))
+            corr = float(nz(country.corruption, 0.3))
 
             if stab >= 0.35 and corr <= 0.65:
                 return await interaction.response.send_message(

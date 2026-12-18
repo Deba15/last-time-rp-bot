@@ -1,6 +1,7 @@
 """
 Core economic simulation engine (connected to HOI4 resources, modifiers, crisis cycles, and inflation).
 """
+from simulation.utils import nz
 import math
 from typing import Dict, Any, Optional
 from sqlalchemy import Column, Integer, Float, ForeignKey, select, func
@@ -167,20 +168,18 @@ async def calculate_gdp_growth(country: Country, modifiers_sum: float, session: 
     gdp_ratio = clamp(gdp / potential_gdp, 0.02, 1.5)
 
     # Trend + plafonos felzárkózás; a potenciál felett csökkenő hozadék.
-    base_growth = (
-        GROWTH_TREND
-        + GROWTH_CATCHUP_MAX * (1.0 - min(gdp_ratio, 1.0))
-        - max(0.0, gdp_ratio - 1.0) * 0.05
-    )
+    base_growth = GROWTH_TREND + GROWTH_CATCHUP_MAX * (1.0 - min(gdp_ratio, 1.0))
+    # A potenciál feletti fék külön levonás: a jó kormányzás szorzója ne fordítsa meg az előjelét.
+    overheat_drag = max(0.0, gdp_ratio - 1.0) * 0.03
 
-    stability = float(getattr(country, "stability", 0.5) or 0.5)
-    corruption = float(getattr(country, "corruption", 0.3) or 0.3)
+    stability = float(nz(getattr(country, "stability", None), 0.5))
+    corruption = float(nz(getattr(country, "corruption", None), 0.3))
     infra = float(getattr(country, "infrastructure_level", 3.0) or 3.0)
     tech = float(getattr(country, "technology_level", 3.0) or 3.0)
     literacy = float(getattr(country, "literacy_rate", 0.5) or 0.5)
 
     eco_sys_mult = get_economic_system_multiplier(country)
-    tax_rate = float(getattr(country, "tax_rate", 0.25) or 0.25)
+    tax_rate = float(nz(getattr(country, "tax_rate", None), 0.25))
     optimal_tax = get_optimal_tax_rate(getattr(country, "economic_system", "hybrid"))
     tax_drag = 1.0 - clamp(abs(tax_rate - optimal_tax) * 1.8, 0.0, 0.55)
 
@@ -204,6 +203,7 @@ async def calculate_gdp_growth(country: Country, modifiers_sum: float, session: 
 
     final_growth = (
         (base_growth * growth_multiplier)
+        - overheat_drag
         + modifiers_sum
         + crisis_fx["growth_delta"]
         + infl_fx["growth_delta"]
@@ -220,7 +220,7 @@ async def calculate_sector_output(
     if base_output <= 0:
         base_output = max(10_000.0, (country.gdp or 1_000_000.0) * 0.08)
 
-    tax_rate = float(getattr(country, "tax_rate", 0.25) or 0.25)
+    tax_rate = float(nz(getattr(country, "tax_rate", None), 0.25))
     optimal_tax = get_optimal_tax_rate(eco_sys)
     tax_burden = max(0.0, tax_rate - optimal_tax)
 
@@ -248,7 +248,7 @@ async def calculate_sector_output(
     period_growth = clamp((growth_rate + quality_adj) * game_years, -0.15, 0.25)
     new_output = base_output * (1.0 + period_growth)
 
-    corruption = float(getattr(country, "corruption", 0.3) or 0.3)
+    corruption = float(nz(getattr(country, "corruption", None), 0.3))
     effective_tax = clamp(
         tax_rate * (1.0 - corruption * 0.6) * (1.0 + tax_eff_mod) * infl_fx["tax_collection_mult"],
         0.005,
@@ -277,7 +277,7 @@ async def calculate_budget(
     applies crisis trade multipliers, inflation tax erosion, and records a Budget row.
     """
     gdp = float(country.gdp or 0.0)
-    tax_rate = float(getattr(country, "tax_rate", 0.25) or 0.25)
+    tax_rate = float(nz(getattr(country, "tax_rate", None), 0.25))
 
     trade_crisis_mult = 1.0
     tax_infl_mult = 1.0
@@ -293,7 +293,7 @@ async def calculate_budget(
     sector_income = sum(res["output"] for res in sector_results.values()) * STATE_ENTERPRISE_INCOME_RATIO * tax_infl_mult
     total_tax = sum(res["tax"] for res in sector_results.values())
     if total_tax <= 0 and gdp > 0:
-        total_tax = gdp * tax_rate * (1.0 - float(getattr(country, "corruption", 0.3) or 0.3) * 0.5) * tax_infl_mult
+        total_tax = gdp * tax_rate * (1.0 - float(nz(getattr(country, "corruption", None), 0.3)) * 0.5) * tax_infl_mult
 
     trade_mod = await get_country_modifier_sum(session, country.id, "TRADE") if session else 0.0
     trade_income = gdp * (0.04 + max(-0.03, trade_mod)) * max(0.10, tax_rate) * trade_crisis_mult
@@ -366,7 +366,7 @@ async def calculate_budget(
     if inf_r > r_infra:
         country.infrastructure_level = clamp((country.infrastructure_level or 3.0) + (inf_r - r_infra) * 3.5 * game_years, 0.5, 10.0)
     if hlt_r > r_szoc * 0.40:
-        country.stability = clamp((country.stability or 0.5) + (hlt_r - r_szoc * 0.40) * 0.25 * game_years, 0.0, 1.0)
+        country.stability = clamp((nz(country.stability, 0.5)) + (hlt_r - r_szoc * 0.40) * 0.25 * game_years, 0.0, 1.0)
 
     if session is not None and round_number is not None:
         existing_budget = await session.scalar(
@@ -426,4 +426,4 @@ async def calculate_budget(
         "total_income": total_income,
         "total_expenses": total_expenses,
         "underfunded_floors": underfunded_floors,
-    }
+    }

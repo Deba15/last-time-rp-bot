@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import copy
 import json
 import math
@@ -2708,7 +2709,7 @@ class MilitaryCog(
             profile.treaty_restricted = False
             if (profile.conscription_rate or 0.0) < 0.025:
                 profile.conscription_rate = 0.025
-            country.stability = clamp((country.stability or 0.5) + 0.05, 0.0, 1.0)
+            country.stability = clamp((nz(country.stability, 0.5)) + 0.05, 0.0, 1.0)
 
             gs = await session.scalar(select(GameState).limit(1))
             rnd = gs.current_round if gs else 1
@@ -3000,7 +3001,7 @@ class MilitaryCog(
 
             if civilian_casualties > 0:
                 country.total_population = max(0, (country.total_population or 0) - civilian_casualties)
-                country.stability = clamp((country.stability or 0.5) - 0.03, 0.0, 1.0)
+                country.stability = clamp((nz(country.stability, 0.5)) - 0.03, 0.0, 1.0)
 
             gs = await session.scalar(select(GameState).limit(1))
             rnd = gs.current_round if gs else 1

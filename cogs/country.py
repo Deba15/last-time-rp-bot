@@ -1,3 +1,4 @@
+from simulation.utils import nz
 import discord
 from discord.ext import commands
 from discord import app_commands
@@ -347,7 +348,7 @@ class RankingCog(commands.Cog):
                     return await interaction.followup.send("❌ Legalább `15` ellenállási erő és `$10,000` szükséges.", ephemeral=True)
                 country.resistance_strength = clamp(res_str - 15.0, 0.0, 100.0)
                 country.treasury -= 10_000
-                occupier.stability = clamp((occupier.stability or 0.5) - 0.025, 0.0, 0.95)
+                occupier.stability = clamp((nz(occupier.stability, 0.5)) - 0.025, 0.0, 0.95)
                 msg = (
                     f"💥 Sikeres szabotázs **{occupier.name}** hátországában! "
                     f"A megszálló stabilitása `-2.5%`-kal csökkent (maradék erő: `{country.resistance_strength:.0f}/100`)."

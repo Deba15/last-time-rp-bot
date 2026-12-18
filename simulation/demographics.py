@@ -52,37 +52,16 @@ async def simulate_state_demographics(state: State, game_years: float, session: 
     capacity = get_carrying_capacity(state, terrain_mult, tech_level=tech_level)
     current_pop = state.current_population or 1
 
-    health_ratio = getattr(target_country, 'healthcare_budget_ratio', 0.03) if target_country else 0.03
-    health_factor = max(0.6, 1.0 - (health_ratio or 0.03) * 5.0)
-
-    groups = getattr(state, 'demographic_groups', None) or []
-    if groups:
-        total_change = 0
-        total_births = 0
-        total_deaths = 0
-        if current_pop <= capacity * 0.90:
-            capacity_damp = 1.0
-        elif current_pop < capacity * 1.35:
-            ratio = (current_pop - capacity * 0.90) / max(1.0, capacity * 0.45)
-            capacity_damp = max(0.45, 1.0 - ratio * 0.55)
-        else:
-            capacity_damp = 0.45
-
-        for grp in groups:
-            res = calculate_aging(grp, game_years, health_factor=health_factor, tech_level=tech_level, capacity_damp=capacity_damp)
-            total_change += res['total_change']
-            total_births += res['births']
-            total_deaths += res['deaths']
-        return {
-            'total_change': int(total_change),
-            'births': int(total_births),
-            'deaths': int(total_deaths),
-            'migration': 0,
-        }
-
+    # Egyetlen népességmodell minden régióra. A régi korcsoport-adatok (néhány német és lengyel
+    # régióban maradtak meg) saját születési rátával évi 1,6%-kal növesztették ezeket az
+    # országokat, míg a többi 0,4%-kal nőtt. Most a csoportok csak arányosan követik a változást.
     growth_rate = 0.012 + (tech_level * 0.0005)
     pop_change = logistic_growth(current_pop, capacity, growth_rate, game_years)
     pop_change = max(min(pop_change, current_pop * 0.1), -current_pop * 0.1)
+
+    groups = getattr(state, 'demographic_groups', None) or []
+    if groups and current_pop > 0:
+        scale_groups(groups, 1.0 + pop_change / current_pop)
 
     return {
         'total_change': int(pop_change),
@@ -90,6 +69,15 @@ async def simulate_state_demographics(state: State, game_years: float, session: 
         'deaths': int(max(pop_change * 0.5, 0)),
         'migration': 0
     }
+
+
+def scale_groups(groups: List[DemographicGroup], factor: float) -> None:
+    """A nemzetiségi/korcsoport-bontás arányos igazítása a régió népességváltozásához."""
+    for grp in groups:
+        for col in ('age_0_14', 'age_15_24', 'age_25_54', 'age_55_64', 'age_65_plus'):
+            val = getattr(grp, col, None)
+            if val:
+                setattr(grp, col, max(0, int(val * factor)))
 
 
 async def simulate_country_demographics(country: Country, game_years: float, session: AsyncSession) -> Dict[str, Any]:
