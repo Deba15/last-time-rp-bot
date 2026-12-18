@@ -1017,7 +1017,22 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         const HOI4_COLORS = {_map_json('colors.json')};
         const HOI4_NAMES = {_map_json('names.json')};
         const ETHNO = {_map_json('ethno.json')};
-        const ETHNO_S = ETHNO.s || {{}}, ETHNO_G = ETHNO.g || {{}}, ETHNO_R = ETHNO.r || {{}};
+        const ETHNO_S = ETHNO.s || {{}}, ETHNO_G = ETHNO.g || {{}}, ETHNO_R = ETHNO.r || {{}}, ETHNO_M = ETHNO.m || {{}};
+        // a régió teljes megoszlása: [[kulcs, százalék], ...] csökkenő sorrendben
+        function mixOf(st, mode) {{
+          const m = ETHNO_M[st.hid];
+          if (m) return m[mode === 'ethnic' ? 0 : 1];
+          const k = groupOf(st, mode);
+          return k ? [[k, 100]] : [];
+        }}
+        const fmtPct = v => (v >= 10 ? Math.round(v) : v.toFixed(1).replace('.0', '')).toString().replace('.', ',') + '%';
+        function mixText(st, mode, max) {{
+          const mx = mixOf(st, mode);
+          if (!mx.length) return '';
+          if (mx.length === 1) return groupInfo(mx[0][0], mode)[0];
+          const shown = mx.slice(0, max || 4).map(([k, v]) => `${{groupInfo(k, mode)[0]}} ${{fmtPct(v)}}`).join(' · ');
+          return mx.length > (max || 4) ? shown + ' · …' : shown;
+        }}
         // etnikai/vallási módban a régió csoportkulcsa ('' ha nincs adat)
         function groupOf(st, mode) {{
           const e = ETHNO_S[st.hid];
@@ -1099,7 +1114,13 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           // [alapszín, csíkszín vagy null]
           if (!st) return [toRgb('#6b6b6b'), null];
           if (mode === 'occupation') return [toRgb(st.occ ? (st.occ.captured ? '#c0392b' : '#e08a3c') : '#8a8a80'), null];
-          if (mode === 'ethnic' || mode === 'religion') return [toRgb(groupInfo(groupOf(st, mode), mode)[1]), null];
+          if (mode === 'ethnic' || mode === 'religion') {{
+            // a legnagyobb csoport színe; csíkozva a második, ha legalább 20%
+            const mx = mixOf(st, mode);
+            if (!mx.length) return [toRgb('#6b6b6b'), null];
+            const second = mx.length > 1 && mx[1][1] >= 20 ? toRgb(groupInfo(mx[1][0], mode)[1]) : null;
+            return [toRgb(groupInfo(mx[0][0], mode)[1]), second];
+          }}
           if (mode === 'election') {{
             // csak az amerikai tagállamok színesek: a győztes színe, csíkozva, ha szoros vagy a régió megoszlik
             const v = valRegio(st);
@@ -1249,14 +1270,14 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           if (mode === 'ethnic' || mode === 'religion') {{
             // jelmagyarázat népesség szerint; etnikumoknál a 24 legnagyobb csoport
             const pop = {{}};
-            for (const st of ALL_STATES) {{ const k = groupOf(st, mode); if (k) pop[k] = (pop[k] || 0) + (st.pop || 0); }}
+            for (const st of ALL_STATES) for (const [k, v] of mixOf(st, mode)) pop[k] = (pop[k] || 0) + (st.pop || 0) * v / 100;
             let keys = Object.keys(pop).sort((a, b) => pop[b] - pop[a]);
             const more = mode === 'ethnic' && keys.length > 24 ? keys.length - 24 : 0;
             if (more) keys = keys.slice(0, 24);
             const sw = c => `<span style="display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px;background:${{c}};border:1px solid #555"></span>`;
             lg.innerHTML = keys.map(k => {{ const [n, c] = groupInfo(k, mode); return `<span>${{sw(c)}}${{n}} (${{(pop[k] / 1e6).toFixed(1)}} M)</span>`; }}).join('')
               + (more ? `<span>és további ${{more}} nép a térképen.</span>` : '')
-              + '<span>Minden régió a legnagyobb csoportja színét kapja (1921-es becslés).</span>';
+              + '<span>A régió a legnagyobb csoportja színét kapja; csíkos, ahol a második csoport legalább 20%. Kattints egy régióra a teljes megoszlásért (1921-es becslés).</span>';
             lg.style.display = 'flex';
             return;
           }}
@@ -1556,7 +1577,10 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           selectedStateId = st.id;
           highlightedTag = st.tag;
           drawMap();
-          if (valMod()) valSav(st); else openCountryPanel(st);
+          const md = document.getElementById('mapColorMode').value;
+          if (valMod()) valSav(st);
+          else if (md === 'ethnic' || md === 'religion') etnoSav(st, md);
+          else openCountryPanel(st);
         }}
 
         // Választások módban az alsó sávban marad az adat, hogy a panel ne takarja el a térképet
@@ -1574,6 +1598,33 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               ${{COUNTRIES[st.tag] ? `<a class="btn btn-sm" href="/valasztasok?orszag=${{encodeURIComponent(st.tag)}}">Választások</a>` : ''}}
               <button type="button" class="btn btn-sm btn-ghost" id="savAdatlap">Adatlap</button>
             </div>`;
+          document.getElementById('savAdatlap').onclick = () => openCountryPanel(st);
+        }}
+
+        // Etnikumok / Vallások módban: a régió és az egész ország megoszlása sávdiagramon az alsó sávban
+        function etnoSav(st, mode) {{
+          const sav = (mx) => `<div class="etno-sav" style="display:flex;height:14px;border:1px solid rgba(0,0,0,.35);border-radius:2px;overflow:hidden;margin:3px 0 4px">`
+            + mx.map(([k, v]) => `<span title="${{cpEsc(groupInfo(k, mode)[0])}} ${{fmtPct(v)}}" style="width:${{v}}%;background:${{groupInfo(k, mode)[1]}}"></span>`).join('') + '</div>'
+            + '<div style="display:flex;flex-wrap:wrap;gap:2px 12px;font-size:.82rem">'
+            + mx.map(([k, v]) => `<span><span class="swatch" style="background:${{groupInfo(k, mode)[1]}}"></span>${{cpEsc(groupInfo(k, mode)[0])}} <strong>${{fmtPct(v)}}</strong></span>`).join('') + '</div>';
+          const orszag = {{}};
+          let ossz = 0;
+          for (const s of ALL_STATES) {{
+            if (s.tag !== st.tag) continue;
+            ossz += s.pop || 0;
+            for (const [k, v] of mixOf(s, mode)) orszag[k] = (orszag[k] || 0) + (s.pop || 0) * v / 100;
+          }}
+          const omx = Object.entries(orszag).map(([k, v]) => [k, ossz ? v * 100 / ossz : 0]).sort((a, b) => b[1] - a[1]).filter(x => x[1] >= 0.5);
+          const cim = mode === 'ethnic' ? 'Népek' : 'Vallások';
+          document.getElementById('selectedStateBar').innerHTML = `
+            <div id="etnoSav" style="flex:1;min-width:0">
+              <div><strong>${{cpEsc(st.n)}}</strong> · ${{cim}} (${{fmtPop(st.pop)}} lakos)</div>
+              ${{sav(mixOf(st, mode))}}
+              <div style="margin-top:6px"><strong>${{cpEsc(st.cname)}}</strong> egésze · ${{cim}} (${{fmtPop(ossz)}} lakos)</div>
+              ${{sav(omx)}}
+              <div class="muted" style="font-size:.75rem;margin-top:2px">1921 körüli becslés az 1920-as évek népszámlálásai alapján.</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;"><button type="button" class="btn btn-sm btn-ghost" id="savAdatlap">Adatlap</button></div>`;
           document.getElementById('savAdatlap').onclick = () => openCountryPanel(st);
         }}
 
@@ -1639,7 +1690,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             ${{playLine}}
             ${{occLine}}
             ${{valMod() ? valSzoveg(st) : ''}}
-            ${{ETHNO_S[st.hid] ? `<div>Etnikum: <strong>${{groupInfo(ETHNO_S[st.hid][0], 'ethnic')[0]}}</strong> • Vallás: <strong>${{groupInfo(ETHNO_S[st.hid][1], 'religion')[0]}}</strong></div>` : ''}}
+            ${{ETHNO_S[st.hid] ? `<div>Etnikum: <strong>${{mixText(st, 'ethnic')}}</strong></div><div>Vallás: <strong>${{mixText(st, 'religion')}}</strong></div>` : ''}}
             <div style="color:var(--muted);font-size:0.78rem;">${{fmtPop(st.pop)}} lakos · ${{formatRes(st.res)}}</div>
           `;
           tooltip.style.left = Math.min(rect.width - 260, mx + 14) + 'px';
@@ -1742,7 +1793,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           btn = btn || document.querySelector('[data-mode="' + mode + '"]');
           document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
           if (mode === 'election') {{ drawMap(); valBetolt(); return; }}
-          if (!document.getElementById('valPanel').hidden) document.getElementById('selectedStateBar').innerHTML = SAV_ALAP;
+          if (!document.getElementById('valPanel').hidden || (document.getElementById('etnoSav') && mode !== 'ethnic' && mode !== 'religion'))
+            document.getElementById('selectedStateBar').innerHTML = SAV_ALAP;
           document.getElementById('valPanel').hidden = true;
           drawMap();
         }}

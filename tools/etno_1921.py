@@ -7,6 +7,9 @@ Az alap a HOI4 régiófájlok magterülete (add_core_of): gyarmatokon ez a helyi
 (PRE, BAY, a kínai klikkek...) egy néphez kötik, a FELULIRAS az 1921-es helyzetet
 javítja ott, ahol a HOI4 1936-os magterületei félrevezetnek. Egy régió egyetlen
 (többségi vagy legnagyobb) népet és vallást kap.
+
+FUTTATÁS UTÁN: python -X utf8 tools/etno_megoszlas.py (ez írja vissza a régiók
+nép- és vallásmegoszlását, amit ez az eszköz felülírna).
 """
 import glob
 import json
