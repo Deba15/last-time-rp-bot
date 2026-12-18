@@ -405,3 +405,34 @@ class KonyveloAllapot(Base):
     suly = Column(Integer, default=0, nullable=False)
     kor = Column(Integer, default=0, nullable=False)  # az utolsó üzenet köre
     mikor = Column(DateTime, nullable=False)
+
+
+class OrszagArculat(Base):
+    """Az ország vezetője és képei. Ha nincs sor, az 1921-es alapadat (data/arculat_1921.py) érvényes;
+    a portre/zaszlo a data/kepek alatti relatív út (játékos vagy GM által feltöltött kép)."""
+    __tablename__ = "orszag_arculat"
+
+    country_id = Column(Integer, ForeignKey("countries.id"), primary_key=True)
+    vezeto_nev = Column(String, nullable=True)
+    vezeto_cim = Column(String, nullable=True)
+    portre = Column(String, nullable=True)
+    zaszlo = Column(String, nullable=True)
+
+
+class UsaValasztas(Base):
+    """Az amerikai választás részletei (elnök, képviselőház, szenátus, tagállamonként); az Election sorhoz."""
+    __tablename__ = "usa_valasztas"
+
+    election_id = Column(Integer, ForeignKey("elections.id"), primary_key=True)
+    adat_json = Column(Text, default="{}")
+
+
+class UsaSzenator(Base):
+    """A szenátus helyei: tagállamonként 2, három osztályban (kétévente egy osztály választ)."""
+    __tablename__ = "usa_szenatorok"
+    __table_args__ = (UniqueConstraint("allam", "osztaly", name="uq_usa_szenator"),)
+
+    id = Column(Integer, primary_key=True)
+    allam = Column(String, nullable=False)
+    osztaly = Column(Integer, nullable=False)
+    part = Column(String, nullable=False)  # a párt rövid neve (REP, DEM, ...)

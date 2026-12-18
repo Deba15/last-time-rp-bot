@@ -446,6 +446,7 @@ if os.path.isdir(TECH_ICONS_DIR):
         for _f in _files:
             TECH_ICON_FILES.add(os.path.relpath(os.path.join(_d, _f), TECH_ICONS_DIR).replace(os.sep, "/"))
 
+KEPEK_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "kepek")
 MAP_ASSETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "map")
 _MAP_JSON_CACHE: dict = {}
 
@@ -468,8 +469,8 @@ async def auth_middleware(request: web.Request, handler):
     request["lt_admin"] = _jelszavas_admin(request) or bool(jatekos and await wj.gm_e(jatekos["id"]))
     wj.AKTUALIS.set({"jatekos": jatekos, "admin": request["lt_admin"]})
     public_paths = ("/", "/api/state", "/api/states", "/login", "/logout", "/health", "/kutatas", "/valasztasok",
-                    "/orszagom", "/auth/discord", "/auth/callback")
-    if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/")):
+                    "/orszagom", "/auth/discord", "/auth/callback", "/kepek-forrasa")
+    if request.path in public_paths or request.path.startswith(("/map-assets/", "/tech-icons/", "/kepek/")):
         return await handler(request)
     if not _is_authenticated(request):
         raise web.HTTPFound("/login")
@@ -638,6 +639,10 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         recent_logs = (
             await session.scalars(select(RoundLog).order_by(desc(RoundLog.id)).limit(15))
         ).all()
+        from utils.arculat import arculat_mind, vezeto_szoveg
+        arc_mind = await arculat_mind(session, all_countries)
+        arculat_json = json.dumps({t: {"z": a["zaszlo"] or "", "v": vezeto_szoveg(a)} for t, a in arc_mind.items()},
+                                  ensure_ascii=False).replace("</", "<\\/")
 
         world_gdp = sum((c.gdp or 0.0) for c in countries)
         cur_round = gs.current_round if gs else 0
@@ -672,8 +677,9 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             rows.append(f"""
                 <tr>
                   <td>
-                    <span class="swatch" data-tag-swatch="{_esc(c.tag)}"></span>
+                    {f'<img src="/kepek/{_esc(arc_mind[c.tag]["zaszlo"])}" alt="" style="height:14px;border:1px solid rgba(0,0,0,.3);vertical-align:-2px;margin-right:6px">' if arc_mind.get(c.tag, {}).get("zaszlo") else f'<span class="swatch" data-tag-swatch="{_esc(c.tag)}"></span>'}
                     <strong>{_esc(c.tag)}</strong> — {_esc(c.name)} {status_badge}
+                    {f'<br><small class="muted">{_esc(vezeto_szoveg(arc_mind[c.tag]))}</small>' if arc_mind.get(c.tag, {}).get("nev") else ""}
                   </td>
                   <td><a href="#states-section" onclick="focusCountryStates('{_esc(c.tag)}')" style="color:var(--accent);font-weight:700;text-decoration:none;">{st_cnt} régió</a></td>
                   <td>{_esc(_GOV_HU.get(c.government_type, c.government_type))}<br><small style="color:var(--muted)">{_esc(_ECON_HU.get(c.economic_system, c.economic_system))}</small>{party_str}</td>
@@ -878,6 +884,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
 
         <script>
         const IS_ADMIN = {'true' if is_admin else 'false'};
+        const ARCULAT = {arculat_json};
         const ALL_STATES = {states_json};
         const TRANSFER_OPTIONS_HTML = {json.dumps(''.join(transfer_country_opts))};
         const CONT_NAMES = {{1:'Európa',2:'Észak-Amerika',3:'Dél-Amerika',4:'Óceánia',5:'Afrika',6:'Ázsia',7:'Közel-Kelet'}};
@@ -1267,14 +1274,16 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               <button type="submit" class="btn btn-sm">Átadás</button>
             </form>` : '';
 
+          const arc = ARCULAT[st.tag] || {{}};
+          const zaszlo = arc.z ? `<img src="/kepek/${{arc.z}}" alt="" style="height:30px;border:1px solid rgba(0,0,0,.3);vertical-align:middle;margin-right:8px">` : `<span class="swatch" style="background:${{tagColor(st.tag)}}"></span>`;
+          const vezeto = arc.v ? `<br><small class="muted">${{arc.v}}</small>` : '';
           bar.innerHTML = `
-            <div>
-              <span class="swatch" style="background:${{tagColor(st.tag)}}"></span>
-              <strong>${{st.n}}</strong>, ${{st.cname}}${{occTxt}}
+            <div style="display:flex;align-items:center;gap:4px">${{zaszlo}}<div>
+              <strong>${{st.n}}</strong>, ${{st.cname}}${{occTxt}}${{vezeto}}
               <br><small class="muted">
                 ${{CONT_NAMES[st.cont] || st.cont}} · ${{fmtPop(st.pop)}} lakos · fejlettség ${{fmtNum(st.dev)}} · infrastruktúra ${{fmtNum(st.inf)}} · nyersanyag: ${{formatRes(st.res)}}
               </small>
-            </div>
+            </div></div>
             <div style="display:flex;gap:8px;align-items:center;">
               <button type="button" class="btn btn-sm btn-ghost" onclick="focusCountryStates('${{st.tag}}')">Az ország összes régiója</button>
               ${{adminForm}}
@@ -2055,7 +2064,7 @@ ELECTIONS_CSS = """
   .el-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
   .el-meta { display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: .9rem; color: var(--muted); margin: 4px 0 14px; }
   .el-meta b { color: var(--ink); font-weight: 600; }
-  .el-grid { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; align-items: start; }
+  .el-grid { display: grid; grid-template-columns: minmax(300px, 520px) 1fr; gap: 24px; align-items: start; }
   .el-hemi { width: 100%; height: auto; display: block; }
   .el-hemi-cap { text-align: center; font-size: .85rem; color: var(--muted); margin-top: 2px; }
   .el-bar { display: flex; height: 22px; border: 1px solid var(--ink); margin: 6px 0 4px; }
@@ -2069,38 +2078,184 @@ ELECTIONS_CSS = """
   .el-pending { border-left: 4px solid var(--amber); background: #f3e6c8; padding: 10px 14px; margin-bottom: 14px; }
   .el-pending form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
   .el-pending input[type=text] { max-width: 320px; }
+  .el-parl { margin: 0; }
+  .el-parl figcaption { font-size: .9rem; color: var(--muted); margin-bottom: 4px; }
+  .el-parl figcaption b { color: var(--ink); font-family: "Cormorant Garamond", serif; font-size: 1.15rem; }
+  .el-govbar { position: relative; display: flex; height: 20px; margin: 4px 0 8px; font-size: .75rem; font-weight: 600; }
+  .el-govbar span { display: flex; align-items: center; padding: 0 6px; white-space: nowrap; overflow: hidden; }
+  .el-govbar span:first-child { background: #3d6b45; color: #fff; }
+  .el-govbar span:last-child { background: #d9d1c0; color: #2b2620; justify-content: flex-end; }
+  .el-govbar i { position: absolute; top: -3px; bottom: -3px; border-left: 2px dashed #2b2620; }
+  .el-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .84rem; }
+  .el-legend b { font-variant-numeric: tabular-nums; }
+  .el-leader { display: flex; gap: 12px; align-items: center; }
+  .el-leader img.zaszlo { height: 44px; border: 1px solid rgba(0,0,0,.3); }
+  .el-leader img.portre { width: 52px; height: 64px; object-fit: cover; object-position: top; border: 1px solid rgba(0,0,0,.3); }
+  .el-leader small { display: block; color: var(--muted); }
+  .el-tri { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px 32px; }
+  .usa-tiles { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; max-width: 620px; }
+  .usa-tiles div { aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                   font-size: .68rem; font-weight: 600; color: #fff; line-height: 1.05; }
+  .usa-tiles div small { font-weight: 400; font-size: .62rem; opacity: .9; }
+  .usa-ev { display: flex; height: 26px; margin: 6px 0; font-size: .8rem; font-weight: 600; color: #fff; position: relative; }
+  .usa-ev span { display: flex; align-items: center; padding: 0 8px; white-space: nowrap; }
+  .usa-ev i { position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 2px dashed #2b2620; }
   @media (max-width: 860px) { .el-grid { grid-template-columns: 1fr; } }
 </style>
 """
 
 
-def _hemicycle_svg(groups: list) -> str:
-    """Parlamenti félkör: groups = [(szín, mandátum, címke)], balról jobbra."""
-    total = sum(n for _, n, _ in groups)
+def _hemicycle_svg(groups: list, cim: str = "") -> str:
+    """Parlamenti félkör. groups = [(szín, mandátum, címke[, kormányon-e])], balról jobbra.
+    A pártok ékekben ülnek, középen szaggatott vonal jelöli a többség határát."""
+    groups = [g if len(g) == 4 else (g[0], g[1], g[2], False) for g in groups]
+    total = sum(n for _, n, _, _ in groups)
     if total <= 0:
         return ""
-    rows = max(3, min(14, int(math.sqrt(total / 3.2))))
-    r_in, r_out = 0.36, 1.0
-    radii = [r_in + (r_out - r_in) * (i + 0.5) / rows for i in range(rows)]
-    lens = [r for r in radii]
-    counts = [int(round(total * l / sum(lens))) for l in lens]
+    rows = max(2, min(16, int(math.ceil(math.sqrt(total / 2.6)))))
+    r_in, r_out = 0.38, 1.0
+    radii = [r_in + (r_out - r_in) * i / max(1, rows - 1) for i in range(rows)]
+    counts = [int(round(total * r / sum(radii))) for r in radii]
     counts[-1] += total - sum(counts)
     seats = []
     for r, n in zip(radii, counts):
         for k in range(n):
-            a = math.pi * (1 - (k + 0.5) / n) if n else 0
+            a = math.pi * (1 - k / (n - 1)) if n > 1 else math.pi / 2
             seats.append((a, r))
-    seats.sort(key=lambda s: -s[0])
-    dot = min(0.9 * (r_out - r_in) / rows / 2, 0.9 * math.pi * r_in / max(1, counts[0]) / 2)
-    colors = []
-    for col, n, _ in groups:
-        colors += [col] * n
-    circles = "".join(f'<circle cx="{math.cos(a) * r:.4f}" cy="{-math.sin(a) * r:.4f}" r="{dot:.4f}" fill="{c}"/>'
-                      for (a, r), c in zip(seats, colors))
-    title = ", ".join(f"{lbl}: {n}" for _, n, lbl in groups if n)
-    return (f'<svg class="el-hemi" viewBox="-1.05 -1.05 2.1 1.12" role="img" aria-label="{_esc(title)}">'
-            f'{circles}<text x="0" y="-0.05" text-anchor="middle" font-size="0.2" font-family="Cormorant Garamond, serif" '
-            f'font-weight="700" fill="#2b2620">{total}</text></svg>')
+    seats.sort(key=lambda s: (-round(s[0], 6), -s[1]))
+    gap_r = (r_out - r_in) / max(1, rows - 1)
+    gap_a = min(math.pi * r_in / max(1, counts[0] - 1), gap_r)
+    dot = 0.42 * min(gap_r, gap_a) if rows > 1 else 0.04
+    szinek, cimkek, kormany = [], [], []
+    for col, n, lbl, gov in groups:
+        szinek += [col] * n
+        cimkek += [lbl] * n
+        kormany += [gov] * n
+    korok = []
+    for (a, r), c, l, g in zip(seats, szinek, cimkek, kormany):
+        x, y = math.cos(a) * r, -math.sin(a) * r
+        korok.append(f'<circle cx="{x:.4f}" cy="{y:.4f}" r="{dot:.4f}" fill="{c}"'
+                     + ('' if g else ' fill-opacity="0.9"') + f'><title>{_esc(l)}</title></circle>')
+    felso = r_out + dot + 0.03
+    title = ", ".join(f"{lbl}: {n}" for _, n, lbl, _ in groups if n)
+    tobbseg = total // 2 + 1
+    return (f'<svg class="el-hemi" viewBox="-1.08 {-felso - 0.02:.3f} 2.16 {felso + 0.1:.3f}" role="img" aria-label="{_esc(cim or title)}">'
+            f'<line x1="0" y1="{-r_in + 0.06:.3f}" x2="0" y2="{-felso:.3f}" stroke="#2b2620" stroke-width="0.006" stroke-dasharray="0.02 0.015"/>'
+            f'{"".join(korok)}'
+            f'<text x="0" y="-0.12" text-anchor="middle" font-size="0.2" font-family="Cormorant Garamond, serif" '
+            f'font-weight="700" fill="#2b2620">{total}</text>'
+            f'<text x="0" y="0.0" text-anchor="middle" font-size="0.065" font-family="Fira Sans, sans-serif" '
+            f'fill="#6b6253">többséghez {tobbseg}</text></svg>')
+
+
+def _parlament_blokk(groups: list, cim: str, alcim: str = "") -> str:
+    """Félkör + kormány/ellenzék sáv + jelmagyarázat. groups mint a _hemicycle_svg-nél."""
+    groups = [g if len(g) == 4 else (g[0], g[1], g[2], False) for g in groups]
+    total = sum(n for _, n, _, _ in groups) or 1
+    gov = sum(n for _, n, _, g in groups if g)
+    sav = ""
+    if gov:
+        sav = (f'<div class="el-govbar"><span style="width:{gov * 100 / total:.2f}%">Kormány {gov}</span>'
+               f'<span style="width:{(total - gov) * 100 / total:.2f}%">Ellenzék {total - gov}</span>'
+               f'<i style="left:50%"></i></div>')
+    jel = "".join(f'<span><i class="el-sw" style="background:{c}"></i>{_esc(l)} <b>{n}</b>'
+                  + ('<small class="el-gov">kormány</small>' if g else "") + '</span>'
+                  for c, n, l, g in sorted(groups, key=lambda g: -g[1]) if n)
+    return (f'<figure class="el-parl"><figcaption><b>{_esc(cim)}</b>' + (f' · {alcim}' if alcim else "")
+            + f'</figcaption>{_hemicycle_svg(groups, cim)}{sav}<div class="el-legend">{jel}</div></figure>')
+
+
+KAMARA_NEV = {"ENG": "Alsóház", "GER": "Birodalmi Gyűlés", "FRA": "Képviselőház", "ITA": "Képviselőház",
+              "HUN": "Nemzetgyűlés", "AUS": "Nemzeti Tanács", "CZE": "Képviselőház", "POL": "Szejm", "ROM": "Képviselőház",
+              "YUG": "Alkotmányozó Nemzetgyűlés", "BUL": "Nemzetgyűlés", "SWE": "Második Kamara", "NOR": "Storting",
+              "DEN": "Folketing", "HOL": "Második Kamara", "BEL": "Képviselőház", "SWI": "Nemzeti Tanács",
+              "FIN": "Eduskunta", "EST": "Riigikogu", "LAT": "Alkotmányozó Gyűlés", "LIT": "Alkotmányozó Szejm",
+              "JAP": "Képviselőház", "CAN": "Alsóház", "AST": "Képviselőház", "NZL": "Képviselőház",
+              "SAF": "Képviselőház", "IRE": "Dáil Éireann", "SPR": "Cortes", "POR": "Képviselőház", "GRE": "Parlament",
+              "TUR": "Nagy Nemzetgyűlés", "ICE": "Althing"}
+
+
+def _vezeto_html(a: dict) -> str:
+    z = f'<img class="zaszlo" src="/kepek/{_esc(a["zaszlo"])}" alt="">' if a.get("zaszlo") else ""
+    p = f'<img class="portre" src="/kepek/{_esc(a["portre"])}" alt="">' if a.get("portre") else ""
+    nev = (f'<div><small>{_esc(a.get("cim") or "")}</small><b>{_esc(a.get("nev") or "")}</b></div>'
+           if a.get("nev") else "")
+    return f'<div class="el-leader">{z}{p}{nev}</div>' if (z or p or nev) else ""
+
+
+async def _usa_blokk(session, country, parties) -> str:
+    """Az USA külön választási része: elnökválasztás tagállamonként, képviselőház, szenátus."""
+    from simulation import usa_valasztas as U
+    from database.models import Election
+    from simulation.elections import ANNOUNCED
+    nevek = {p.short: p.name for p in parties}
+    szin = {p.short: U.part_szin(p.short) for p in parties}
+    elnok = await U.utolso_elnokvalasztas(session, country.id)
+    utolso = await session.scalar(select(Election).where(Election.country_id == country.id, Election.status == ANNOUNCED)
+                                  .order_by(Election.id.desc()).limit(1))
+    utolso_adat = await U.reszletek(session, utolso)
+    szenatorok = await U.szenatus_alapallapot(session)
+    await U.haz_alapallapot(session, country.id)
+    year = await _game_year_now(session)
+    kov_elnok = next(y for y in range(year, year + 5) if U.elnokvalasztasi_ev(y))
+
+    # elnökválasztási térkép (csempék)
+    allamok = (elnok or {}).get("allamok") or {}
+    csempek = []
+    for kod, (nev, ev_db, _, sor, osz, alap) in U.ALLAMOK.items():
+        a = allamok.get(kod)
+        if a and a.get("elnok"):
+            bg = szin.get(a["elnok"], "#888")
+            tipp = f'{nev}: {ev_db} elektor, {nevek.get(a["elnok"], a["elnok"])} ({a["r"]:.0f}% republikánus)'
+        else:
+            bg = "#b23a32" if alap >= 50 else "#2f5c9a"
+            bg += "99"
+            tipp = f'{nev}: {ev_db} elektor (1920-ban {alap:.0f}% republikánus)'
+        csempek.append(f'<div style="grid-row:{sor + 1};grid-column:{osz + 1};background:{bg}" title="{_esc(tipp)}">'
+                       f'{kod}<small>{ev_db}</small></div>')
+    if elnok:
+        e = elnok["elnok"]
+        gy = e["gyoztes"]
+        ev_sav = "".join(f'<span style="width:{e["elektor"][k] * 100 / U.OSSZES_ELEKTOR:.2f}%;background:{szin.get(k, "#888")}'
+                         + (';justify-content:flex-end' if k != gy and k == "DEM" else '') + f'">{_esc(nevek.get(k, k))} {e["elektor"][k]}</span>'
+                         for k in sorted(e["elektor"], key=lambda k: 0 if k == "REP" else 1))
+        nep = ", ".join(f"{_esc(nevek.get(k, k))} {v:.1f}%".replace(".", ",") for k, v in
+                        sorted(e["nepszavazat"].items(), key=lambda x: -x[1]) if v >= 0.5)
+        elnok_html = (f'<p style="margin:0 0 4px"><b>{elnok["ev"]}</b>: {_esc(nevek.get(gy, gy))} győzött. '
+                      f'Népszavazat: {nep}.</p><div class="usa-ev">{ev_sav}<i></i></div>'
+                      f'<p class="muted" style="font-size:.84rem;margin:0 0 8px">{U.GYOZELEMHEZ} elektori szavazat kell a győzelemhez, összesen {U.OSSZES_ELEKTOR}.</p>')
+    else:
+        elnok_html = ('<p class="muted" style="margin:0 0 8px">A játékban még nem volt elnökválasztás. A térkép az 1920-as '
+                      'eredményt mutatja halványan (vörös: republikánus, kék: demokrata).</p>')
+
+    haz_sor = sorted([p for p in parties if (p.seats or 0) > 0], key=lambda p: 0 if p.short == "DEM" else (2 if p.short == "REP" else 1))
+    elnok_part = next((p.short for p in parties if p.in_government), "")
+    haz = _parlament_blokk([(szin[p.short], p.seats, p.name, p.short == elnok_part) for p in haz_sor],
+                           "Képviselőház", "435 hely, kétévente") if haz_sor else \
+        '<p class="muted">A képviselőház összetétele az első játékbeli választás után jelenik meg.</p>'
+    szen = {}
+    for s in szenatorok:
+        szen[s.part] = szen.get(s.part, 0) + 1
+    szen_blokk = _parlament_blokk([(szin.get(k, "#888"), szen[k], nevek.get(k, k), k == elnok_part)
+                                   for k in sorted(szen, key=lambda k: 0 if k == "DEM" else 2)],
+                                  "Szenátus", "96 hely, kétévente a harmada")
+    kov_osztaly = U.szenatusi_osztaly(year if year % 2 == 0 else year + 1)
+    valt = ""
+    if utolso_adat and utolso_adat.get("szenatus_valasztas", {}).get("helyek"):
+        atb = [h for h in utolso_adat["szenatus_valasztas"]["helyek"] if h["regi"] != h["uj"]]
+        valt = ('<p class="muted" style="font-size:.84rem">Legutóbb (' + str(utolso_adat["ev"]) + '): '
+                + (", ".join(f'{_esc(U.ALLAMOK[h["allam"]][0])} → {_esc(nevek.get(h["uj"], h["uj"]))}' for h in atb)
+                   if atb else "egyik szenátusi hely sem cserélt gazdát") + '.</p>')
+    return (f'<div class="card"><h3 style="margin-top:0">Elnökválasztás <span class="count">következő: {kov_elnok}</span></h3>'
+            f'{elnok_html}<div class="usa-tiles">{"".join(csempek)}</div></div>'
+            f'<div class="card"><h3 style="margin-top:0">Kongresszus <span class="count">következő választás: '
+            f'{year if year % 2 == 0 else year + 1}, a szenátusban a {kov_osztaly}. osztály</span></h3>'
+            f'<div class="el-tri"><div>{haz}</div><div>{szen_blokk}{valt}</div></div></div>')
+
+
+async def _game_year_now(session) -> int:
+    from simulation.elections import game_year
+    return await game_year(session)
 
 
 async def handle_elections(request: web.Request) -> web.Response:
@@ -2131,6 +2286,9 @@ async def handle_elections(request: web.Request) -> web.Response:
         pending = (await session.scalars(select(Election).where(Election.status == PENDING))).all()
         from cogs.internal_affairs import PoliticalProfile
         prof = await session.scalar(select(PoliticalProfile).where(PoliticalProfile.country_id == country.id))
+        from utils.arculat import arculat
+        arc = await arculat(session, country)
+        usa_html = await _usa_blokk(session, country, parties) if country.tag == "USA" else ""
 
     opts = ('<optgroup label="Választásos országok">' + "".join(
         f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)}</option>' for c in electoral)
@@ -2169,14 +2327,14 @@ async def handle_elections(request: web.Request) -> web.Response:
         if last:
             rows = _json.loads(last.results_json or "[]")
             gov = set(_json.loads(last.government_json or "[]"))
-            groups = [(ideology_color(r["ideology"]), r["seats"], r["short"] or r["name"])
+            groups = [(ideology_color(r["ideology"]), r["seats"], r["name"] or r["short"], r["party_id"] in gov)
                       for r in sorted(rows, key=lambda r: pos(r["ideology"])) if r["seats"]]
-            govn = " – ".join(r["short"] or r["name"] for r in rows if r["party_id"] in gov)
-            hemi = (_hemicycle_svg(groups) + f'<div class="el-hemi-cap">A {last.year}-es választás után'
-                    f' · részvétel {last.turnout * 100:.0f}% · kormány: {_esc(govn) or "nincs"}</div>')
+            hemi = _parlament_blokk(groups, KAMARA_NEV.get(country.tag, "Parlament"),
+                                    f'a {last.year}-es választás után, részvétel {last.turnout * 100:.0f}%')
         else:
-            seats_now = [(ideology_color(p.ideology), p.seats, p.short) for p in sorted(live, key=lambda p: pos(p.ideology)) if p.seats]
-            hemi = (_hemicycle_svg(seats_now) + '<div class="el-hemi-cap">A játék kezdete óta még nem volt választás.</div>'
+            seats_now = [(ideology_color(p.ideology), p.seats, p.name, p.in_government)
+                         for p in sorted(live, key=lambda p: pos(p.ideology)) if p.seats]
+            hemi = (_parlament_blokk(seats_now, KAMARA_NEV.get(country.tag, "Parlament"), "a játék kezdetén")
                     if seats_now else '<p class="muted">A játék kezdete óta még nem volt választás; a parlament összetétele '
                     'az első választás után jelenik meg itt.</p>')
         main = (f'<div class="el-grid"><div>{hemi}</div><div>'
@@ -2205,11 +2363,14 @@ async def handle_elections(request: web.Request) -> web.Response:
     up_html = "".join(f'<div><b>{y}</b> · <a href="/valasztasok?orszag={_esc(c.tag)}">{_esc(c.name)}</a></div>'
                       for y, c in upcoming if y <= year + 2)
 
+    if usa_html:
+        main = main.replace('<div class="el-grid"><div>', '<div class="el-grid" style="grid-template-columns:1fr"><div style="display:none">', 1)
     body = (ELECTIONS_CSS + pend_html + '<div class="card"><div class="el-head">'
             f'<h2 style="margin:0">Választások <span class="count">{_esc(country.name)}</span></h2>'
+            f'{_vezeto_html(arc)}'
             '<form method="get" action="/valasztasok" style="margin:0"><label for="orszag" style="position:absolute;left:-9999px">Ország</label>'
             f'<select id="orszag" name="orszag" onchange="this.form.submit()" style="width:auto;min-width:260px">{opts}</select></form></div>'
-            f'<div class="el-meta">{"".join(meta)}</div>{main}</div>'
+            f'<div class="el-meta">{"".join(meta)}</div>{main}</div>{usa_html}'
             f'<div class="card"><h3 style="margin-top:0">Közelgő választások <span class="count">{year}–{year + 2}</span></h3>'
             f'<div class="el-list">{up_html or "<span class=muted>Nincs kiírt választás.</span>"}</div>'
             '<p class="muted" style="font-size:.86rem;margin-bottom:0">A választás a kör végén zajlik. Discordon: '
@@ -2327,6 +2488,8 @@ async def handle_orszagom(request: web.Request) -> web.Response:
                 "WHERE status='active' AND (attacker_id=:c OR defender_id=:c)"), {"c": country.id})).all()
         naplo = (await session.scalars(select(RoundLog).where(RoundLog.country_id == country.id)
                                        .order_by(desc(RoundLog.id)).limit(10))).all()
+        from utils.arculat import arculat
+        arc = await arculat(session, country)
 
     sym = country.currency_symbol or "$"
     gr = (country.gdp_growth_rate or 0.0) * 100
@@ -2395,6 +2558,7 @@ async def handle_orszagom(request: web.Request) -> web.Response:
     <div class="card">
       <div class="toolbar">
         <h2 style="margin:0;margin-right:auto;">{_esc(country.name)}</h2>
+        {_vezeto_html(arc)}
         <span class="muted">{udv}</span>
         <a class="btn btn-sm" href="/kutatas?orszag={_esc(country.tag)}">Kutatások</a>
         <a class="btn btn-sm" href="/valasztasok?orszag={_esc(country.tag)}">Választások</a>
@@ -2412,8 +2576,29 @@ async def handle_orszagom(request: web.Request) -> web.Response:
       <div class="card"><h3>Belügyek</h3>{ugy_html}</div>
       <div class="card"><h3>Az ország naplója</h3>{naplo_html}</div>
     </div>
-    <p class="muted" style="font-size:0.82rem">Ezeket a számokat rajtad és a játékvezetőn kívül senki nem látja a weboldalon.</p>"""
-    return _render_page(country.name, body, is_admin=is_admin)
+    <p class="muted" style="font-size:0.82rem">Ezeket a számokat rajtad és a játékvezetőn kívül senki nem látja a weboldalon.
+      A vezetőt és a zászlót Discordon a <code>/orszag vezeto</code> és az <code>/orszag zaszlo</code> paranccsal cserélheted.
+      <a href="/kepek-forrasa">A képek forrása</a></p>"""
+    return _render_page(country.name, ELECTIONS_CSS + body, is_admin=is_admin)
+
+
+async def handle_kep_forrasok(request: web.Request) -> web.Response:
+    """A zászlók és portrék forrása és licence (Wikimedia Commons)."""
+    try:
+        with open(os.path.join(KEPEK_DIR, "forras.json"), encoding="utf-8") as f:
+            forras = json.load(f)
+    except (OSError, ValueError):
+        forras = {}
+    sorok = "".join(
+        f'<tr><td><img src="/kepek/{_esc(k)}" alt="" style="height:28px"></td><td>{_esc(k.split("/")[1].split(".")[0])}</td>'
+        f'<td>{_esc(v.get("szerzo") or "ismeretlen")}</td><td>{_esc(v.get("licenc"))}</td>'
+        f'<td><a href="{_esc(v.get("lap"))}" rel="noopener" target="_blank">Commons</a></td></tr>'
+        for k, v in sorted(forras.items()))
+    body = (f'<div class="card"><h2 style="margin-top:0">A képek forrása</h2>'
+            f'<p class="muted">A zászlók és az 1921-es vezetők portréi a Wikimedia Commonsról valók. A játékosok által '
+            f'feltöltött képek nem szerepelnek itt.</p><div style="overflow-x:auto"><table><thead><tr><th></th><th>Ország</th>'
+            f'<th>Szerző</th><th>Licenc</th><th></th></tr></thead><tbody>{sorok}</tbody></table></div></div>')
+    return _render_page("A képek forrása", body, is_admin=_is_authenticated(request))
 
 
 def create_web_app() -> web.Application:
@@ -2441,6 +2626,9 @@ def create_web_app() -> web.Application:
         app.router.add_static("/tech-icons/", TECH_ICONS_DIR)
     app.router.add_post("/affairs/status", handle_affair_status)
     app.router.add_get("/orszagom", handle_orszagom)
+    app.router.add_get("/kepek-forrasa", handle_kep_forrasok)
+    if os.path.isdir(KEPEK_DIR):
+        app.router.add_static("/kepek/", KEPEK_DIR)
     app.router.add_get("/auth/discord", wj.handle_discord_belepes)
     app.router.add_get("/auth/callback", wj.handle_discord_visszateres)
     app.router.add_get("/logout", handle_logout)

@@ -22,3 +22,6 @@ teszt/eredmeny*.json
 
 # generált exportok
 export/
+
+# játékosok által feltöltött képek
+data/kepek/egyedi/

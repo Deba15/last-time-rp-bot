@@ -58,8 +58,82 @@ class CountryCog(commands.GroupCog, group_name="orszag", description="Országada
             embed.add_field(name="Városiasodás", value=f"{country.urbanization_rate*100:.1f}%")
             embed.add_field(name="Kincstár", value=format_currency(country.treasury, country.currency_symbol))
             embed.add_field(name="Államadósság", value=format_currency(country.national_debt, country.currency_symbol))
+            from utils.arculat import arculat, diszit
+            fajlok = diszit(embed, await arculat(session, country))
 
-            await interaction.followup.send(embed=embed)
+            await interaction.followup.send(embed=embed, files=fajlok)
+
+    async def _arculat_cel(self, session, interaction: discord.Interaction, orszag: str | None):
+        """A módosítandó ország: GM bármelyiket, játékos csak a sajátját."""
+        from utils.permissions import is_gm, is_admin
+        gm = is_gm(interaction) or is_admin(interaction)
+        if orszag and gm:
+            return await session.scalar(select(Country).where(Country.tag == orszag.upper()))
+        if orszag and not gm:
+            sajat = await session.scalar(select(Country).where(Country.discord_user_id == interaction.user.id))
+            return sajat if sajat and sajat.tag == orszag.upper() else None
+        return await session.scalar(select(Country).where(Country.discord_user_id == interaction.user.id))
+
+    @app_commands.command(name="vezeto", description="Az országod vezetőjének neve, címe és portréja")
+    @app_commands.describe(nev="A vezető neve", cim="Pl. Elnök, Miniszterelnök, Király",
+                           portre="Arckép (PNG vagy JPG)", orszag="Csak játékvezetőnek: melyik ország")
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    async def vezeto(self, interaction: discord.Interaction, nev: str | None = None, cim: str | None = None,
+                     portre: discord.Attachment | None = None, orszag: str | None = None):
+        await interaction.response.defer(ephemeral=True)
+        from database.models import OrszagArculat
+        from utils.arculat import arculat, diszit, kep_mentese
+        async with get_session() as session:
+            country = await self._arculat_cel(session, interaction, orszag)
+            if not country:
+                return await interaction.followup.send("❌ Nincs országod, vagy ezt az országot csak a játékvezető módosíthatja.", ephemeral=True)
+            sor = await session.get(OrszagArculat, country.id) or OrszagArculat(country_id=country.id)
+            session.add(sor)
+            if nev:
+                sor.vezeto_nev = nev.strip()[:80]
+                if not portre:
+                    sor.portre = None
+            if cim:
+                sor.vezeto_cim = cim.strip()[:60]
+            if portre:
+                try:
+                    sor.portre = await kep_mentese(portre, country.tag, "portre")
+                except ValueError as exc:
+                    return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            await session.flush()
+            a = await arculat(session, country)
+            embed = discord.Embed(title=f"{country.name} vezetője", description=f"**{a['cim']}** {a['nev']}".strip(),
+                                  color=discord.Color.dark_gold())
+            fajlok = diszit(embed, a, vezeto=False)
+            if a.get("portre"):
+                from utils.arculat import KEPEK
+                import os
+                fajlok.append(discord.File(os.path.join(KEPEK, a["portre"]), filename="nagy_portre.jpg"))
+                embed.set_image(url="attachment://nagy_portre.jpg")
+            await interaction.followup.send(embed=embed, files=fajlok, ephemeral=True)
+
+    @app_commands.command(name="zaszlo", description="Új zászló az országodnak (pl. államforma-váltás után)")
+    @app_commands.describe(kep="A zászló képe (PNG vagy JPG)", orszag="Csak játékvezetőnek: melyik ország")
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    async def zaszlo(self, interaction: discord.Interaction, kep: discord.Attachment, orszag: str | None = None):
+        await interaction.response.defer(ephemeral=True)
+        from database.models import OrszagArculat
+        from utils.arculat import arculat, diszit, kep_mentese
+        async with get_session() as session:
+            country = await self._arculat_cel(session, interaction, orszag)
+            if not country:
+                return await interaction.followup.send("❌ Nincs országod, vagy ezt az országot csak a játékvezető módosíthatja.", ephemeral=True)
+            try:
+                rel = await kep_mentese(kep, country.tag, "zaszlo")
+            except ValueError as exc:
+                return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            sor = await session.get(OrszagArculat, country.id) or OrszagArculat(country_id=country.id)
+            sor.zaszlo = rel
+            session.add(sor)
+            await session.flush()
+            embed = discord.Embed(title=f"{country.name} új zászlaja", color=discord.Color.dark_gold())
+            fajlok = diszit(embed, await arculat(session, country), vezeto=False)
+            await interaction.followup.send(embed=embed, files=fajlok, ephemeral=True)
 
 
     @app_commands.command(name="demographics", description="Népesség, városiasodás, írástudás")

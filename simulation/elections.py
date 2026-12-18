@@ -236,6 +236,7 @@ async def announce(session: AsyncSession, el: Election, approved_by: str, overri
     system = await get_system(session, el.country_id)
     rows = json.loads(el.results_json or "[]")
     gov = json.loads(el.government_json or "[]")
+    usa = country is not None and country.tag == "USA"
     if override:
         rows = parse_override(override, rows)
         seats = allocate_seats({r["party_id"]: r["share"] for r in rows}, int(system.seats_total or 100),
@@ -243,8 +244,13 @@ async def announce(session: AsyncSession, el: Election, approved_by: str, overri
         for r in rows:
             r["seats"] = seats[r["party_id"]]
         rows.sort(key=lambda r: (r["seats"], r["share"]), reverse=True)
-        parties_prev = [p.id for p in await get_parties(session, el.country_id) if p.in_government]
-        gov = form_government(rows, int(system.seats_total or 100), parties_prev)
+        if not usa:  # az USA-ban az elnök pártja kormányoz, nem a képviselőházi többség
+            parties_prev = [p.id for p in await get_parties(session, el.country_id) if p.in_government]
+            gov = form_government(rows, int(system.seats_total or 100), parties_prev)
+    usa_adat = None
+    if usa:
+        from simulation.usa_valasztas import kihirdet
+        usa_adat = await kihirdet(session, el)
 
     parties = {p.id: p for p in await get_parties(session, el.country_id)}
     old_gov = sorted(p.id for p in parties.values() if p.in_government)
@@ -283,7 +289,15 @@ async def announce(session: AsyncSession, el: Election, approved_by: str, overri
     el.status = ANNOUNCED
     el.approved_by = approved_by
     winner = rows[0] if rows else None
-    session.add(RoundLog(round_number=el.round_number, country_id=el.country_id, event_type="ELECTION",
+    if usa_adat is not None:
+        from simulation.usa_valasztas import osszefoglalo
+        nevek = {p.short: p.name for p in parties.values()}
+        leiras = f"{el.kind.capitalize()} {el.year}: " + " ".join(osszefoglalo(usa_adat, nevek)).replace("**", "")
+        leiras += f" Képviselőház: " + ", ".join(f"{r['short']} {r['seats']}" for r in rows if r["seats"]) + "."
+        session.add(RoundLog(round_number=el.round_number, country_id=el.country_id, event_type="ELECTION",
+                             description=leiras[:900]))
+    else:
+        session.add(RoundLog(round_number=el.round_number, country_id=el.country_id, event_type="ELECTION",
                          description=(f"Választás {el.year}: " + (f"{winner['name']} {winner['share']:.1f}%, " if winner else "")
                                       + "kormány: " + (" – ".join(names) or "nincs"))))
     return rows, gov
@@ -317,7 +331,11 @@ async def process_elections_round(session: AsyncSession, current_round: int) -> 
         parties = await get_parties(session, country.id)
         await drift_support(session, country, parties, country.id in at_war)
         if system.next_election_year and system.next_election_year <= year:
-            new.append(await run_election(session, country, system, year, current_round))
+            if country.tag == "USA":
+                from simulation.usa_valasztas import lebonyolit
+                new.append(await lebonyolit(session, country, system, year, current_round))
+            else:
+                new.append(await run_election(session, country, system, year, current_round))
     return new
 
 

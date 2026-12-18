@@ -1770,7 +1770,9 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 ),
                 color=discord.Color.dark_red(),
             )
-            await interaction.response.send_message(embed=embed)
+            from utils.arculat import arculat, diszit
+            fajlok = diszit(embed, await arculat(session, attacker))
+            await interaction.response.send_message(embed=embed, files=fajlok)
 
     # -----------------------------------------------------------------
     # 2. /war status — Aktív háborúk, Kulcscsaták és frontvonalak állása

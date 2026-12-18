@@ -47,18 +47,35 @@ async def _profile(session, country_id: int):
     return await get_or_create_political_profile(session, country_id)
 
 
-def _result_embed(country: Country, el: Election, title: str, color: discord.Color) -> discord.Embed:
+def _result_embed(country: Country, el: Election, title: str, color: discord.Color,
+                  usa_adat: Optional[dict] = None) -> discord.Embed:
     rows = json.loads(el.results_json or "[]")
     gov = set(json.loads(el.government_json or "[]"))
-    lines = [f"`{_bar(r['share'])}` **{r['share']:.1f}%** · {r['seats']} mandátum · {r['name']}"
-             + (" — **kormány**" if r["party_id"] in gov else "") for r in rows[:12]]
+    egyseg = "képviselőházi hely" if usa_adat is not None else "mandátum"
+    lines = [f"`{_bar(r['share'])}` **{r['share']:.1f}%** · {r['seats']} {egyseg} · {r['name']}"
+             + (" — **kormány**" if r["party_id"] in gov and usa_adat is None else "") for r in rows[:12]]
     e = discord.Embed(title=title, description="\n".join(lines) or "Nincs eredmény.", color=color)
     e.add_field(name="Részvétel", value=f"{el.turnout * 100:.0f}%")
     e.add_field(name="Választás", value=f"{el.year}, {el.kind}" + ("" if el.kind.endswith("választás") else " választás"))
     govn = [r["name"] or r["short"] for r in rows if r["party_id"] in gov]
-    e.add_field(name="Kormány", value=" – ".join(govn) or "nincs többség", inline=False)
+    if usa_adat is not None:
+        from simulation.usa_valasztas import osszefoglalo
+        nevek = {r["short"]: r["name"] for r in rows}
+        for sor in osszefoglalo(usa_adat, nevek):
+            nev, _, ertek = sor.partition(": ")
+            e.add_field(name=nev, value=ertek[:1024], inline=False)
+        e.add_field(name="Az elnök pártja", value=" – ".join(govn) or "—", inline=False)
+    else:
+        e.add_field(name="Kormány", value=" – ".join(govn) or "nincs többség", inline=False)
     e.set_footer(text=f"{country.name} ({country.tag})")
     return e
+
+
+async def _usa_adat(session, country: Country, el: Election) -> Optional[dict]:
+    if country.tag != "USA":
+        return None
+    from simulation.usa_valasztas import reszletek
+    return await reszletek(session, el)
 
 
 async def party_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[str]]:
@@ -114,10 +131,20 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
                                  + (f" · {p.seats} mandátum" if p.seats else "")
                                  + f" · {p.name} ({ideology_name(p.ideology)})" + (" — **kormány**" if p.in_government else ""))
                 e.add_field(name="Pártok (mostani támogatottság)", value="\n".join(lines)[:1024] or "nincs", inline=False)
+                if c.tag == "USA":
+                    from simulation.usa_valasztas import szenatus_osszetetel, elnokvalasztasi_ev, SZENATUS
+                    nevek = {p.short: p.name for p in parties}
+                    szen = await szenatus_osszetetel(session)
+                    e.add_field(name="Szenátus", value=", ".join(f"{nevek.get(k, k)}: {v}" for k, v in
+                                                               sorted(szen.items(), key=lambda x: -x[1])) + f" (összesen {SZENATUS})", inline=False)
+                    kov = next(y for y in range(year, year + 5) if elnokvalasztasi_ev(y))
+                    e.add_field(name="Következő elnökválasztás", value=str(kov))
             else:
                 e.add_field(name="Választás", value="Ebben az országban nincs versengő választás.", inline=False)
                 e.add_field(name="Kormányzó erő", value=prof.ruling_party or "—", inline=False)
-            await interaction.response.send_message(embed=e)
+            from utils.arculat import arculat, diszit
+            fajlok = diszit(e, await arculat(session, c))
+            await interaction.response.send_message(embed=e, files=fajlok)
 
     @app_commands.command(name="eredmenyek", description="Egy ország legutóbbi választásainak eredménye")
     @app_commands.autocomplete(orszag=country_autocomplete)
@@ -130,7 +157,8 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
                                       .order_by(Election.id.desc()).limit(1))
             if not el:
                 return await interaction.response.send_message(f"{c.name}: még nem volt választás a játékban.", ephemeral=True)
-            await interaction.response.send_message(embed=_result_embed(c, el, f"Választás {el.year}: {c.name}", discord.Color.blue()))
+            await interaction.response.send_message(embed=_result_embed(c, el, f"Választás {el.year}: {c.name}", discord.Color.blue(),
+                                                                        await _usa_adat(session, c, el)))
 
     # ---------------------------------------------------------------- játékos
     @app_commands.command(name="kampany", description="Kampányt finanszírozol egy pártnak a saját országodban (körönként pártonként egyszer)")
@@ -245,7 +273,10 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             except ValueError as exc:
                 return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
             await session.commit()
-            await interaction.response.send_message(embed=_result_embed(c, el, f"🗳️ Választás {el.year}: {c.name}", discord.Color.gold()))
+            e = _result_embed(c, el, f"🗳️ Választás {el.year}: {c.name}", discord.Color.gold(), await _usa_adat(session, c, el))
+            from utils.arculat import arculat, diszit
+            fajlok = diszit(e, await arculat(session, c))
+            await interaction.response.send_message(embed=e, files=fajlok)
 
     @app_commands.command(name="gm_varolista", description="[GM] Jóváhagyásra váró választások")
     @gm_only()
