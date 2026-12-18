@@ -232,7 +232,7 @@ async def elnok_blokk(session, country: Country, parties: List[PoliticalParty], 
     varo = await session.scalar(select(Election).where(Election.country_id == country.id, Election.status == PENDING).limit(1))
     varo_adat = await U.reszletek(session, varo)
 
-    nezetek = [("allas", f"Mostani állás, {most['ev']}")] + [(e, f"{U.ev_es(int(e))} eredmény") for e in reversed(korabbi)] + [("1920", "1920-as eredmény")]
+    nezetek = [("allas", f"Következő választás, {most['ev']}")] + [(e, f"{U.ev_es(int(e))} eredmény") for e in reversed(korabbi)] + [("1920", "1920-as eredmény")]
     if nezet not in dict(nezetek):
         nezet = "allas"
     lapok = "".join(f'<a href="/valasztasok?orszag=USA&amp;terkep={k}#elnok"{" aria-current=page" if k == nezet else ""}>{_e(v)}</a>' for k, v in nezetek)
