@@ -743,6 +743,13 @@ VARIANT_TUNINGS: Dict[str, Dict[str, Any]] = {
 }
 
 TREATY_MAX_MANPOWER = 120_000
+# országonkénti békeszerződéses létszámkorlát (fő): Versailles (100 000 + 15 000 haditengerész),
+# Saint-Germain, Trianon, Neuilly; a többi korlátozott országra a TREATY_MAX_MANPOWER vonatkozik
+TREATY_CAPS = {"GER": 115_000, "AUS": 30_000, "HUN": 35_000, "BUL": 20_000}
+
+
+def treaty_cap(country) -> int:
+    return TREATY_CAPS.get(getattr(country, "tag", ""), TREATY_MAX_MANPOWER)
 
 
 def load_unit_catalog() -> Dict[str, Dict[str, Any]]:
@@ -979,7 +986,7 @@ async def calculate_manpower_stats(
     pop = max(0, int(country.total_population or 0))
     total_pool = int(pop * (profile.conscription_rate or 0.025))
     if profile.treaty_restricted:
-        total_pool = min(total_pool, TREATY_MAX_MANPOWER)
+        total_pool = min(total_pool, treaty_cap(country))
 
     units = (
         await session.scalars(
@@ -1093,7 +1100,7 @@ async def generate_starting_armies(
         treasury = max(0.0, float(country.treasury or 0.0))
         gdp = max(0.0, float(country.gdp or 0.0))
 
-        # 1. Emberállomány-keret (békeidős 2.5%, szerződéses korlátnál 1.5% / max 120k)
+        # 1. Emberállomány-keret (békeidős 2.5%, szerződéses korlátnál 1.5% / országonkénti felső határ)
         is_restricted = bool(getattr(profile, "treaty_restricted", False))
         base_rate = 0.015 if is_restricted else 0.025
         if not dry_run:
@@ -1103,7 +1110,7 @@ async def generate_starting_armies(
 
         total_pool = int(pop * base_rate)
         if is_restricted:
-            total_pool = min(total_pool, TREATY_MAX_MANPOWER)
+            total_pool = min(total_pool, treaty_cap(country))
 
         # Az induló sereg a békeidős keret legfeljebb 55%-át köti le
         usable_mp = int(total_pool * 0.55)
@@ -2117,7 +2124,7 @@ class MilitaryCog(
             profile = await get_or_create_profile(session, country.id)
             if profile.treaty_restricted and percent > 1.5:
                 return await interaction.response.send_message(
-                    "📜 **Békeszerződéses korlátozás!** Legfeljebb `1.5%`-os (max. `120,000` fős) haderőt tarthatsz. "
+                    f"📜 **Békeszerződéses korlátozás!** Legfeljebb `1.5%`-os (max. `{treaty_cap(country):,}` fős) haderőt tarthatsz. "
                     "Használd a `/military rearm` parancsot az újrafegyverkezéshez!",
                     ephemeral=True,
                 )
@@ -2828,7 +2835,8 @@ class MilitaryCog(
                 profile.conscription_rate = 0.025
             await session.commit()
 
-            state_txt = "bevezetve (max 1.5% / 120k fő, nehézfegyverzet tiltva)" if restricted else "feloldva"
+            state_txt = (f"bevezetve (max 1.5% / {treaty_cap(country):,} fő, nehézfegyverzet tiltva)"
+                         if restricted else "feloldva")
             await interaction.response.send_message(
                 f"📜 **{country.name}** békeszerződéses fegyverkorlátozása **{state_txt}**."
             )
