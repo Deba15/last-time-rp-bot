@@ -9,35 +9,35 @@ from utils.audit import send_audit_log
 from utils.formatters import format_currency, format_population
 from sqlalchemy import select
 from cogs.country import country_autocomplete
+from utils.cimkek import ESEMENY
 import json
 import os
 import shutil
 from datetime import datetime
 
-class RoundCog(commands.GroupCog, group_name="kor"):
+class RoundCog(commands.GroupCog, group_name="kor", description="Körök: állás, körzárás, napló"):
     """Cog for round management commands."""
     
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
-    @app_commands.command(name="info", description="Show current round info")
+    @app_commands.command(name="info", description="Melyik kör és év van most")
     async def info(self, interaction: discord.Interaction):
         """Show current round details."""
         async with get_session() as session:
             state = await session.scalar(select(GameState))
             if not state:
-                return await interaction.response.send_message("Game state not initialized.", ephemeral=True)
+                return await interaction.response.send_message("❌ Még nincs elindított játék.", ephemeral=True)
             
             current_year = state.start_year + (state.current_round * state.game_years_per_round)
-            last_closed = state.last_round_close.strftime("%Y-%m-%d %H:%M:%S") if state.last_round_close else "Never"
+            last_closed = state.last_round_close.strftime("%Y.%m.%d. %H:%M") if state.last_round_close else "még nem volt"
 
-            embed = discord.Embed(title="Current Round Information", color=discord.Color.blue())
-            embed.add_field(name="Round Number", value=str(state.current_round))
-            embed.add_field(name="Game Year", value=f"{current_year:.2f}")
-            embed.add_field(name="Last Closed", value=last_closed)
+            embed = discord.Embed(title=f"📅 {int(current_year)}", color=discord.Color.blue())
+            embed.add_field(name="Kör", value=f"{state.current_round}.")
+            embed.add_field(name="Utolsó körzárás", value=last_closed)
             await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="close", description="Close the current round")
+    @app_commands.command(name="close", description="GM: a kör lezárása, ugrás a következő évre")
     @gm_only()
     async def close(self, interaction: discord.Interaction):
         """Process and close the current round."""
@@ -48,7 +48,7 @@ class RoundCog(commands.GroupCog, group_name="kor"):
                 # Create backup
                 state = await session.scalar(select(GameState))
                 if not state:
-                    return await interaction.followup.send("Game state not initialized.", ephemeral=True)
+                    return await interaction.followup.send("❌ Még nincs elindított játék.", ephemeral=True)
 
                 os.makedirs("backups", exist_ok=True)
                 backup_data = {"round": state.current_round, "timestamp": datetime.utcnow().isoformat()}
@@ -57,22 +57,25 @@ class RoundCog(commands.GroupCog, group_name="kor"):
                 if os.path.exists("game.db"):
                     shutil.copy2("game.db", f"backups/game_round_{state.current_round}.db")
 
+                lezart = state.current_round
                 await manager.close_round(session)
                 await session.commit()
 
             await send_audit_log(
                 self.bot,
                 "🔄 Körzárás végrehajtva",
-                f"GM: {interaction.user.mention}\nLezárt kör: {state.current_round} -> Következő kör: {state.current_round + 1}",
+                f"GM: {interaction.user.mention}\nLezárt kör: {lezart}. → most a {state.current_round}. kör megy",
                 discord.Color.green(),
             )
                 
-            embed = discord.Embed(title=f"Round Closed Successfully", description=f"Advanced to the next round.", color=discord.Color.green())
+            uj_ev = int(state.start_year + state.current_round * state.game_years_per_round)
+            embed = discord.Embed(title=f"📅 Lezárult a kör, {uj_ev} következik",
+                                  description=f"Most a {state.current_round}. kör megy.", color=discord.Color.green())
             await interaction.followup.send(embed=embed)
         except Exception as e:
-            await interaction.followup.send(f"Error closing round: {e}", ephemeral=True)
+            await interaction.followup.send(f"❌ A körzárás elakadt: {e}", ephemeral=True)
 
-    @app_commands.command(name="history", description="Show round history for a country")
+    @app_commands.command(name="history", description="Egy ország utolsó köreinek naplója")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     async def history(self, interaction: discord.Interaction, country_tag: str | None = None, rounds: int = 5):
         """Shows historical data for a country from RoundLog."""
@@ -85,7 +88,7 @@ class RoundCog(commands.GroupCog, group_name="kor"):
                 stmt = select(Country).where(Country.discord_user_id == interaction.user.id)
             country = await session.scalar(stmt)
             if not country:
-                return await interaction.followup.send("Country not found.", ephemeral=True)
+                return await interaction.followup.send("❌ Nincs ilyen ország.", ephemeral=True)
 
             logs = (await session.execute(
                 select(RoundLog)
@@ -122,7 +125,7 @@ class RoundCog(commands.GroupCog, group_name="kor"):
                         ev_text = ", ".join(e.get("message", str(e)) if isinstance(e, dict) else str(e) for e in events_v)
                         details.append(f"Események: {ev_text}")
                 embed.add_field(
-                    name=f"Kör #{log.round_number} ({log.event_type})",
+                    name=f"{log.round_number}. kör – {ESEMENY.get(log.event_type, log.event_type)}",
                     value="\n".join(details)[:1024],
                     inline=False,
                 )

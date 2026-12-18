@@ -28,19 +28,7 @@ from simulation.utils import clamp
 from cogs.country import country_autocomplete
 
 
-GOV_LABELS_HU = {
-    "democracy": "🏛️ Parlamentáris demokrácia",
-    "fascism": "🦅 Totalitárius nacionalizmus / fasizmus",
-    "communism": "☭ Kommunizmus / tanácsrendszer",
-    "authoritarian": "👑 Autoriter / Monarchia",
-    "monarchy": "👑 Monarchia",
-}
-
-ECON_LABELS_HU = {
-    "free_market": "🏛️ Szabadpiaci kapitalizmus",
-    "hybrid": "⚖️ Vegyes / irányított gazdaság",
-    "planned": "🏭 Állami tervgazdaság",
-}
+from utils.cimkek import GOV_LABELS_HU, ECON_LABELS_HU  # noqa: E402
 
 SECTOR_LABELS_HU = {
     "agriculture": "🌾 Mezőgazdaság",
@@ -85,7 +73,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
         gs = await session.scalar(select(GameState).limit(1))
         cur_round = gs.current_round if gs else 0
         game_years_per_round = float(gs.game_years_per_round or 0.5) if gs else 0.5
-        game_year = (gs.start_year + int(cur_round * game_years_per_round)) if gs else 1936
+        game_year = (gs.start_year + int(cur_round * game_years_per_round)) if gs else 1921
         sym = country.currency_symbol or "$"
 
         # Opcionális almodul-adatok biztonságos lekérdezése
@@ -153,7 +141,7 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
             debt_ratio = ((country.national_debt or 0.0) / country.gdp * 100.0) if (country.gdp or 0) > 0 else 0.0
 
             war_banner = (
-                f"🚨 **AKTÍV HÁBORÚ ({len(active_wars)} db)**"
+                f"🚨 **Háborúban áll** ({len(active_wars)} háború)"
                 if active_wars
                 else "🕊️ Békeállapot"
             )

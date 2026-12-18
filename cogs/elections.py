@@ -15,6 +15,7 @@ from simulation.politika_1921 import IDEOLOGIES
 from simulation.utils import clamp
 from utils.permissions import gm_only
 from cogs.country import country_autocomplete
+from utils.formatters import format_currency
 
 EARLY_PP = 40.0
 FOUND_PP = 25.0
@@ -53,8 +54,8 @@ def _result_embed(country: Country, el: Election, title: str, color: discord.Col
              + (" — **kormány**" if r["party_id"] in gov else "") for r in rows[:12]]
     e = discord.Embed(title=title, description="\n".join(lines) or "Nincs eredmény.", color=color)
     e.add_field(name="Részvétel", value=f"{el.turnout * 100:.0f}%")
-    e.add_field(name="Választás", value=f"{el.year}, {el.kind}")
-    govn = [r["short"] or r["name"] for r in rows if r["party_id"] in gov]
+    e.add_field(name="Választás", value=f"{el.year}, {el.kind}" + ("" if el.kind.endswith("választás") else " választás"))
+    govn = [r["name"] or r["short"] for r in rows if r["party_id"] in gov]
     e.add_field(name="Kormány", value=" – ".join(govn) or "nincs többség", inline=False)
     e.set_footer(text=f"{country.name} ({country.tag})")
     return e
@@ -164,7 +165,7 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             await session.commit()
             sym = c.currency_symbol or "$"
             await interaction.response.send_message(
-                f"📣 Kampány: **{target.name}**. Költség: {sym}{osszeg:,.0f}. "
+                f"📣 Kampány: **{target.name}**. Költség: {format_currency(osszeg, sym)}. "
                 f"Támogatottság: {before:.1f}% → **{target.support:.1f}%**.")
 
     @app_commands.command(name="elorehozott", description=f"Előrehozott választás kiírása a kör végére ({EARLY_PP:.0f} PP)")
@@ -225,7 +226,7 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             shift_support(parties, p, START_SUPPORT)
             await session.commit()
             await interaction.response.send_message(
-                f"🎉 Megalakult a(z) **{nev}** ({short}, {ideologia.name}) {c.name} politikai életében. "
+                f"🎉 {c.name} politikai életében új párt alakult: **{nev}** ({short}, {ideologia.name.split(' (')[0].lower()}). "
                 f"Induló támogatottság: {p.support:.1f}%.")
 
     # ---------------------------------------------------------------- játékvezető

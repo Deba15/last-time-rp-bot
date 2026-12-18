@@ -244,9 +244,9 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
         suffix = ("\n" + "\n".join(extra_notes)) if extra_notes else ""
         await interaction.followup.send(f"✅ Játékos leválasztva **{country_name}** éléről.{suffix}")
 
-    modifier_group = app_commands.Group(name="modifier", description="Manage country modifiers")
+    modifier_group = app_commands.Group(name="modifier", description="GM: országmódosítók kezelése")
 
-    @modifier_group.command(name="add", description="Add a modifier to a country")
+    @modifier_group.command(name="add", description="GM: módosító felvétele egy országra")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @app_commands.choices(modifier_type=[
         app_commands.Choice(name=t.name, value=t.name) for t in ModifierType
@@ -257,7 +257,7 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
         async with get_session() as session:
             country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
             if not country:
-                return await interaction.response.send_message("Country not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
 
             game_state = await session.scalar(select(GameState).limit(1))
             current_round = game_state.current_round if game_state else 0
@@ -276,9 +276,9 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
             )
             session.add(mod)
             await session.commit()
-            await interaction.response.send_message(f"Added modifier '{name}' to {country.name}.")
+            await interaction.response.send_message(f"✅ **{country.name}** új módosítót kapott: **{name}**" + (f" ({duration_rounds} körig)." if duration_rounds else "."))
 
-    @modifier_group.command(name="remove", description="Remove a modifier")
+    @modifier_group.command(name="remove", description="GM: módosító kikapcsolása")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @gm_only()
     async def modifier_remove(self, interaction: discord.Interaction, country_tag: str, modifier_id: int):
@@ -286,13 +286,13 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
         async with get_session() as session:
             mod = await session.scalar(select(Modifier).where(Modifier.id == modifier_id))
             if not mod:
-                return await interaction.response.send_message("Modifier not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen módosító.", ephemeral=True)
 
             mod.is_active = False
             await session.commit()
-            await interaction.response.send_message("Modifier deactivated.")
+            await interaction.response.send_message("✅ A módosító kikapcsolva.")
 
-    @modifier_group.command(name="list", description="List active modifiers")
+    @modifier_group.command(name="list", description="GM: egy ország érvényes módosítói")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @gm_only()
     async def modifier_list(self, interaction: discord.Interaction, country_tag: str):
@@ -300,25 +300,25 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
         async with get_session() as session:
             country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
             if not country:
-                return await interaction.response.send_message("Country not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
 
             mods = await session.scalars(select(Modifier).where(Modifier.country_id == country.id, Modifier.is_active == True))
-            mod_list = "\n".join([f"ID {m.id}: {m.name} ({m.value})" for m in mods]) or "No active modifiers."
-            await interaction.response.send_message(f"**Modifiers for {country.name}:**\n{mod_list}")
+            mod_list = "\n".join([f"`{m.id}` {m.name} ({m.value:+.3f})" for m in mods]) or "Nincs érvényes módosító."
+            await interaction.response.send_message(f"**{country.name} módosítói:**\n{mod_list}")
 
-    @app_commands.command(name="set", description="Directly set a country field")
+    @app_commands.command(name="set", description="GM: egy országadat közvetlen átírása")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @gm_only()
     async def set_field(self, interaction: discord.Interaction, country_tag: str, field: str, value: str):
         """Directly set a country field."""
         allowed_fields = ['tax_rate', 'stability', 'corruption', 'technology_level', 'infrastructure_level', 'literacy_rate', 'government_type', 'economic_system', 'gdp', 'treasury', 'national_debt', 'currency_name', 'currency_symbol']
         if field not in allowed_fields:
-            return await interaction.response.send_message(f"Invalid field. Allowed: {', '.join(allowed_fields)}", ephemeral=True)
+            return await interaction.response.send_message(f"❌ Ezt a mezőt nem lehet átírni. Lehetséges: {', '.join(allowed_fields)}", ephemeral=True)
 
         async with get_session() as session:
             country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
             if not country:
-                return await interaction.response.send_message("Country not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
 
             try:
                 current_val = getattr(country, field)
@@ -330,11 +330,11 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
                     setattr(country, field, str(value))
 
                 await session.commit()
-                await interaction.response.send_message(f"Set {field} to {value} for {country.name}.")
+                await interaction.response.send_message(f"✅ **{country.name}**: `{field}` = `{value}`.")
             except ValueError:
-                await interaction.response.send_message("Invalid value type for field.", ephemeral=True)
+                await interaction.response.send_message("❌ Ez az érték nem illik ehhez a mezőhöz (szám kell?).", ephemeral=True)
 
-    @app_commands.command(name="event", description="Log a narrative event")
+    @app_commands.command(name="event", description="GM: esemény bejegyzése az ország naplójába")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @gm_only()
     async def event(self, interaction: discord.Interaction, country_tag: str, description: str):
@@ -342,7 +342,7 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
         async with get_session() as session:
             country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
             if not country:
-                return await interaction.response.send_message("Country not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
 
             game_state = await session.scalar(select(GameState).limit(1))
             current_round = game_state.current_round if game_state else 0
@@ -355,34 +355,34 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
             )
             session.add(log)
             await session.commit()
-            await interaction.response.send_message(f"Event logged for {country.name}: {description}")
+            await interaction.response.send_message(f"📜 **{country.name}** naplójába bekerült: {description}")
 
-    @app_commands.command(name="tax", description="Set tax rate (0.0 - 1.0)")
+    @app_commands.command(name="tax", description="GM: adókulcs beállítása (0.0 és 1.0 között)")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @gm_only()
     async def tax(self, interaction: discord.Interaction, country_tag: str, rate: float):
         """Set tax rate."""
         if not (0.0 <= rate <= 1.0):
-            return await interaction.response.send_message("Rate must be between 0.0 and 1.0.", ephemeral=True)
+            return await interaction.response.send_message("❌ Az adókulcs 0.0 és 1.0 között lehet.", ephemeral=True)
 
         async with get_session() as session:
             country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
             if not country:
-                return await interaction.response.send_message("Country not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
 
             country.tax_rate = rate
             await session.commit()
-            await interaction.response.send_message(f"Tax rate for {country.name} set to {rate}.")
+            await interaction.response.send_message(f"✅ **{country.name}** adókulcsa mostantól {rate*100:.0f}%.")
 
-    @app_commands.command(name="budget", description="Set GDP-proportional spending ratio (0.0 - 0.25)")
+    @app_commands.command(name="budget", description="GM: költségvetési arány a GDP-hez (0.0 és 0.25 között)")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @app_commands.choices(category=[
-        app_commands.Choice(name="Military", value="military_budget_ratio"),
-        app_commands.Choice(name="Civil", value="civil_budget_ratio"),
-        app_commands.Choice(name="Research", value="research_budget_ratio"),
-        app_commands.Choice(name="Infrastructure", value="infrastructure_budget_ratio"),
-        app_commands.Choice(name="Education", value="education_budget_ratio"),
-        app_commands.Choice(name="Healthcare", value="healthcare_budget_ratio"),
+        app_commands.Choice(name="Hadügy", value="military_budget_ratio"),
+        app_commands.Choice(name="Jólét, közigazgatás", value="civil_budget_ratio"),
+        app_commands.Choice(name="Kutatás", value="research_budget_ratio"),
+        app_commands.Choice(name="Infrastruktúra", value="infrastructure_budget_ratio"),
+        app_commands.Choice(name="Oktatás", value="education_budget_ratio"),
+        app_commands.Choice(name="Egészségügy", value="healthcare_budget_ratio"),
     ])
     @gm_only()
     async def set_budget(self, interaction: discord.Interaction, country_tag: str, category: str, ratio: float):
@@ -393,7 +393,7 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
         async with get_session() as session:
             country = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
             if not country:
-                return await interaction.response.send_message("Country not found.", ephemeral=True)
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
 
             setattr(country, category, ratio)
             from simulation.economy import get_or_create_economic_policy

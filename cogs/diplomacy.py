@@ -145,10 +145,13 @@ class TreatyProposalView(discord.ui.View):
             note_suffix = f" | RP: {self.rp_note}" if self.rp_note else ""
             base_desc = f"[TREATY_ID:{treaty.id}] {cfg['label']} ({self.proposer_tag} ↔ {self.target_tag}){note_suffix}"
 
+            rovid = cfg["label"].split(" (")[0]
+            celnev = (await session.get(Country, self.target_id)).name
+            ajanlo_nev = (await session.get(Country, self.proposer_id)).name
             for mod_type, val in cfg["proposer_mods"]:
                 session.add(Modifier(
                     country_id=self.proposer_id,
-                    name=f"{self.treaty_type.upper()} ({self.target_tag})",
+                    name=f"{rovid}: {celnev}",
                     modifier_type=mod_type,
                     value=val,
                     description=base_desc,
@@ -160,7 +163,7 @@ class TreatyProposalView(discord.ui.View):
             for mod_type, val in cfg["target_mods"]:
                 session.add(Modifier(
                     country_id=self.target_id,
-                    name=f"{self.treaty_type.upper()} ({self.proposer_tag})",
+                    name=f"{rovid}: {ajanlo_nev}",
                     modifier_type=mod_type,
                     value=val,
                     description=base_desc,
@@ -245,7 +248,7 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
 
         await send_audit_log(
             self.bot,
-            f"💸 Pénzátutalás: {sender.tag} -> {target.tag}",
+            f"💸 Pénzátutalás: {sender.tag} → {target.tag}",
             f"Küldő: {sender.name} ({interaction.user.mention})\nCél: {target.name}\nÖsszeg: {format_currency(amount, sender.currency_symbol)}\nIndok: {reason}",
             discord.Color.gold(),
         )
@@ -410,7 +413,7 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
             discord.Color.red(),
         )
         await interaction.followup.send(
-            f"✅ A(z) **ID {treaty_id}** számú szerződés felmondva, a hozzá tartozó módosítók törölve.{penalty_msg}"
+            f"✅ Felmondva a {treaty_id}. számú szerződés, a hatásai megszűntek.{penalty_msg}"
         )
 
 

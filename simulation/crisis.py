@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import Base, Country, Sector, RoundLog, Treaty
 from simulation.utils import clamp
+from utils.formatters import format_currency
 
 
 # =====================================================================
@@ -240,8 +241,8 @@ async def impose_war_reparation(
             event_type="WAR_REPARATION_IMPOSED",
             description=(
                 f"Háborús jóvátétel kivetve ({war_name}): "
-                f"{payer.tag if payer else payer_id} -> {receiver.tag if receiver else receiver_id} "
-                f"összesen ${clean_total:,.0f} ({clean_rounds} körön át, ${per_round:,.0f}/kör)."
+                f"{payer.tag if payer else payer_id} → {receiver.tag if receiver else receiver_id} "
+                f"összesen {format_currency(clean_total)} ({clean_rounds} körön át, {format_currency(per_round)}/kör)."
             ),
         )
     )
@@ -279,8 +280,8 @@ async def print_money(
             country_id=country.id,
             event_type="MONEY_PRINTING",
             description=(
-                f"{reason}: +${amount:,.0f} nyomtatva. "
-                f"Infláció: {old_inf * 100:.1f}% -> {monetary.inflation_rate * 100:.1f}%."
+                f"{reason}: +{format_currency(amount)} nyomtatva. "
+                f"Infláció: {old_inf * 100:.1f}% → {monetary.inflation_rate * 100:.1f}%."
             ),
         )
     )
@@ -329,8 +330,8 @@ async def execute_currency_reform(
             country_id=country.id,
             event_type="CURRENCY_REFORM",
             description=(
-                f"Valutareform végrehajtva (költség: ${reform_cost:,.0f}). "
-                f"Infláció stabilizálva: {old_inf * 100:.1f}% -> 3.5%."
+                f"Valutareform végrehajtva (költség: {format_currency(reform_cost)}). "
+                f"Infláció stabilizálva: {old_inf * 100:.1f}% → 3.5%."
             ),
         )
     )
@@ -380,7 +381,7 @@ async def process_reparations_and_inflation_round(
             receiver.treasury = float(receiver.treasury or 0.0) + due
             rep.remaining_amount = round(max(0.0, rep.remaining_amount - due), 2)
             rep.remaining_rounds = max(0, rep.remaining_rounds - 1)
-            paid_note = f"Jóvátétel kifizetve (${due:,.0f} -> {receiver.tag})"
+            paid_note = f"Jóvátétel kifizetve ({format_currency(due)} → {receiver.tag})"
         elif payer_mon.auto_monetize_deficit:
             shortfall = due - max(0.0, payer_treasury)
             await print_money(
@@ -394,7 +395,7 @@ async def process_reparations_and_inflation_round(
             receiver.treasury = float(receiver.treasury or 0.0) + due
             rep.remaining_amount = round(max(0.0, rep.remaining_amount - due), 2)
             rep.remaining_rounds = max(0, rep.remaining_rounds - 1)
-            paid_note = f"Jóvátétel fedezetlen pénznyomtatásból fizetve (${shortfall:,.0f} nyomtatva)"
+            paid_note = f"Jóvátétel fedezetlen pénznyomtatásból fizetve ({format_currency(shortfall)} nyomtatva)"
         else:
             partial = max(0.0, payer_treasury)
             payer.treasury = 0.0
@@ -403,7 +404,7 @@ async def process_reparations_and_inflation_round(
             rep.missed_payments += 1
             payer_mon.default_strikes += 1
             payer.stability = clamp((payer.stability or 0.5) - 0.03, 0.0, 1.0)
-            paid_note = f"⚠️ JÓVÁTÉTELI NEMFIZETÉS ({payer.tag} csődöt jelentett a részletre!)"
+            paid_note = f"⚠️ {payer.name} nem tudta kifizetni a jóvátétel esedékes részletét."
             session.add(
                 RoundLog(
                     round_number=current_round,

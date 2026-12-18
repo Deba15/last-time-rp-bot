@@ -1,5 +1,7 @@
 ﻿import csv
 import os
+
+from data.regio_nevek_hu import magyar_nev
 from typing import Dict, Any, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -133,7 +135,7 @@ class HOI4Importer:
             if state_id not in states_by_id:
                 state = State(
                     hoi4_state_id=state_id,
-                    name=row.get("state_name", "").strip(),
+                    name=magyar_nev(row.get("state_name", ""), country.tag if country else ""),
                     state_key=row.get("state_key", "").strip(),
                     category=state_cat,
                     country_id=country_id,

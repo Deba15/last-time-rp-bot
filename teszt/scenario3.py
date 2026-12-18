@@ -118,6 +118,26 @@ def hubérúr(tag):
     return r[0] if r else None
 
 
+_GEO = None
+
+
+def hataros_allamok(ellenseg, sajat_tagek):
+    """Az ellenség azon régiói, amelyek szárazföldön határosak a támadó oldal valamelyik régiójával."""
+    global _GEO
+    if _GEO is None:
+        import json, os
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "map", "geo.json"), encoding="utf-8") as f:
+            _GEO = {int(k): set(v[6]) for k, v in json.load(f)["states"].items()}
+    c = db()
+    sajat = {r[0] for r in c.execute(
+        f"select s.hoi4_state_id from states s join countries c on c.id=s.country_id where c.tag in ({','.join('?' * len(sajat_tagek))})",
+        tuple(sajat_tagek))}
+    r = [n for n, h in c.execute("select s.name, s.hoi4_state_id from states s join countries c on c.id=s.country_id where c.tag=?", (ellenseg,))
+         if _GEO.get(h, set()) & sajat]
+    c.close()
+    return r
+
+
 def tengerparti(tag):
     c = db()
     r = [x[0] for x in c.execute("select distinct s.name from states s join countries c on c.id=s.country_id "
@@ -201,8 +221,8 @@ async def FORGATOKONYV(h, KOR, osszesito):
                     if not ell:
                         break
                     taktika = RND.choice(["standard", "standard", "blitzkrieg", "attrition"])
-                    celok = allamok(ell)
-                    if t in FLOTTA and RND.random() < 0.3 and van_flotta(t):
+                    celok = hataros_allamok(ell, oldalak[oldal])
+                    if (not celok or (t in FLOTTA and RND.random() < 0.3)) and van_flotta(t):
                         partiak = tengerparti(ell)
                         if partiak:
                             celok, taktika = partiak, "amphibious"

@@ -26,6 +26,7 @@ from simulation.crisis import (
 from simulation.demographics import simulate_country_demographics, apply_population_changes
 from simulation.modifiers import calculate_modifier_sum, expire_modifiers, ModifierType
 from simulation.utils import clamp
+from utils.formatters import format_currency
 
 
 async def _run_optional_round_hook(module_path: str, func_name: str, session: AsyncSession, current_round: int, **kwargs) -> None:
@@ -102,7 +103,7 @@ class RoundManager:
                         event_type="RESISTANCE_TICK",
                         description=(
                             f"Földalatti ellenállás: {country.resistance_strength:.0f}/100 erő | "
-                            f"Emigráns alap: ${country.treasury:,.0f}"
+                            f"Emigráns alap: {format_currency(country.treasury)}"
                         ),
                     )
                 )
@@ -261,8 +262,8 @@ class RoundManager:
                 round_number=current_round,
                 event_type="ROUND_SUMMARY",
                 description=(
-                    f"GDP: ${country.gdp:,.0f} ({gdp_growth*100:+.1f}%) | "
-                    f"Kincstár: ${country.treasury:,.0f} | Lakosság: {pop_now:,} | "
+                    f"GDP: {format_currency(country.gdp)} ({gdp_growth*100:+.1f}%) | "
+                    f"Kincstár: {format_currency(country.treasury)} | Lakosság: {pop_now:,} | "
                     f"Stabilitás: {country.stability*100:.0f}%"
                 ),
                 data={

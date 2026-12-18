@@ -493,7 +493,7 @@ async def handle_api_state(request: web.Request) -> web.Response:
         gs = await session.scalar(select(GameState).limit(1))
         countries = (await session.scalars(select(Country).order_by(desc(Country.is_active), desc(Country.gdp)))).all()
         cur_round = gs.current_round if gs else 0
-        start_year = gs.start_year if gs else 1936
+        start_year = gs.start_year if gs else 1921
         years_per_round = gs.game_years_per_round if gs else 0.5
         game_year = start_year + (cur_round * years_per_round)
         return web.json_response({
@@ -607,7 +607,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         world_gdp = sum((c.gdp or 0.0) for c in countries)
         cur_round = gs.current_round if gs else 0
         era_name = gs.era_name if gs else "1919–1939"
-        start_year = gs.start_year if gs else 1936
+        start_year = gs.start_year if gs else 1921
         years_per_round = gs.game_years_per_round if gs else 0.5
         round_days = gs.round_duration_days if gs else 1.0
         game_year = start_year + (cur_round * years_per_round)
@@ -1404,7 +1404,7 @@ async def handle_gamestate_update(request: web.Request) -> web.Response:
             try:
                 gs.current_round = _parse_int(data.get("current_round"), gs.current_round or 0, min_val=0, max_val=100_000)
                 gs.era_name = str(data.get("era_name", gs.era_name or "1919–1939")).strip()[:80] or "1919–1939"
-                gs.start_year = _parse_int(data.get("start_year"), gs.start_year or 1936, min_val=1, max_val=9999)
+                gs.start_year = _parse_int(data.get("start_year"), gs.start_year or 1921, min_val=1, max_val=9999)
                 gs.game_years_per_round = _parse_finite_float(
                     data.get("game_years_per_round"), gs.game_years_per_round or 0.5, min_val=0.05, max_val=100.0
                 )

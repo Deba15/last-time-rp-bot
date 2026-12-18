@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.engine import engine, get_session
 from database.models import Base, Country, GameState, Modifier, RoundLog
 from cogs.country import country_autocomplete
-from utils.formatters import format_currency
+from utils.formatters import nevelo, format_currency
 from utils.audit import send_audit_log
 from simulation.utils import clamp
 
@@ -247,13 +247,13 @@ class OrgInviteView(discord.ui.View):
         for item in self.children:
             item.disabled = True
         await interaction.response.edit_message(
-            content=f"✅ **{self.target_country_name}** csatlakozott a(z) **{self.org_name} ({self.org_tag})** szervezethez!",
+            content=f"✅ **{self.target_country_name}** csatlakozott {nevelo(self.org_name)} **{self.org_name} ({self.org_tag})** szervezethez.",
             view=self,
         )
         await send_audit_log(
             self.bot,
             f"🏛️ Új szervezeti tag: {self.org_tag}",
-            f"**{self.target_country_name}** csatlakozott a(z) **{self.org_name}** szervezethez.",
+            f"**{self.target_country_name}** csatlakozott {nevelo(self.org_name)} **{self.org_name}** szervezethez.",
             discord.Color.green(),
         )
         self.stop()
@@ -267,7 +267,7 @@ class OrgInviteView(discord.ui.View):
         for item in self.children:
             item.disabled = True
         await interaction.response.edit_message(
-            content=f"❌ **{self.target_country_name}** elutasította a(z) **{self.org_name}** meghívását.",
+            content=f"❌ **{self.target_country_name}** elutasította {nevelo(self.org_name)} **{self.org_name}** meghívását.",
             view=self,
         )
         self.stop()
@@ -481,7 +481,7 @@ class ResolutionVoteView(discord.ui.View):
         for item in self.children:
             item.disabled = True
 
-        status_title = "✅ HATÁROZAT ELFOGADVA" if passed else "❌ HATÁROZAT ELUTASÍTVA"
+        status_title = "✅ A határozatot elfogadták" if passed else "❌ A határozatot elutasították"
         embed = interaction.message.embeds[0] if interaction.message.embeds else discord.Embed(title=res.title)
         embed.color = discord.Color.green() if passed else discord.Color.red()
         embed.add_field(
@@ -611,7 +611,7 @@ class OrganizationsCog(
 
             if (country.treasury or 0.0) < founding_cost:
                 return await interaction.response.send_message(
-                    f"A szervezet alapítása {format_currency(founding_cost, country.currency_symbol)}-ba kerül.",
+                    f"❌ Nem sikerült megalapítani: az alapítás {format_currency(founding_cost, country.currency_symbol)}, a kincstárban {format_currency(country.treasury or 0.0, country.currency_symbol)} van.",
                     ephemeral=True,
                 )
 
@@ -656,7 +656,7 @@ class OrganizationsCog(
             discord.Color.gold(),
         )
         await interaction.response.send_message(
-            f"🏛️ **{country.name}** megalapította a(z) **{nev} (`{clean_tag}`)** szervezetet!\n"
+            f"🏛️ **{country.name}** megalapította {nevelo(nev)} **{nev} (`{clean_tag}`)** szervezetet.\n"
             f"• Induló közös kassza: {format_currency(founding_cost, '$')} | Tagdíj: `{dues_rate * 100:.2f}% GDP/kör`"
         )
 
@@ -700,7 +700,7 @@ class OrganizationsCog(
             target_user_id=target.discord_user_id,
         )
         await interaction.response.send_message(
-            f"📨 <@{target.discord_user_id}>: **{inviter.name}** meghívta **{target.name}** országát a(z) "
+            f"📨 <@{target.discord_user_id}>: **{inviter.name}** meghívta **{target.name}** országot {nevelo(org.name)} "
             f"**{org.name} (`{org.tag}`)** szervezetbe!",
             view=view,
         )
@@ -740,7 +740,7 @@ class OrganizationsCog(
 
         await sync_member_discord_role(interaction.guild, interaction.user.id, role_id, add=False)
         await interaction.response.send_message(
-            f"🚪 **{country.name}** kilépett a(z) **{org.name} (`{org.tag}`)** szervezetből."
+            f"🚪 **{country.name}** kilépett {nevelo(org.name)} **{org.name} (`{org.tag}`)** szervezetből."
         )
 
     @app_commands.command(name="befizetes", description="Önkéntes tőkebefizetés a szervezet közös kasszájába")
@@ -767,7 +767,7 @@ class OrganizationsCog(
             await session.commit()
 
         await interaction.response.send_message(
-            f"💳 **{country.name}** {format_currency(osszeg, '$')} összeggel támogatta a(z) **{org.name} (`{org.tag}`)** közös kasszáját."
+            f"💳 **{country.name}** {format_currency(osszeg, '$')} összeggel támogatta {nevelo(org.name)} **{org.name} (`{org.tag}`)** közös kasszáját."
         )
 
     @app_commands.command(name="hatarozat", description="Határozati javaslat és élő szavazás indítása a szervezetben")
@@ -891,7 +891,7 @@ class OrganizationsCog(
             await sync_member_discord_role(interaction.guild, uid, rang.id, add=True)
 
         await interaction.response.send_message(
-            f"🎭 A(z) **{org.name} (`{org.tag}`)** szervezet automatikus rangja beállítva: {rang.mention}"
+            f"🎭 {nevelo(org.name, True)} **{org.name} (`{org.tag}`)** szervezet rangja mostantól: {rang.mention}"
         )
 
 

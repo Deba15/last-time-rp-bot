@@ -331,7 +331,13 @@ class Harness:
         call_kw = {}
         for k, v in kwargs.items():
             ann = str(cmd.callback.__annotations__.get(k, ""))
-            call_kw[k] = app_commands.Choice(name=str(v), value=v) if "Choice" in ann else v
+            if "Choice" in ann:
+                # a Discord a parancsnál megadott feliratot adja át, nem a belső értéket
+                param = cmd._params.get(k)
+                felirat = next((c.name for c in (getattr(param, "choices", None) or []) if c.value == v), str(v))
+                call_kw[k] = app_commands.Choice(name=felirat, value=v)
+            else:
+                call_kw[k] = v
         rec = {"kor": KOR["n"], "ev": ev, "lepes": lepes, "eredmeny": "ok"}
         t0 = time.perf_counter()
         try:

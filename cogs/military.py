@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, Tuple, List
 
 import discord
+from utils.cimkek import NYERSANYAG
 from discord import app_commands
 from discord.ext import commands
 from sqlalchemy import (
@@ -25,13 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database.engine import engine, get_session
 from database.models import Base, Country, State, Province, GameState, Modifier, RoundLog
 from simulation.utils import clamp
+from utils.formatters import format_currency
 
 CATALOG_JSON_PATH = Path("data/unit_catalog.json")
 EMERGENCY_BUY_COST_MULT = 2.25  # +125% vészhelyzeti importfelár a hazai prod_cost-hoz képest
 
 
 # =====================================================================
-# ADATBÁZIS MODELLEK (1919–1939 Katonai & Testreszabható Haderő)
+# ADATBÁZIS MODELLEK (1921–1949 Katonai & Testreszabható Haderő)
 # =====================================================================
 
 class MilitaryProfile(Base):
@@ -91,7 +93,7 @@ class WarPlan(Base):
 
 
 # =====================================================================
-# ALAPÉRTELMEZETT 1919–1939 RÉSZLETES ESZKÖZKATALÓGUS (25 EGYSÉG — MAKRO LÉPTÉK)
+# ALAPÉRTELMEZETT 1921–1949 RÉSZLETES ESZKÖZKATALÓGUS (25 EGYSÉG — MAKRO LÉPTÉK)
 # =====================================================================
 
 DEFAULT_UNIT_CATALOG: Dict[str, Dict[str, Any]] = {
@@ -1174,7 +1176,7 @@ async def generate_starting_armies(
 
         summary_parts = [f"{code}: {a}+{r}" for code, (a, r) in allocated.items()]
         report_lines.append(
-            f"✅ **{country.tag}**: {', '.join(summary_parts)} *(fenntartás: ~${spent_upkeep:,.0f}/kör)*"
+            f"✅ **{country.tag}**: {', '.join(summary_parts)} *(fenntartás: ~{format_currency(spent_upkeep)}/kör)*"
         )
 
     return report_lines
@@ -1480,7 +1482,7 @@ async def process_military_round(
                             round_number=current_round,
                             country_id=country.id,
                             event_type="MILITARY_UNDERFUNDED",
-                            description=f"Hadügyi keret alulfinanszírozott: -${shortfall:,.0f} pótlás a kincstárból.",
+                            description=f"Hadügyi keret alulfinanszírozott: -{format_currency(shortfall)} pótlás a kincstárból.",
                         )
                     )
             else:
@@ -1685,7 +1687,7 @@ class MilitaryCog(
                     f"  *(Szárazföld: `{summary['land_power'] * fog:,.0f}` | Légierő: `{summary['air_power'] * fog:,.0f}` | Flotta: `{summary['naval_power'] * fog:,.0f}`)*\n"
                     f"• **Tűzerő / Páncéltörés / Védelem:** `{summary['soft_attack'] * fog:,.0f}` / `{summary['hard_attack'] * fog:,.0f}` / `{summary['defense'] * fog:,.0f}`\n"
                     f"• **Légvédelem / Felderítés:** `{summary['anti_air'] * fog:,.0f}` / `{summary['recon'] * fog:,.0f}`\n"
-                    f"• **Fenntartás:** `{sym}{summary['upkeep'] * fog:,.2f}/év` | **Lojalitás:** `{profile.loyalty * 100:.0f}%`"
+                    f"• **Fenntartás:** `{format_currency(summary['upkeep'] * fog, sym)}/év` | **Lojalitás:** `{profile.loyalty * 100:.0f}%`"
                 ),
                 inline=False,
             )
@@ -1766,7 +1768,7 @@ class MilitaryCog(
     # -----------------------------------------------------------------
     @app_commands.command(
         name="catalog",
-        description="Részletes 1919–1939 eszközkatalógus (szűrhető haderőnemre vagy konkrét egységre)",
+        description="Részletes 1921–1949 eszközkatalógus (szűrhető haderőnemre vagy konkrét egységre)",
     )
     @app_commands.choices(
         category=[
@@ -1810,8 +1812,8 @@ class MilitaryCog(
             embed.add_field(
                 name="💰 Gazdasági és toborzási adatok",
                 value=(
-                    f"• Import ár: `${spec['buy_cost']:,.0f}` | Hazai gyártás: `${spec['prod_cost']:,.0f}`\n"
-                    f"• Fenntartás: `${spec['upkeep']:,.0f}/kör` | Kiképzés: `{spec['train_rounds']}` kör\n"
+                    f"• Import ár: `{format_currency(spec['buy_cost'])}` | Hazai gyártás: `{format_currency(spec['prod_cost'])}`\n"
+                    f"• Fenntartás: `{format_currency(spec['upkeep'])}/kör` | Kiképzés: `{spec['train_rounds']}` kör\n"
                     f"• Létszám: `{spec['manpower']:,}` fő | Tech követelmény: `{spec['min_tech']}`\n"
                     f"• Nyersanyag/egység: `{res_req}`"
                 ),
@@ -1834,7 +1836,7 @@ class MilitaryCog(
 
         if selected_cat == "all":
             embed = discord.Embed(
-                title="📖 Katonai eszközkatalógus (1919–1939, összes haderőnem)",
+                title="📖 Katonai eszközkatalógus (1921–1949, összes haderőnem)",
                 description=(
                     "Egy haderőnem (`/military catalog category:...`) vagy egy egység (`unit_detail`) teljes adatlapját is lekérheted.\n"
                     f"Az azonnali világpiaci import (`/military buy`) **+{int((EMERGENCY_BUY_COST_MULT - 1.0) * 100)}% vészhelyzeti felárral** működik a hazai gyártáshoz képest.\n"
@@ -1848,7 +1850,7 @@ class MilitaryCog(
                 tag_txt = f" [{tags}]" if tags else ""
                 line = (
                     f"• `{code}` **{spec['name']}**{tag_txt} — "
-                    f"Gyártás: `${spec['prod_cost']:,.0f}` | Erő: `{spec['power']}` | Tech: `{spec['min_tech']}`"
+                    f"Gyártás: `{format_currency(spec['prod_cost'])}` | Erő: `{spec['power']}` | Tech: `{spec['min_tech']}`"
                 )
                 grouped.setdefault(spec["category"], []).append(line)
 
@@ -1877,7 +1879,7 @@ class MilitaryCog(
             embed.add_field(
                 name=f"{spec['name']} (`{code}`) — *{spec.get('role', '')}*",
                 value=(
-                    f"• Import: `${spec['buy_cost']:,.0f}` | Hazai: `${spec['prod_cost']:,.0f}` | Fenntartás: `${spec['upkeep']:,.0f}/kör` | Tech: `{spec['min_tech']}`\n"
+                    f"• Import: `{format_currency(spec['buy_cost'])}` | Hazai: `{format_currency(spec['prod_cost'])}` | Fenntartás: `{format_currency(spec['upkeep'])}/kör` | Tech: `{spec['min_tech']}`\n"
                     f"• Erő: `{spec['power']}` (Soft `{spec.get('soft_attack')}` / Hard `{spec.get('hard_attack')}` / Def `{spec.get('defense')}` / AA `{spec.get('anti_air')}` / Recon `{spec.get('recon')}`)\n"
                     f"• Létszám: `{spec['manpower']:,}` | Kiképzés: `{spec['train_rounds']}` kör | Nyersanyag: `{res_req}` | Terep: `{terrain_str}`{tag_str}"
                 ),
@@ -2069,7 +2071,7 @@ class MilitaryCog(
             await session.commit()
 
             await interaction.response.send_message(
-                f"🎖️ **{country.name}** új hadászati doktrínát fogadott el: **{doctrine.name}**."
+                f"🎖️ **{country.name}** új hadászati doktrínát fogadott el: **{doctrine.name.split(' (')[0]}**."
             )
 
     @app_commands.command(name="conscription", description="Sorozási törvény beállítása (0.5% - 20.0% között)")
@@ -2199,7 +2201,7 @@ class MilitaryCog(
             sym = country.currency_symbol or "$"
             if (country.treasury or 0.0) < total_cost:
                 return await interaction.followup.send(
-                    f"❌ Nincs elég fedezet! Ár: `{sym}{total_cost:,.2f}`, egyenleg: `{sym}{country.treasury:,.2f}`.",
+                    f"❌ Nincs elég fedezet! Ár: `{format_currency(total_cost, sym)}`, egyenleg: `{format_currency(country.treasury, sym)}`.",
                     ephemeral=True,
                 )
 
@@ -2208,7 +2210,7 @@ class MilitaryCog(
             await session.commit()
 
             await interaction.followup.send(
-                f"✅ **{country.name}** importált **{count}x {display_name}** alakulatot `{sym}{total_cost:,.2f}` értékben "
+                f"✅ **{country.name}** importált **{count}x {display_name}** alakulatot `{format_currency(total_cost, sym)}` értékben "
                 f"(**+{int((EMERGENCY_BUY_COST_MULT - 1.0) * 100)}% vészhelyzeti felárral**, azonnal az aktív hadrendbe állítva)."
             )
 
@@ -2258,7 +2260,7 @@ class MilitaryCog(
                 needed = req_per_unit * count
                 avail = res.get(r_name, 0.0)
                 if avail < needed:
-                    missing_res.append(f"{r_name}: kell `{needed}`, elérhető `{avail:.1f}`")
+                    missing_res.append(f"{NYERSANYAG.get(r_name, r_name)}: kell `{needed:g}`, van `{avail:.1f}`")
 
             if missing_res:
                 return await interaction.followup.send(
@@ -2298,7 +2300,7 @@ class MilitaryCog(
 
             if (country.treasury or 0.0) < total_cost:
                 return await interaction.followup.send(
-                    f"❌ Nincs elég fedezet! Gyártási költség: `{sym}{total_cost:,.2f}`, egyenleg: `{sym}{country.treasury:,.2f}`.",
+                    f"❌ Nincs elég fedezet! Gyártási költség: `{format_currency(total_cost, sym)}`, egyenleg: `{format_currency(country.treasury, sym)}`.",
                     ephemeral=True,
                 )
 
@@ -2308,7 +2310,7 @@ class MilitaryCog(
             await session.commit()
 
             await interaction.followup.send(
-                f"🏭 **{country.name}** elindította **{count}x {display_name}** hazai gyártását és kiképzését (`{sym}{total_cost:,.2f}`).\n"
+                f"🏭 **{country.name}** elindította **{count}x {display_name}** hazai gyártását és kiképzését (`{format_currency(total_cost, sym)}`).\n"
                 f"🔰 Kiképzési idő: **{rec.training_rounds_left} kör** (addig újonc alakulatként 45%-os harcértékkel bírnak)."
             )
 
@@ -2443,7 +2445,7 @@ class MilitaryCog(
             sym = country.currency_symbol or "$"
             msg = f"♻️ **{country.name}** leszerelt **{count}x {display_name}** egységet."
             if refund > 0:
-                msg += f" Visszatérítés: `{sym}{refund:,.2f}`."
+                msg += f" Visszatérítés: `{format_currency(refund, sym)}`."
             await interaction.response.send_message(msg)
 
     @app_commands.command(
@@ -2505,7 +2507,7 @@ class MilitaryCog(
             sym = sender.currency_symbol or "$"
             if (sender.treasury or 0.0) < shipping_fee:
                 return await interaction.response.send_message(
-                    f"❌ Nincs fedezet a 10%-os szállítási díjra (`{sym}{shipping_fee:,.2f}`)!", ephemeral=True
+                    f"❌ Nincs fedezet a 10%-os szállítási díjra (`{format_currency(shipping_fee, sym)}`)!", ephemeral=True
                 )
 
             sender.treasury -= shipping_fee
@@ -2526,14 +2528,14 @@ class MilitaryCog(
                     round_number=rnd,
                     country_id=sender.id,
                     event_type="ARMS_TRANSFER",
-                    description=f"{sender.tag} -> {target.tag}: {count}x {display_name}",
+                    description=f"{sender.tag} → {target.tag}: {count}x {display_name}",
                 )
             )
             await session.commit()
 
             await interaction.response.send_message(
                 f"🚢 **{sender.name}** fegyverszállítmányt küldött (**{count}x {display_name}**) **{target.name}** raktárába "
-                f"(szállítási díj: `{sym}{shipping_fee:,.2f}`)."
+                f"(szállítási díj: `{format_currency(shipping_fee, sym)}`)."
             )
 
     @app_commands.command(
@@ -2613,7 +2615,7 @@ class MilitaryCog(
             await session.commit()
 
             await interaction.response.send_message(
-                f"🗺️ **TITKOS HADITERV RÖGZÍTVE!** ({country.name} → {target.name} [{target.tag}])\n"
+                f"🗺️ **Titkos haditerv rögzítve** ({country.name} → {target.name})\n"
                 f"• **Fedőnév:** `{code_clean}`\n"
                 f"• **Kezdő felkészültség:** `+5%` támadó bónusz (minden körzáráskor `+5%`-kal nő, legfeljebb `+20%`-ig).",
                 ephemeral=True,
@@ -2643,7 +2645,7 @@ class MilitaryCog(
 
             if (country.treasury or 0.0) < cost:
                 return await interaction.followup.send(
-                    f"❌ A következő erődszint ({profile.fortification_level + 1}/10) költsége `{sym}{cost:,.2f}`.",
+                    f"❌ A következő erődszint ({profile.fortification_level + 1}/10) költsége `{format_currency(cost, sym)}`.",
                     ephemeral=True,
                 )
 
@@ -2653,7 +2655,7 @@ class MilitaryCog(
 
             await interaction.followup.send(
                 f"🏰 **{country.name}** kiépítette a határvédelmi erődrendszer **{profile.fortification_level}. szintjét** "
-                f"(költség: `{sym}{cost:,.2f}`, fenntartás: `+{sym}{upkeep_step:,.2f}/kör`)."
+                f"(költség: `{format_currency(cost, sym)}`, fenntartás: `+{format_currency(upkeep_step, sym)}/kör`)."
             )
 
     @app_commands.command(name="rearm", description="Békeszerződéses fegyverkorlátozás nyílt felmondása (újrafegyverkezés)")
@@ -2699,7 +2701,7 @@ class MilitaryCog(
             await session.commit()
 
             await interaction.response.send_message(
-                f"📯 **NEMZETKÖZI VÁLSÁG!** **{country.name} ({country.tag})** egyoldalúan felmondta a békeszerződés "
+                f"📯 Nemzetközi válság: **{country.name} ({country.tag})** egyoldalúan felmondta a békeszerződés "
                 f"katonai korlátozásait, és meghirdette az **általános újrafegyverkezést**!"
             )
 
@@ -2727,7 +2729,7 @@ class MilitaryCog(
             naval_rank.sort(key=lambda x: x[0], reverse=True)
 
             embed = discord.Embed(
-                title="🌍 Globális katonai erőviszonyok (1919–1939)",
+                title="🌍 Globális katonai erőviszonyok (1921–1949)",
                 description="*Katonai attasék összesített becslése (±10% eltéréssel)*",
                 color=discord.Color.dark_gold(),
             )
@@ -3025,4 +3027,4 @@ class MilitaryCog(
 
 
 async def setup(bot: commands.Bot):
-    await bot.add_cog(MilitaryCog(bot))
+    await bot.add_cog(MilitaryCog(bot))
