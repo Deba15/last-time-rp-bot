@@ -43,6 +43,18 @@ SECTOR_LABELS_HU = {
 }
 
 
+
+def _beruhazasi_tipp(gain: float, lepes: float, egyutthato: float, cimke: str, gdp: float, sym: str) -> str:
+    """Ha a beruházás hatása elhanyagolható, megmondja, mennyi kellene egy érezhető lépéshez.
+    A hatás: gain = (összeg/GDP)^0.75 × együttható, ebből visszafejtve az összeg."""
+    if gain >= lepes * 0.5:
+        return ""
+    kell = gdp * (lepes / egyutthato) ** (4.0 / 3.0)
+    return (f"\n   ↳ Ez a GDP-hez képest kis összeg, a hatása alig érezhető. "
+            f"{cimke} kb. **{format_currency(kell, sym)}** kellene egyszerre "
+            f"(a GDP {kell / gdp * 100:.1f}%-a).")
+
+
 class RoundInvestment(Base):
     """Tracks per-round construction/investment spending against Construction Capacity."""
     __tablename__ = "round_investments"
@@ -412,21 +424,29 @@ class EconomyActionsCog(
             ratio = osszeg / gdp_ref
 
             val = celpont.value
+            sym = country.currency_symbol
             if val == "infrastructure":
                 gain = min(0.8, (ratio ** 0.75) * 3.5)
                 old_v = country.infrastructure_level or 3.0
                 country.infrastructure_level = clamp(old_v + gain, 0.5, 10.0)
-                result_txt = f"Infrastruktúra szint: `{old_v:.2f}` → **`{country.infrastructure_level:.2f}/10`**"
+                result_txt = (f"Infrastruktúra szint: `{old_v:.2f}` → **`{country.infrastructure_level:.2f}/10`** "
+                              f"(`{country.infrastructure_level - old_v:+.3f}`)")
+                result_txt += _beruhazasi_tipp(gain, 0.1, 3.5, "+0,1 szinthez", gdp_ref, sym)
             elif val == "technology":
                 gain = min(0.8, (ratio ** 0.75) * 3.5)
                 old_v = country.technology_level or 3.0
                 country.technology_level = clamp(old_v + gain, 0.5, 10.0)
-                result_txt = f"Technológiai szint: `{old_v:.2f}` → **`{country.technology_level:.2f}/10`**"
+                result_txt = (f"Technológiai szint: `{old_v:.2f}` → **`{country.technology_level:.2f}/10`** "
+                              f"(`{country.technology_level - old_v:+.3f}`)")
+                result_txt += _beruhazasi_tipp(gain, 0.1, 3.5, "+0,1 szinthez", gdp_ref, sym)
             elif val == "literacy":
                 gain = min(0.08, (ratio ** 0.75) * 0.35)
-                old_v = country.literacy_rate or 0.5
+                old_v = nz(country.literacy_rate, 0.5)
                 country.literacy_rate = clamp(old_v + gain, 0.05, 1.0)
-                result_txt = f"Írástudási ráta: `{old_v * 100:.1f}%` → **`{country.literacy_rate * 100:.1f}%`**"
+                valt = (country.literacy_rate - old_v) * 100
+                result_txt = (f"Írástudási ráta: `{old_v * 100:.1f}%` → **`{country.literacy_rate * 100:.1f}%`** "
+                              f"(`{valt:+.3f}` százalékpont)")
+                result_txt += _beruhazasi_tipp(gain, 0.01, 0.35, "+1 százalékponthoz", gdp_ref, sym)
             else:
                 sec_name = val.split(":", 1)[1]
                 sector = next((s for s in country.sectors if s.name == sec_name), None)
