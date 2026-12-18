@@ -89,7 +89,7 @@ def _is_admin_or_gm_command(cmd: app_commands.Command) -> bool:
     root = cmd.root_parent.name if cmd.root_parent else cmd.name
     checks_str = " ".join(getattr(c, "__qualname__", "") for c in getattr(cmd, "checks", []))
     return (
-        root in ("gm", "admin", "rp-gm", "rp-admin")
+        root in ("gm", "admin", "rp-gm", "rp-admin", "konyvelo")
         or cmd.name
         in (
             "admin_sugo",
