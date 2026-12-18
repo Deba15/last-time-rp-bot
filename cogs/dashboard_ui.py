@@ -29,6 +29,7 @@ from simulation.utils import clamp
 from cogs.country import country_autocomplete
 
 
+from utils.permissions import is_gm, is_admin  # noqa: E402
 from utils.cimkek import GOV_LABELS_HU, ECON_LABELS_HU  # noqa: E402
 
 SECTOR_LABELS_HU = {
@@ -159,11 +160,22 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 color=discord.Color.red() if active_wars else discord.Color.gold(),
             )
 
+            varhato_sor = ""
+            try:
+                from simulation.elorejelzes import varhato_kor
+                vh = await varhato_kor(country.id)
+                if vh:
+                    varhato_sor = (f"• **Várható a körzáráskor:** `{'+' if vh['netto'] >= 0 else ''}"
+                                   f"{format_currency(vh['netto'], sym)}` → `{format_currency(vh['kincstar_varhato'], sym)}` "
+                                   f"(részletek: 🔮 gomb)\n")
+            except Exception:
+                varhato_sor = ""
             embed.add_field(
                 name="💰 Pénzügy és gazdaság",
                 value=(
                     f"• **GDP:** `{format_currency(country.gdp or 0, sym)}` ({format_percentage(country.gdp_growth_rate or 0)})\n"
                     f"• **Kincstár:** `{format_currency(country.treasury or 0, sym)}`\n"
+                    + varhato_sor +
                     f"• **Államadósság:** `{format_currency(country.national_debt or 0, sym)}` (`{debt_ratio:.1f}%` GDP)\n"
                     f"• **Adókulcs:** `{(nz(country.tax_rate, 0.25)) * 100:.1f}%`"
                 ),
@@ -564,6 +576,61 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
         return embed
 
 
+async def varhato_embed(country_id: int) -> Optional[discord.Embed]:
+    """A következő körzárás várható pénzmozgásai (próbaszámítás, mentés nélkül)."""
+    async with get_session() as session:
+        country = await session.get(Country, country_id)
+        if not country:
+            return None
+        sym, nev, tag = country.currency_symbol or "$", country.name, country.tag
+    from simulation.elorejelzes import varhato_kor
+    vh = await varhato_kor(country_id)
+    if not vh:
+        return None
+
+    fc = lambda v: format_currency(v, sym)
+    el = lambda v: ("+" if v >= 0 else "") + fc(v)
+    embed = discord.Embed(
+        title=f"🔮 {nev} ({tag}) — várható körzárás (#{vh['kor']})",
+        color=discord.Color.green() if vh["netto"] >= 0 else discord.Color.red(),
+        description=(
+            f"Kincstár most: **{fc(vh['kincstar_most'])}**\n"
+            f"Várható változás: **{el(vh['netto'])}**\n"
+            f"Kincstár a kör után: **{fc(vh['kincstar_varhato'])}**"
+        ),
+    )
+    embed.add_field(name=f"💵 Bevétel: {fc(vh['bevetel'])}", inline=True, value=(
+        f"Adó: `{fc(vh['bevetel_ado'])}`\n"
+        f"Állami vállalatok: `{fc(vh['bevetel_allami'])}`\n"
+        f"Kereskedelem: `{fc(vh['bevetel_kereskedelem'])}`"))
+    embed.add_field(name=f"🧾 Kiadás: {fc(vh['kiadas'])}", inline=True, value="\n".join(
+        f"{k}: `{fc(v)}`" for k, v in vh["kiadas_bontas"].items() if v > 0) or "—")
+    nevek = {
+        "hadsereg_potlas": "Hadsereg (a hadügyi kereten felül)",
+        "alattvalo_ado_be": "Alattvalók adója",
+        "ado_az_urnak": "Adó a hűbérúrnak",
+        "jovatetel": "Jóvátétel",
+        "szerzodesek": "Nyersanyag-szerződések",
+        "elfolyas": "Elfolyás (GDP 25%-a feletti kincstár)",
+    }
+    egyeb = [f"{nevek[k]}: `{el(v)}`" for k, v in vh["tetelek"].items() if k in nevek and abs(v) >= 1]
+    embed.add_field(name="➕ Egyéb tételek", inline=False, value=(
+        f"Költségvetés egyenlege: `{el(vh['tetelek']['koltsegvetes'])}`\n" + "\n".join(egyeb)))
+    megj = [f"GDP: {fc(vh['gdp_most'])} → kb. {fc(vh['gdp_varhato'])} (" + f"{vh['novekedes'] * 100:+.1f}".replace(".", ",") + "%)"]
+    if vh["potolt_padlok"]:
+        cimke = {"welfare": "jólét", "healthcare": "egészségügy", "education": "oktatás",
+                 "infrastructure": "infrastruktúra", "research": "kutatás"}
+        megj.append("A kötelező minimum alatt vagy itt, a bot pótolja (ez benne van a kiadásban): "
+                    + ", ".join(cimke.get(x, x) for x in vh["potolt_padlok"]))
+    if vh["kincstar_varhato"] < 0:
+        megj.append("⚠️ Mínuszba menne a kincstár: a hiány államadósság lesz, és romlik az infrastruktúra, "
+                    "a stabilitás és az írástudás.")
+    embed.add_field(name="ℹ️ Megjegyzés", inline=False, value="\n".join(megj))
+    embed.set_footer(text="Becslés a mostani állapot alapján. Ami a kör végéig változik (beruházás, gyártás, "
+                          "költségvetés, események), az módosítja.")
+    return embed
+
+
 class CountryDashboardView(discord.ui.View):
     """Interaktív lapfüles kezelőfelület az ország összes adatához."""
 
@@ -608,6 +675,20 @@ class CountryDashboardView(discord.ui.View):
     @discord.ui.button(label="📜 Belpolitika", custom_id="dash_politics", row=0)
     async def btn_politics(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._switch_tab(interaction, "politics")
+
+    @discord.ui.button(label="🔮 Várható kör", custom_id="dash_varhato", row=0)
+    async def btn_varhato(self, interaction: discord.Interaction, button: discord.ui.Button):
+        async with get_session() as session:
+            c = await session.get(Country, self.country_id)
+            sajat = bool(c and c.discord_user_id == interaction.user.id)
+        if not sajat and not (is_gm(interaction) or is_admin(interaction)):
+            return await interaction.response.send_message(
+                "❌ Más ország előrejelzését csak a GM láthatja.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        embed = await varhato_embed(self.country_id)
+        if not embed:
+            return await interaction.followup.send("❌ Ennek az országnak most nincs rendes költségvetése.", ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     @discord.ui.button(label="⚔️ Hadsereg", custom_id="dash_military", row=1)
     async def btn_military(self, interaction: discord.Interaction, button: discord.ui.Button):
