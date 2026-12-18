@@ -8,7 +8,7 @@ Mit csinál:
     (Medina, Mekka–Dzsidda, Tabuk), a Rasídi Dzsebel Sammar (Háil = HOI4 al-Kaszím) és az
     Idríszida Asír (Nadzsrán) külön ország; Dzsauf és a Rub el-Háli gazdátlan sivatag.
   - Omán: a belső Omán az Ománi Imámság (Szíbi szerződés, 1920); Maszkat brit védnökség marad.
-  - Anatólia: Antalya olasz megszállási zóna, Kilikia (Mersin–Adana) a francia Szíriához tartozik.
+  - Anatólia: Antalya olasz megszállási zóna, Kilikia és a Marás–Antep sáv a francia Szíriához tartozik.
 
 Az új országok a forrásország (SAU, OMA) sorának és szektorainak másolatai, játékos nélkül.
 A régiót kapó és vesztő országok GDP-je a régió lakossága × a forrásország egy főre jutó
@@ -27,7 +27,9 @@ UJ = {
     "IMO": ("Ománi Imámság", "#d6bf8c", "OMA", 0.7, {1015: 150}),
 }
 # meglévő országok közötti átadás: (régió, új gazda)
-ATAD = [(342, "ITA"), (345, "SYR")]
+# Antalya olasz zóna; Kilikia (Mersin–Adana) és a Marás–Antep sáv (HOI4: Malatya) francia,
+# Antep ostroma 1921 februárjáig tartott. Urfát (Diyarbakır) a franciák 1920 áprilisában feladták.
+ATAD = [(342, "ITA"), (345, "SYR"), (344, "SYR")]
 # gazdátlan sivatag (a referenciatérképeken fehér): a Nefúd és Dzsauf, valamint a Rub el-Háli
 GAZDATLAN = [854, 678]
 SAU_NEV = "Nedzsd Szultánság"
