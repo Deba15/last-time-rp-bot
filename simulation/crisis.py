@@ -524,7 +524,7 @@ async def process_global_economy_round(session: AsyncSession, current_round: int
             - min(2.0, active_trade_treaties * 0.3)
         )
         # A tőzsdei spekuláció akkor is fúvódik, ha a nagyhatalmak nem adósodnak el: játékosi
-        # beavatkozás nélkül a krach a 10-12. kör táján (1931-33) jön. Kereskedelmi szerződések
+        # beavatkozás nélkül (22-es kezdő indexről) a krach a 15. kör táján (1936) jön. Kereskedelmi szerződések
         # lassítják, adósság, szabadpiac és jóvátételek gyorsítják.
 
         state.bubble_index = round(clamp(state.bubble_index + bubble_delta, 0.0, 100.0), 1)
