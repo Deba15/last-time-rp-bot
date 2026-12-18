@@ -13,7 +13,9 @@ class GeopoliticsBot(commands.Bot):
     
     def __init__(self):
         intents = discord.Intents.default()
-        intents.message_content = False
+        # A belügy-szobába írt posztok szövegét olvassa (automatikus belügy-beküldés). A Developer
+        # Portalon a „Message Content Intent” is legyen bekapcsolva, különben a bot nem indul el.
+        intents.message_content = os.getenv("MESSAGE_CONTENT_INTENT", "1").strip() != "0"
         # A rangalapú körlevélhez kell (a rang tagjainak listája). CSAK akkor kapcsold be a .env-ben
         # (MEMBERS_INTENT=1), ha a Developer Portalon a „Server Members Intent” is be van kapcsolva,
         # különben a bot el sem indul.

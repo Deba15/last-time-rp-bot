@@ -205,6 +205,14 @@ async def stitch_rp_messages(target_message: discord.Message) -> tuple[str, int]
     return full_text, len(chunks)
 
 
+MIN_BELUGY_HOSSZ = 40  # ennél rövidebb, melléklet nélküli üzenet nem számít belügynek
+
+
+def is_belugy_channel(channel: Any) -> bool:
+    """Az ország „…-belügyek-és-infok” szobája (a /rp-gm assign hozza létre)."""
+    return "belügy" in (getattr(channel, "name", "") or "").lower()
+
+
 def extract_affair_title(full_text: str) -> str:
     """Kinyeri az első értelmes sort címként."""
     for line in full_text.splitlines():
@@ -848,6 +856,71 @@ class InternalAffairsCog(commands.Cog):
         self.bot.tree.remove_command(self.submit_ctx_menu.name, type=self.submit_ctx_menu.type)
         self.bot.tree.remove_command(self.grade_ctx_menu.name, type=self.grade_ctx_menu.type)
 
+    # -----------------------------------------------------------------
+    # Automatikus beküldés: a belügy-szobába írt minden üzenet egy belügy
+    # -----------------------------------------------------------------
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        if message.author.bot or not message.guild or not is_belugy_channel(message.channel):
+            return
+        tartalom = (message.content or "").strip()
+        if len(tartalom) < MIN_BELUGY_HOSSZ and not message.attachments:
+            return  # rövid megjegyzés („ok”, „köszi”), nem RP-poszt
+        async with get_session() as session:
+            country = await session.scalar(select(Country).where(Country.discord_user_id == message.author.id))
+            if not country:
+                return  # GM vagy ország nélküli tag írt a szobába
+            if await session.scalar(select(InternalAffair.id).where(InternalAffair.message_id == message.id)):
+                return
+            full_text = tartalom or "(Melléklet / beágyazott tartalom)"
+            title = extract_affair_title(full_text)
+            gs = await session.scalar(select(GameState).limit(1))
+            rnd = gs.current_round if gs else 1
+            affair = InternalAffair(
+                country_id=country.id, round_number=rnd, title=title, description=full_text,
+                status="pending", channel_id=message.channel.id, message_id=message.id, is_secret=False,
+            )
+            session.add(affair)
+            await session.commit()
+            await session.refresh(affair)
+            affair_id, c_name, c_tag = affair.id, country.name, country.tag
+
+        try:
+            await message.add_reaction("📨")  # jelzés a játékosnak: beérkezett, bírálatra vár
+        except discord.HTTPException:
+            pass
+        await send_audit_log(
+            self.bot,
+            f"📨 Új belügy vár bírálatra: {c_name} ({c_tag})",
+            f"**Ügy:** `#{affair_id}` — **{title}**\n"
+            f"**Játékos:** {message.author.mention} | **Kör:** `#{rnd}` | **Hossz:** `{len(full_text)}` karakter\n"
+            f"**Link:** [↗️ Ugrás a posztra]({message.jump_url})\n\n"
+            f"{full_text[:600]}{'...' if len(full_text) > 600 else ''}",
+            discord.Color.blue(),
+        )
+
+    @commands.Cog.listener()
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        """Ha a játékos javítja a még el nem bírált posztját, a belügy szövege is frissül."""
+        tartalom = (payload.data.get("content") or "").strip()
+        if not tartalom:
+            return
+        async with get_session() as session:
+            affair = await session.scalar(select(InternalAffair).where(InternalAffair.message_id == payload.message_id))
+            if affair and affair.status == "pending":
+                affair.description = tartalom
+                affair.title = extract_affair_title(tartalom)
+                await session.commit()
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        """A törölt, még el nem bírált poszt kikerül a GM várólistájáról."""
+        async with get_session() as session:
+            affair = await session.scalar(select(InternalAffair).where(InternalAffair.message_id == payload.message_id))
+            if affair and affair.status == "pending":
+                await session.delete(affair)
+                await session.commit()
+
     async def submit_affair_context(self, interaction: discord.Interaction, message: discord.Message):
         is_staff = is_gm(interaction) or is_admin(interaction)
         if message.author.id != interaction.user.id and not is_staff:
@@ -874,7 +947,10 @@ class InternalAffairsCog(commands.Cog):
                     ephemeral=True,
                 )
 
-            full_text, msg_count = await stitch_rp_messages(message)
+            if is_belugy_channel(message.channel):  # ott egy üzenet = egy belügy, nincs összefűzés
+                full_text, msg_count = (message.content or "").strip() or "(Melléklet / beágyazott tartalom)", 1
+            else:
+                full_text, msg_count = await stitch_rp_messages(message)
             title = extract_affair_title(full_text)
             is_secret = detect_secret_channel(message.channel)
 
@@ -1016,7 +1092,7 @@ class PoliticsCog(
             embed.add_field(name="🕵️ Korrupció", value=f"**`{corr * 100:.1f}%`**", inline=True)
             embed.add_field(name="✊ Belső ellenzék", value=f"**`{opp * 100:.0f}%`**", inline=True)
             embed.add_field(name="🎓 Írástudás", value=f"**`{lit * 100:.1f}%`**", inline=True)
-            embed.set_footer(text="Tipp: Írj belügyi RP-posztot a szobádban, majd jobbklikk → Alkalmazások → Belugy bekuldese!")
+            embed.set_footer(text="Tipp: a belügyek-és-infok szobádba írt minden poszt magától belügy lesz.")
             await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="reform", description="Államforma és ideológia megváltoztatása (80 PP + 8% stabilitásvesztés)")
@@ -1104,7 +1180,7 @@ class PoliticsCog(
                     "❌ **Az országod nem áll szükségállapotban!**\n"
                     f"Vészrendelet kizárólag súlyos válságban (`stabilitás < 35%` vagy `korrupció > 65%`) hirdethető ki "
                     f"(jelenlegi stabilitás: `{stab * 100:.1f}%`, korrupció: `{corr * 100:.1f}%`).\n"
-                    "💡 Normál kormányzáshoz írj belpolitikai RP-posztot a csatornádban, és küldd be (`Jobbklikk → Belugy bekuldese`).",
+                    "💡 Normál kormányzáshoz írj belpolitikai RP-posztot a belügyek-és-infok szobádba, az magától belügy lesz.",
                     ephemeral=True,
                 )
 
