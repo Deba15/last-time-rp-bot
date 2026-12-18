@@ -391,3 +391,17 @@ class Election(Base):
     results_json = Column(String, default="[]")       # [{party_id, short, name, ideology, share, seats}]
     government_json = Column(String, default="[]")    # a kormányt alkotó pártok id-i
     approved_by = Column(String, nullable=True)
+
+class KonyveloAllapot(Base):
+    """Miről szólt már a könyvelő (cogs/konyvelo.py) az ország játékosának; csoportonként egy sor."""
+    __tablename__ = "konyvelo_allapot"
+    __table_args__ = (UniqueConstraint("country_id", "csoport", name="uq_konyvelo_csoport"),)
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    user_id = Column(BigInteger, nullable=False)  # játékoscsere után tiszta lappal indul
+    csoport = Column(String, nullable=False)
+    kulcs = Column(String, default="", nullable=False)
+    suly = Column(Integer, default=0, nullable=False)
+    kor = Column(Integer, default=0, nullable=False)  # az utolsó üzenet köre
+    mikor = Column(DateTime, nullable=False)
