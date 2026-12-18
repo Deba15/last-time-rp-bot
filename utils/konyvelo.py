@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import (Budget, Country, GameState, InternalAffair, KonyveloAllapot, State, TechProject,
+from database.models import (Budget, Country, Election, GameState, InternalAffair, KonyveloAllapot, State, TechProject,
                              Treaty)
 from simulation.crisis import GlobalEconomyState, MonetaryState, WarReparation, get_inflation_tier
 from utils.formatters import format_currency
@@ -31,6 +31,7 @@ KULDHETO = {"kincstar_ures"}
 
 KEZDET = "_kezdet"     # mióta figyeljük a játékost (nem üzenet)
 RP, BELUGY = "rp", "belugy"
+VALASZTAS = "valasztas:"  # + a kihirdetett választás azonosítója
 
 
 @dataclass
@@ -222,6 +223,28 @@ async def rp_jelzes(session: AsyncSession, c: Country, kor: int, most: datetime.
     return None
 
 
+async def valasztas_jelzes(session: AsyncSession, c: Country, kor: int,
+                           sorok: Dict[str, KonyveloAllapot]) -> Optional[Jelzes]:
+    """Az amerikai játékosnak egyszer: ki nyerte a frissen kihirdetett elnökválasztást."""
+    if c.tag != "USA":
+        return None
+    from simulation.elections import ANNOUNCED, get_parties
+    from simulation.usa_valasztas import elektor_sor, jelolt_nev, reszletek
+    el = await session.scalar(select(Election).where(
+        Election.country_id == c.id, Election.status == ANNOUNCED, Election.kind == "elnökválasztás",
+        Election.round_number >= kor - 2).order_by(Election.id.desc()).limit(1))
+    if not el or f"{VALASZTAS}{el.id}" in sorok:
+        return None
+    e = ((await reszletek(session, el)) or {}).get("elnok")
+    if not e:
+        return None
+    nevek = {p.short: p.name for p in await get_parties(session, c.id)}
+    marad = e["gyoztes"] == e.get("hivatalban")
+    return Jelzes(f"{VALASZTAS}{el.id}", "valasztas_gyozelem" if marad else "valasztas_vereseg", 1 if marad else 2,
+                  elektor_sor(e, nevek) + (" (a képviselőház döntött)" if e.get("haz") else ""),
+                  jelolt_nev(e, e["gyoztes"], nevek))
+
+
 async def teendok(session: AsyncSession, c: Country, most: Optional[datetime.datetime] = None) -> List[Jelzes]:
     """
     Amiről most üzenni kell a játékosnak, súlyosság szerint. A küldés tényét a hívó rögzíti (elkuldve).
@@ -253,12 +276,15 @@ async def teendok(session: AsyncSession, c: Country, most: Optional[datetime.dat
             ki.append(j)
     elo = {j.csoport for j in jelenlegi} | {KEZDET, RP, BELUGY}
     for csoport, s in sorok.items():
-        if csoport not in elo:
+        if csoport not in elo and not csoport.startswith(VALASZTAS):
             await session.delete(s)
 
     rp = await rp_jelzes(session, c, kor, most, sorok)
     if rp:
         ki.append(rp)
+    valasztas = await valasztas_jelzes(session, c, kor, sorok)
+    if valasztas:
+        ki.append(valasztas)
     return sorted(ki, key=lambda j: -j.suly)
 
 

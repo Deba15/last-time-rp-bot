@@ -2187,13 +2187,7 @@ ELECTIONS_CSS = """
   .el-leader img.portre { width: 52px; height: 64px; object-fit: cover; object-position: top; border: 1px solid rgba(0,0,0,.3); }
   .el-leader small { display: block; color: var(--muted); }
   .el-tri { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px 32px; }
-  .usa-tiles { display: grid; grid-template-columns: repeat(12, 1fr); gap: 3px; max-width: 620px; }
-  .usa-tiles div { aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
-                   font-size: .68rem; font-weight: 600; color: #fff; line-height: 1.05; }
-  .usa-tiles div small { font-weight: 400; font-size: .62rem; opacity: .9; }
-  .usa-ev { display: flex; height: 26px; margin: 6px 0; font-size: .8rem; font-weight: 600; color: #fff; position: relative; }
-  .usa-ev span { display: flex; align-items: center; padding: 0 8px; white-space: nowrap; }
-  .usa-ev i { position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 2px dashed #2b2620; }
+  .el-grid > * { min-width: 0; overflow-x: auto; }
   @media (max-width: 860px) { .el-grid { grid-template-columns: 1fr; } }
 </style>
 """
@@ -2277,50 +2271,21 @@ def _vezeto_html(a: dict) -> str:
     return f'<div class="el-leader">{z}{p}{nev}</div>' if (z or p or nev) else ""
 
 
-async def _usa_blokk(session, country, parties) -> str:
-    """Az USA külön választási része: elnökválasztás tagállamonként, képviselőház, szenátus."""
+async def _usa_blokk(session, country, parties, is_admin: bool = False, nezet: str = "") -> str:
+    """Az USA külön választási része: elnökválasztás tagállamonként (utils/web_usa.py), képviselőház, szenátus."""
     from simulation import usa_valasztas as U
+    from utils.web_usa import elnok_blokk
     from database.models import Election
     from simulation.elections import ANNOUNCED
     nevek = {p.short: p.name for p in parties}
     szin = {p.short: U.part_szin(p.short) for p in parties}
-    elnok = await U.utolso_elnokvalasztas(session, country.id)
     utolso = await session.scalar(select(Election).where(Election.country_id == country.id, Election.status == ANNOUNCED)
                                   .order_by(Election.id.desc()).limit(1))
     utolso_adat = await U.reszletek(session, utolso)
     szenatorok = await U.szenatus_alapallapot(session)
     await U.haz_alapallapot(session, country.id)
     year = await _game_year_now(session)
-    kov_elnok = next(y for y in range(year, year + 5) if U.elnokvalasztasi_ev(y))
-
-    # elnökválasztási térkép (csempék)
-    allamok = (elnok or {}).get("allamok") or {}
-    csempek = []
-    for kod, (nev, ev_db, _, sor, osz, alap) in U.ALLAMOK.items():
-        a = allamok.get(kod)
-        if a and a.get("elnok"):
-            bg = szin.get(a["elnok"], "#888")
-            tipp = f'{nev}: {ev_db} elektor, {nevek.get(a["elnok"], a["elnok"])} ({a["r"]:.0f}% republikánus)'
-        else:
-            bg = "#b23a32" if alap >= 50 else "#2f5c9a"
-            bg += "99"
-            tipp = f'{nev}: {ev_db} elektor (1920-ban {alap:.0f}% republikánus)'
-        csempek.append(f'<div style="grid-row:{sor + 1};grid-column:{osz + 1};background:{bg}" title="{_esc(tipp)}">'
-                       f'{kod}<small>{ev_db}</small></div>')
-    if elnok:
-        e = elnok["elnok"]
-        gy = e["gyoztes"]
-        ev_sav = "".join(f'<span style="width:{e["elektor"][k] * 100 / U.OSSZES_ELEKTOR:.2f}%;background:{szin.get(k, "#888")}'
-                         + (';justify-content:flex-end' if k != gy and k == "DEM" else '') + f'">{_esc(nevek.get(k, k))} {e["elektor"][k]}</span>'
-                         for k in sorted(e["elektor"], key=lambda k: 0 if k == "REP" else 1))
-        nep = ", ".join(f"{_esc(nevek.get(k, k))} {v:.1f}%".replace(".", ",") for k, v in
-                        sorted(e["nepszavazat"].items(), key=lambda x: -x[1]) if v >= 0.5)
-        elnok_html = (f'<p style="margin:0 0 4px"><b>{elnok["ev"]}</b>: {_esc(nevek.get(gy, gy))} győzött. '
-                      f'Népszavazat: {nep}.</p><div class="usa-ev">{ev_sav}<i></i></div>'
-                      f'<p class="muted" style="font-size:.84rem;margin:0 0 8px">{U.GYOZELEMHEZ} elektori szavazat kell a győzelemhez, összesen {U.OSSZES_ELEKTOR}.</p>')
-    else:
-        elnok_html = ('<p class="muted" style="margin:0 0 8px">A játékban még nem volt elnökválasztás. A térkép az 1920-as '
-                      'eredményt mutatja halványan (vörös: republikánus, kék: demokrata).</p>')
+    elnok_html = await elnok_blokk(session, country, parties, year, is_admin, nezet)
 
     haz_sor = sorted([p for p in parties if (p.seats or 0) > 0], key=lambda p: 0 if p.short == "DEM" else (2 if p.short == "REP" else 1))
     elnok_part = next((p.short for p in parties if p.in_government), "")
@@ -2340,9 +2305,7 @@ async def _usa_blokk(session, country, parties) -> str:
         valt = ('<p class="muted" style="font-size:.84rem">Legutóbb (' + str(utolso_adat["ev"]) + '): '
                 + (", ".join(f'{_esc(U.ALLAMOK[h["allam"]][0])} → {_esc(nevek.get(h["uj"], h["uj"]))}' for h in atb)
                    if atb else "egyik szenátusi hely sem cserélt gazdát") + '.</p>')
-    return (f'<div class="card"><h3 style="margin-top:0">Elnökválasztás <span class="count">következő: {kov_elnok}</span></h3>'
-            f'{elnok_html}<div class="usa-tiles">{"".join(csempek)}</div></div>'
-            f'<div class="card"><h3 style="margin-top:0">Kongresszus <span class="count">következő választás: '
+    return (f'{elnok_html}<div class="card"><h3 style="margin-top:0">Kongresszus <span class="count">következő választás: '
             f'{year if year % 2 == 0 else year + 1}, a szenátusban a {kov_osztaly}. osztály</span></h3>'
             f'<div class="el-tri"><div>{haz}</div><div>{szen_blokk}{valt}</div></div></div>')
 
@@ -2382,7 +2345,7 @@ async def handle_elections(request: web.Request) -> web.Response:
         prof = await session.scalar(select(PoliticalProfile).where(PoliticalProfile.country_id == country.id))
         from utils.arculat import arculat
         arc = await arculat(session, country)
-        usa_html = await _usa_blokk(session, country, parties) if country.tag == "USA" else ""
+        usa_html = await _usa_blokk(session, country, parties, is_admin, request.query.get("terkep", "")) if country.tag == "USA" else ""
 
     opts = ('<optgroup label="Választásos országok">' + "".join(
         f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)}</option>' for c in electoral)
@@ -2506,6 +2469,20 @@ async def handle_election_approve(request: web.Request) -> web.Response:
                 return _render_page("Választások", f'<div class="card"><p>Hiba: {_esc(str(exc))}</p>'
                                     f'<a class="btn" href="/valasztasok?orszag={_esc(tag)}">Vissza</a></div>', is_admin=True)
     raise web.HTTPFound(f"/valasztasok?orszag={tag}")
+
+
+async def handle_usa_szerkeszt(request: web.Request) -> web.Response:
+    """Játékvezetői űrlapok az amerikai elnökválasztáshoz (a köztes réteg csak GM-et enged ide)."""
+    from utils.web_usa import szerkeszt
+    data = await request.post()
+    try:
+        async with _ADMIN_WRITE_LOCK:
+            async with get_session() as session:
+                await szerkeszt(session, data)
+    except ValueError as exc:
+        return _render_page("Választások", f'<div class="card"><p>Hiba: {_esc(str(exc))}</p>'
+                            '<a class="btn" href="/valasztasok?orszag=USA">Vissza</a></div>', is_admin=True)
+    raise web.HTTPFound("/valasztasok?orszag=USA#elnok")
 
 
 _BELEPES_HIBAK = {
@@ -2779,6 +2756,7 @@ def create_web_app() -> web.Application:
     app.router.add_get("/kutatas", handle_research)
     app.router.add_get("/valasztasok", handle_elections)
     app.router.add_post("/valasztasok/jovahagy", handle_election_approve)
+    app.router.add_post("/valasztasok/usa", handle_usa_szerkeszt)
     if os.path.isdir(TECH_ICONS_DIR):
         app.router.add_static("/tech-icons/", TECH_ICONS_DIR)
     app.router.add_post("/affairs/status", handle_affair_status)

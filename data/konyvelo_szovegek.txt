@@ -30,6 +30,21 @@ Megjegyzés: Az utolsó 3 körben ennyi belügyed volt: {ertek}. Belügyekkel ja
 Megjegyzés: {nev}. Írd meg a hadi RP-t, mert anélkül bírálják el a csatát.
 
 
+# ==================== AMERIKAI ELNÖKVÁLASZTÁS ====================
+
+[valasztas_gyozelem]
+# Mikor: kihirdették az elnökválasztást, és a kormányzó párt hatalmon maradt.
+# {nev} = az új elnök és pártja, {ertek} = a jelöltek elektorai
+🗳️ Megtartottad a Fehér Házat!
+Megjegyzés: Megválasztott elnök: {nev}. Elektorok: {ertek}.
+
+[valasztas_vereseg]
+# Mikor: kihirdették az elnökválasztást, és más párt győzött.
+# {nev} = az új elnök és pártja, {ertek} = a jelöltek elektorai
+🗳️ Elbukott a kormánypárt! Új elnök költözik a Fehér Házba
+Megjegyzés: Megválasztott elnök: {nev}. Elektorok: {ertek}.
+
+
 # ==================== INFLÁCIÓ ÉS VALUTA ====================
 
 [inflacio_emelkedik]

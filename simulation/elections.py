@@ -284,6 +284,8 @@ async def announce(session: AsyncSession, el: Election, approved_by: str, overri
 
     system.last_election_year = el.year
     system.next_election_year = el.year + int(system.cycle_years or 4)
+    if usa:  # páros években választanak, különben kimaradna az elnökválasztás
+        system.next_election_year = el.year + (1 if el.year % 2 else 2)
     system.early_kind = None
     el.results_json = json.dumps(rows, ensure_ascii=False)
     el.government_json = json.dumps(gov)
