@@ -1,5 +1,6 @@
 import datetime
 import math
+import os
 import random
 import asyncio
 from typing import Dict, Any, Optional, List
@@ -93,6 +94,11 @@ class StateOccupation(Base):
     key_battle_tactic = Column(String, default="standard")
     attacker_rp_notes = Column(Text, default="")
     defender_rp_notes = Column(Text, default="")
+
+
+# Új háborúk alap ütemideje percben (a GM háborúnként átállíthatja: /war set_tempo).
+# A tesztjáték 0-ra állítja, hogy egy körben több támadás is lefusson.
+WAR_MIN_TURN_MINUTES = int(os.getenv("WAR_MIN_TURN_MINUTES", "60"))
 
 
 # =====================================================================
@@ -1676,7 +1682,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 status="active",
                 battle_turn=0,
                 started_round=rnd,
-                min_turn_minutes=60,
+                min_turn_minutes=WAR_MIN_TURN_MINUTES,
                 key_battles_enabled=True,
             )
             session.add(war)

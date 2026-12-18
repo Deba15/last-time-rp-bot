@@ -19,6 +19,7 @@ PROJEKT = os.path.dirname(os.path.abspath(os.path.dirname(__file__)))
 TESZT = os.path.join(PROJEKT, "teszt")
 FUTAS = os.path.join(TESZT, "futas2")
 OFFLINE = "--offline" in sys.argv
+FORGATOKONYV_MODUL = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--forgatokonyv=")), "scenario3")
 
 if os.path.exists(FUTAS):
     shutil.rmtree(FUTAS)
@@ -31,6 +32,7 @@ GM_AUDIT = 1527064888739102786
 BOT_PARANCSOK = 1527064888739102790
 
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///game.db"
+os.environ["WAR_MIN_TURN_MINUTES"] = "0"  # a teszt idejére nincs 60 perces támadási várakozás
 os.environ["GM_CHANNEL_ID"] = "0" if OFFLINE else str(GM_AUDIT)
 os.chdir(FUTAS)
 sys.path.insert(0, PROJEKT)
@@ -491,7 +493,7 @@ class TesztBot(commands.Bot):
     async def futtat(self):
         h = Harness(self)
         try:
-            from scenario2 import FORGATOKONYV
+            FORGATOKONYV = __import__(FORGATOKONYV_MODUL).FORGATOKONYV
             await FORGATOKONYV(h, KOR, kor_osszesito)
         except Exception as e:  # noqa: BLE001
             hiba("forgatókönyv", type(e).__name__, e, rel_tb(e))
