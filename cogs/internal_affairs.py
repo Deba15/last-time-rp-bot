@@ -1053,6 +1053,7 @@ class PoliticsCog(
             if kormanyzo_part:
                 prof.ruling_party = kormanyzo_part[:80]
             country.government_type = ideologia.value
+            country.ideology = None  # a térkép panelje innentől az új rendszert mutatja
             country.stability = clamp((nz(country.stability, 0.5)) - 0.08, 0.0, 1.0)
 
             await sync_ideology_modifiers(session, country, rnd)

@@ -101,6 +101,8 @@ class CountryCog(commands.GroupCog, group_name="orszag", description="Országada
                     sor.portre = await kep_mentese(portre, country.tag, "portre")
                 except ValueError as exc:
                     return await interaction.followup.send(f"❌ {exc}", ephemeral=True)
+            if nev or portre:
+                country.leader_image = None  # a weben megadott kép a régi vezetőé
             await session.flush()
             a = await arculat(session, country)
             embed = discord.Embed(title=f"{country.name} vezetője", description=f"**{a['cim']}** {a['nev']}".strip(),

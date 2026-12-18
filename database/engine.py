@@ -35,6 +35,13 @@ def _migrate_sqlite_columns(sync_conn) -> None:
         ("subject_type", "VARCHAR"),
         ("autonomy", "FLOAT DEFAULT 0.0"),
         ("tribute_rate", "FLOAT DEFAULT 0.0"),
+        ("official_name", "VARCHAR"),
+        ("leader_name", "VARCHAR"),
+        ("leader_title", "VARCHAR"),
+        ("leader_image", "VARCHAR"),
+        ("state_form", "VARCHAR"),
+        ("ideology", "VARCHAR"),
+        ("state_religion", "VARCHAR"),
     ]
     for col_name, col_def in migrations:
         if col_name not in existing_cols:

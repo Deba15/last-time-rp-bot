@@ -328,6 +328,8 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
                     setattr(country, field, int(value))
                 else:
                     setattr(country, field, str(value))
+                if field == 'government_type':
+                    country.ideology = None  # a térkép panelje innentől az új rendszert mutatja
 
                 await session.commit()
                 await interaction.response.send_message(f"✅ **{country.name}**: `{field}` = `{value}`.")
