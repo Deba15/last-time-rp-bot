@@ -1,5 +1,5 @@
 """
-Könyvelő: privát üzenetben figyelmezteti a játékosokat, ha baj van az országukban, vagy keveset RP-znek.
+Könyvelő: privát üzenetben szól a játékosnak, ha csődbe ment az országa (üres a kincstár), vagy rég / keveset RP-zett.
 Alapból ki van kapcsolva; GM kapcsolja be: /konyvelo kapcsolo
 """
 import logging
@@ -33,7 +33,7 @@ async def _jatekosok(session) -> List[Country]:
 
 
 @app_commands.guild_only()
-class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát figyelmeztetések a játékosoknak"):
+class KonyveloCog(commands.GroupCog, group_name="konyvelo", description="Privát figyelmeztetés csőd és inaktivitás esetén"):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 

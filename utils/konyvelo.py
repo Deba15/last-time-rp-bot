@@ -25,6 +25,10 @@ BELUGY_KOROK = 3       # ennyi lezárt kört néz vissza
 BELUGY_MINIMUM = 2     # ennyi belügyet vár el ezalatt
 ISMETLES_KOR = 3       # tartósan súlyos (2-es, 3-as) gondra ennyi körönként figyelmeztet újra
 
+# Csak ezekről szól (csőd); az inaktivitás (rp_emlekezteto, keves_belugy) külön, az rp_jelzes-ben megy.
+# A többi helyzet szövege megmarad a fájlban: ha később kell, elég ide felvenni a kulcsát.
+KULDHETO = {"kincstar_ures"}
+
 KEZDET = "_kezdet"     # mióta figyeljük a játékost (nem üzenet)
 RP, BELUGY = "rp", "belugy"
 
@@ -194,7 +198,7 @@ async def helyzet(session: AsyncSession, c: Country, kor: int) -> List[Jelzes]:
         aut = float(a.autonomy or 0.0)
         _fokozat(ki, f"gyarmat:{a.id}", f"{aut:.0f}",
                  [(aut >= 100, "gyarmat_kivalhat", 2), (aut >= 75, "gyarmat_autonomia", 1)], a.name)
-    return ki
+    return [j for j in ki if j.kulcs in KULDHETO]
 
 
 async def rp_jelzes(session: AsyncSession, c: Country, kor: int, most: datetime.datetime,
