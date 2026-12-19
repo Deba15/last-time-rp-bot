@@ -86,9 +86,11 @@ class TreatyProposalView(discord.ui.View):
         treaty_type: str,
         duration_rounds: int | None,
         rp_note: str | None,
+        proposer_user_id: int | None = None,
     ):
-        super().__init__(timeout=300)
+        super().__init__(timeout=86400)   # egy napig lehet válaszolni (újraindításkor elvész)
         self.bot = bot
+        self.proposer_user_id = proposer_user_id
         self.proposer_id = proposer_id
         self.proposer_name = proposer_name
         self.proposer_tag = proposer_tag
@@ -102,6 +104,16 @@ class TreatyProposalView(discord.ui.View):
 
     def _can_respond(self, user_id: int) -> bool:
         return self.target_user_id is not None and user_id == self.target_user_id
+
+    async def _ertesit_ajanlot(self, szoveg: str) -> None:
+        """Az ajánló játékos DM-et kap a válaszról (ha nem engedi a DM-et, csendben kihagyjuk)."""
+        if not self.proposer_user_id:
+            return
+        try:
+            user = self.bot.get_user(self.proposer_user_id) or await self.bot.fetch_user(self.proposer_user_id)
+            await user.send(szoveg)
+        except (discord.HTTPException, discord.Forbidden, discord.NotFound):
+            pass
 
     @discord.ui.button(label="Elfogad", style=discord.ButtonStyle.success)
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -187,6 +199,8 @@ class TreatyProposalView(discord.ui.View):
             ),
             view=self,
         )
+        await self._ertesit_ajanlot(
+            f"✅ **{self.target_name}** elfogadta az ajánlatodat: **{label}** (ID: `{treaty_id}`).{note_line}")
         await send_audit_log(
             self.bot,
             f"🤝 Szerződés megkötve (ID {treaty_id}): {self.proposer_tag} ↔ {self.target_tag}",
@@ -209,6 +223,8 @@ class TreatyProposalView(discord.ui.View):
             content=f"❌ **{self.target_name}** elutasította **{self.proposer_name}** szerződési ajánlatát.",
             view=self,
         )
+        cfg = TREATY_CONFIG.get(self.treaty_type, {"label": self.treaty_type})
+        await self._ertesit_ajanlot(f"❌ **{self.target_name}** elutasította az ajánlatodat: **{cfg['label']}**.")
         self.stop()
 
 class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
@@ -322,15 +338,25 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
                 treaty_type=treaty_type,
                 duration_rounds=duration_rounds,
                 rp_note=clean_note,
+                proposer_user_id=interaction.user.id,
             )
             cfg = TREATY_CONFIG.get(treaty_type, {"label": treaty_type})
             dur_text = f"{duration_rounds} kör" if duration_rounds else "Állandó"
             note_text = f"\n**RP feltételek:** *{clean_note}*" if clean_note else ""
-            await interaction.followup.send(
-                f"📜 <@{target.discord_user_id}>: **{proposer.name} ({proposer.tag})** egyezményt ajánl!\n"
-                f"**Típus:** {cfg['label']}\n**Időtartam:** {dur_text}{note_text}",
-                view=view,
-            )
+            szoveg = (f"**{proposer.name} ({proposer.tag})** egyezményt ajánl **{target.name}** országnak!\n"
+                      f"**Típus:** {cfg['label']}\n**Időtartam:** {dur_text}{note_text}")
+            target_user_id = target.discord_user_id
+            celnev = target.name
+        # Az ajánlat a célország játékosához megy DM-ben, hogy ő is el tudja fogadni.
+        try:
+            user = self.bot.get_user(target_user_id) or await self.bot.fetch_user(target_user_id)
+            await user.send(f"📜 {szoveg}\nEgy napig tudsz rá válaszolni.", view=view)
+        except (discord.HTTPException, discord.Forbidden, discord.NotFound):
+            # zárt DM: marad a régi mód, megjelölve itt, ahol a parancsot kiadták
+            return await interaction.followup.send(f"📜 <@{target_user_id}>: {szoveg}", view=view)
+        await interaction.followup.send(
+            f"📨 Elküldtem az ajánlatot **{celnev}** játékosának DM-ben. Ha válaszol, DM-ben szólok.\n{szoveg}",
+            ephemeral=True)
 
     @app_commands.command(name="treaties", description="Aktív szerződések listázása")
     async def treaties(self, interaction: discord.Interaction):
