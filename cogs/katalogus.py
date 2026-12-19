@@ -43,7 +43,6 @@ def build_catalog_embeds() -> List[discord.Embed]:
     from simulation.constants import OPTIMAL_TAX_RATES, DEBT_INTEREST_RATE
     from cogs.military import (
         UNIT_CATALOG, SOROZASI_TORVENYEK, sorozas_buntetes, DOCTRINE_LABELS, EQUIPMENT_TIERS,
-        EMERGENCY_BUY_COST_MULT,
     )
     from cogs.trade import RESOURCE_META
     from cogs.economy_actions import PRESTIGE_SPECS
@@ -144,8 +143,8 @@ def build_catalog_embeds() -> List[discord.Embed]:
     e = discord.Embed(title="🏭 Hadiipar és hadianyag (Hadsereg → Hadiipar)", color=0x5a1f1b)
     e.add_field(name="Hogyan lesz hadosztály", inline=False, value=(
         "Egy hadosztályhoz három dolog kell: hadianyag a raktárból, emberállomány és kiképzési költség. "
-        "A hadianyagot a hadiipar gyártja minden körzáráskor. Kész egységet külföldről is vehetsz "
-        f"{str(EMERGENCY_BUY_COST_MULT).replace('.', ',')}-szeres áron, ahhoz nem kell hadianyag."))
+        "A hadianyagot a hadiipar gyártja minden körzáráskor. Kész egységet venni nem lehet, "
+        "minden alakulat a saját hadiiparból lesz."))
     e.add_field(name="Gyártási keret", inline=False, value=(
         f"Körönként a hadiipar szektor termelésének {_pct(hi.KERET_SZORZO * 100, 0)}-a, a szektor hatékonyságával "
         "szorozva. Hadiipari beruházással és ipari kutatásokkal (szerszámgépek, futószalag) nő. "
@@ -177,8 +176,7 @@ def build_catalog_embeds() -> List[discord.Embed]:
                 f"{_penz(hi.kikepzesi_koltseg(sp, 1.0, code))} felállítási költség (kiképzés, ellátás; {sp['train_rounds']} kör).\n"
                 f"Fenntartása {_penz(sp['upkeep'])} körönként. Erő {sp['power']:g}, technológia {tech}."))
         e.set_footer(text=(
-            "Amíg tart a kiképzés, az egység 45%-os erővel harcol. Külföldről (Hadsereg → Vásárlás) "
-            f"{str(EMERGENCY_BUY_COST_MULT).replace('.', ',')}-szeres áron veheted, de az rögtön bevethető. "
+            "Amíg tart a kiképzés, az egység 45%-os erővel harcol. "
             "Elit felszereltséggel és saját sablonnal több hadianyag kell; a kiképzést az infrastruktúra olcsóbbítja."))
         E.append(e)
 

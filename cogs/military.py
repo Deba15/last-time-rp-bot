@@ -1909,7 +1909,6 @@ class MilitaryCog(
                 title="📖 Katonai eszközkatalógus (1921–1949, összes haderőnem)",
                 description=(
                     "Egy haderőnem (`/military catalog category:...`) vagy egy egység (`unit_detail`) teljes adatlapját is lekérheted.\n"
-                    f"Az azonnali külföldi fegyvervásárlás (`/military buy`) **+{int((EMERGENCY_BUY_COST_MULT - 1.0) * 100)}% vészhelyzeti felárral** működik a hazai gyártáshoz képest.\n"
                     "`[📜]` = Békeszerződéses korlátozás alatt tiltott | `[⚓]` = Kikötő szükséges"
                 ),
                 color=discord.Color.blue(),
@@ -2076,7 +2075,7 @@ class MilitaryCog(
                 f"• **Név:** `{name_clean}` (kód: `var:{v_code}`)\n"
                 f"• **Alap:** {base_spec['name']}\n"
                 f"• **Hangolás:** {tuning.name}\n"
-                f"*A `/military produce` és a `/military buy` parancsban már választható.*"
+                f"*A `/military produce` parancsban már választható.*"
             )
 
     @app_commands.command(
@@ -2241,76 +2240,8 @@ class MilitaryCog(
             await interaction.response.send_message(embed=embed)
 
     # -----------------------------------------------------------------
-    # 5. /military buy & /military produce
+    # 5. /military produce
     # -----------------------------------------------------------------
-    @app_commands.command(name="buy", description="Haditechnika importálása külföldről (+125% vészhelyzeti felárral, azonnal bevethető)")
-    @app_commands.autocomplete(unit=unit_autocomplete)
-    async def buy(self, interaction: discord.Interaction, unit: str, count: int):
-        if count <= 0:
-            return await interaction.response.send_message("❌ Csak pozitív darabszámot vásárolhatsz!", ephemeral=True)
-
-        await interaction.response.defer()
-        async with get_session() as session:
-            country = await self._get_player_country(session, interaction.user.id)
-            if not country:
-                return await interaction.followup.send("❌ Nincs hozzád rendelt ország.", ephemeral=True)
-
-            resolved = await self._resolve_target_unit(session, country.id, unit)
-            if not resolved:
-                return await interaction.followup.send("❌ Nem található ilyen egység vagy variáns.", ephemeral=True)
-
-            is_var, rec, spec, tuning_cfg = resolved
-            display_name = f"⭐ {rec.custom_name}" if is_var else spec["name"]
-
-            profile = await get_or_create_profile(session, country.id)
-            if profile.treaty_restricted and spec["banned_by_treaty"]:
-                return await interaction.followup.send(
-                    f"📜 **Békeszerződéses tilalom!** A **{display_name}** tiltott fegyvernem a békeszerződés alapján.",
-                    ephemeral=True,
-                )
-
-            if (country.technology_level or 0.0) < spec["min_tech"]:
-                return await interaction.followup.send(
-                    f"❌ Alacsony technológiai szint! Kell: `{spec['min_tech']}`, jelenlegi: `{country.technology_level:.1f}`.",
-                    ephemeral=True,
-                )
-
-            res = await get_country_resources(session, country.id)
-            if spec["coastal_required"] and res["coastal_provinces"] <= 0:
-                return await interaction.followup.send(
-                    "❌ Tengerparttal nem rendelkező ország nem állíthat fel haditengerészeti egységet!",
-                    ephemeral=True,
-                )
-
-            _, _, free_mp = await calculate_manpower_stats(session, country, profile)
-            needed_mp = count * spec["manpower"]
-            if free_mp < needed_mp:
-                return await interaction.followup.send(
-                    f"❌ Nincs elég szabad emberállomány! Kell: `{needed_mp:,}` fő, szabad: `{free_mp:,}` fő.",
-                    ephemeral=True,
-                )
-
-            tier_cfg = EQUIPMENT_TIERS.get(profile.equipment_tier or "standard", EQUIPMENT_TIERS["standard"])
-            total_cost = round(
-                count * spec["prod_cost"] * EMERGENCY_BUY_COST_MULT * tier_cfg["cost_mult"] * tuning_cfg["cost_mult"],
-                2,
-            )
-            sym = country.currency_symbol or "$"
-            if (country.treasury or 0.0) < total_cost:
-                return await interaction.followup.send(
-                    f"❌ Nincs elég fedezet! Ár: `{format_currency(total_cost, sym)}`, egyenleg: `{format_currency(country.treasury, sym)}`.",
-                    ephemeral=True,
-                )
-
-            country.treasury -= total_cost
-            rec.active_count = (rec.active_count or 0) + count
-            await session.commit()
-
-            await interaction.followup.send(
-                f"✅ **{country.name}** importált **{count}x {display_name}** alakulatot `{format_currency(total_cost, sym)}` értékben "
-                f"(**+{int((EMERGENCY_BUY_COST_MULT - 1.0) * 100)}% vészhelyzeti felárral**, azonnal az aktív hadrendbe állítva)."
-            )
-
     @app_commands.command(
         name="produce",
         description="Hadosztály felállítása: hadianyag a raktárból + emberállomány + kiképzési költség",
@@ -2375,7 +2306,7 @@ class MilitaryCog(
                 return await interaction.followup.send(
                     f"❌ Nincs elég hadianyag ehhez: **{count}× {display_name}**.\n{sorok_txt}\n"
                     "A hadianyagot a hadiipar gyártja körzáráskor. A gyártósorokat az `/attekintes` "
-                    "Hadsereg lapján, a 🏭 Hadiipar gombbal állíthatod be. Kész egységet külföldről is vehetsz (Vásárlás).",
+                    "Hadsereg lapján, a 🏭 Hadiipar gombbal állíthatod be.",
                     ephemeral=True,
                 )
 

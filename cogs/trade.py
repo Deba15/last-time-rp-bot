@@ -214,6 +214,23 @@ def calculate_spot_price(resource: str, stock: float) -> float:
     return round(base * mult, 2)
 
 
+# A világgazdasági ciklus hatása a becsült nyersanyagárra
+CIKLUS_ARSZORZO = {"boom": 1.10, "overheated": 1.25, "depression": 0.70, "recovery": 0.95}
+CIKLUS_NEV = {"boom": "fellendülés", "overheated": "túlfűtött piac", "depression": "válság", "recovery": "kilábalás"}
+
+
+async def becsult_arak(session: AsyncSession) -> tuple[Dict[str, float], str]:
+    """Tájékoztató egységár nyersanyagonként a szerződések árazásához (világpiac nincs, ez csak becslés)."""
+    fazis = "boom"
+    try:
+        from simulation.crisis import get_or_create_global_economy
+        fazis = getattr(await get_or_create_global_economy(session), "phase", "boom") or "boom"
+    except Exception:
+        pass
+    sz = CIKLUS_ARSZORZO.get(fazis, 1.0)
+    return {r: round(m["base_price"] * sz, -3) for r, m in RESOURCE_META.items()}, CIKLUS_NEV.get(fazis, fazis)
+
+
 def get_max_market_quota(country: Optional[Country]) -> float:
     """Dinamikus körönkénti világpiaci kvóta az ország GDP-je és infrastruktúrája alapján."""
     if not country:
@@ -296,7 +313,6 @@ async def get_effective_resource_adjustments(session: AsyncSession, country_id: 
     + Kitermelés-fejlesztésből származó többlet
     + Aktív, még le nem járt kétoldalú importok
     - Aktív, még le nem járt kétoldalú exportok
-    + Az aktuális körben a világpiacon vásárolt - eladott mennyiség
     """
     adj = {r: 0.0 for r in RESOURCE_META}
 
@@ -341,19 +357,6 @@ async def get_effective_resource_adjustments(session: AsyncSession, country_id: 
         if exp.resource in adj:
             adj[exp.resource] -= float(exp.quantity_per_round or 0.0)
 
-    # Aktuális körös világpiaci adásvétel
-    quotas = (
-        await session.scalars(
-            select(MarketQuotaUsage).where(
-                MarketQuotaUsage.country_id == country_id,
-                MarketQuotaUsage.round_number == rnd,
-            )
-        )
-    ).all()
-    for q in quotas:
-        if q.resource in adj:
-            adj[q.resource] += float(q.bought_qty or 0.0) - float(q.sold_qty or 0.0)
-
     return adj
 
 
@@ -384,14 +387,7 @@ async def get_full_resource_breakdown(session: AsyncSession, country_id: int) ->
             )
         )
     ).all()
-    quotas = (
-        await session.scalars(
-            select(MarketQuotaUsage).where(
-                MarketQuotaUsage.country_id == country_id,
-                MarketQuotaUsage.round_number == rnd,
-            )
-        )
-    ).all()
+    quotas: list = []   # világpiac nincs, csak szerződéses kereskedelem
 
     breakdown: Dict[str, Dict[str, float]] = {}
     for r, meta in RESOURCE_META.items():
@@ -478,11 +474,9 @@ async def _record_construction_spend(session: AsyncSession, country: Country, ro
 
 async def process_trade_round(session: AsyncSession, current_round: int) -> Dict[str, Any]:
     """
-    Körzáráskor futó kereskedelmi és világpiaci ciklus:
+    Körzáráskor futó kereskedelmi ciklus (világpiac nincs):
     1. Lezárja és naplózza a lejárt kétoldalú szállítási szerződéseket
     2. Elszámolja az aktív szerződések pénzügyi kifizetéseit (vámkedvezménnyel)
-    3. A világgazdasági ciklushoz (boom / depression / recovery) és forgalomhoz igazodva
-       rendezi vissza a világpiaci készleteket, kerekítési beragadás nélkül.
     """
     contracts = (
         await session.scalars(select(TradeContract).where(TradeContract.is_active == True))
@@ -546,52 +540,9 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
         seller.treasury = (seller.treasury or 0.0) + c.price_per_round
         settled_count += 1
 
-    # Dinamikus világpiaci egyensúlyi cél a világgazdasági ciklus alapján
-    target_stock = EQUILIBRIUM_STOCK
-    base_revert_rate = 0.16
-    try:
-        from simulation.crisis import get_or_create_global_economy
-        global_eco = await get_or_create_global_economy(session)
-        phase = getattr(global_eco, "phase", "boom")
-        severity = float(getattr(global_eco, "crisis_severity", 0.0) or 0.0)
-        prot_heat = float(getattr(global_eco, "protectionism_heat", 0.0) or 0.0)
-
-        if phase == "boom":
-            target_stock = EQUILIBRIUM_STOCK - 30.0          # 470: élénk kereslet
-        elif phase == "overheated":
-            target_stock = EQUILIBRIUM_STOCK - 45.0          # 455: nyersanyag-éhség
-        elif phase == "depression":
-            target_stock = EQUILIBRIUM_STOCK + 60.0 + (severity * 25.0)  # 560..600: túltermelés / kereslethiány
-        elif phase == "recovery":
-            target_stock = EQUILIBRIUM_STOCK - 10.0          # 490: fokozatos élénkülés
-
-        # Vámháborús feszültség lassítja a nemzetközi piaci kiegyenlítődést
-        base_revert_rate = clamp(0.16 - (prot_heat * 0.001), 0.08, 0.20)
-    except Exception:
-        pass
-
-    for r in RESOURCE_META:
-        item = await get_or_create_market_stock(session, r)
-        vol = float(item.last_round_volume or 0.0)
-        # Nagy piaci forgalom esetén lassabb azonnali visszapattanás
-        vol_damp = clamp(1.0 - (vol / 400.0), 0.65, 1.0)
-        eff_rate = base_revert_rate * vol_damp
-
-        diff = target_stock - float(item.stock)
-        if abs(diff) < 0.5:
-            item.stock = round(target_stock, 1)
-        else:
-            step = diff * eff_rate
-            if abs(step) < 0.2:
-                step = math.copysign(0.2, diff)
-            item.stock = round(clamp(float(item.stock) + step, 50.0, 1500.0), 1)
-
-        item.last_round_volume = 0.0
-
     return {
         "settled_contracts": settled_count,
         "expired_contracts": expired_count,
-        "target_stock": round(target_stock, 1),
     }
 
 
@@ -730,6 +681,10 @@ class TradeCog(
             if not country:
                 return await interaction.followup.send("❌ Nincs hozzád rendelt ország.", ephemeral=True)
             breakdown = await get_full_resource_breakdown(session, country.id)
+            arak, ciklus = await becsult_arak(session)
+            sym = country.currency_symbol or "$"
+            ar_sorok = [f"• **{m['short']}**: kb. `{format_currency(arak[r], sym)}` egységenként"
+                        for r, m in RESOURCE_META.items()]
             own_lines = []
             for r, meta in RESOURCE_META.items():
                 b = breakdown[r]
@@ -750,6 +705,9 @@ class TradeCog(
                 color=discord.Color.gold(),
             )
             embed.add_field(name="Nyersanyagok körönként", value="\n".join(own_lines), inline=False)
+            embed.add_field(name=f"Becsült árak ({ciklus})", inline=False, value=(
+                "\n".join(ar_sorok) + "\n*Világpiac nincs, ezen nem lehet venni vagy eladni. "
+                "Csak támpont a szállítási szerződések árához; a tényleges árat a két fél alkudja ki.*"))
             await session.commit()
         await interaction.followup.send(embed=embed)
 
@@ -855,7 +813,7 @@ class TradeCog(
         celorszag="A vevő ország kódja (pl. HUN, GER)",
         nyersanyag="A szállítandó nyersanyag típusa",
         mennyiseg_per_kor="Körönként szállított mennyiség (egység)",
-        ar_per_kor="Körönként fizetendő ellenérték",
+        ar_per_kor="Körönként fizetendő ellenérték (becsült árak: Nyersanyagok / /trade merleg)",
         futamido_kor="Szerződés hossza körökben (1 - 10 kör, alapértelmezett: 4)",
     )
     async def offer(
@@ -892,6 +850,8 @@ class TradeCog(
                     f"❌ Nincs ennyi szabad exportkapacitásod! Elérhető: `{exportable:.0f}` egység {meta['short']}.",
                     ephemeral=True,
                 )
+            arak, _ = await becsult_arak(session)
+            becsult = arak[res_key] * mennyiseg_per_kor
 
         view = TradeOfferView(
             seller_id=seller.id,
@@ -911,6 +871,8 @@ class TradeCog(
                 f"• **Nyersanyag:** {meta['name']}\n"
                 f"• **Mennyiség:** **{mennyiseg_per_kor} egység / kör**\n"
                 f"• **Körönkénti vételár:** `{format_currency(ar_per_kor, '$')}` *(+6% vám, kereskedelmi egyezménnyel csak +3%)*\n"
+                f"• **Becsült érték:** kb. `{format_currency(becsult, '$')}` / kör"
+                + (f" *(a kért ár ennek {ar_per_kor / becsult * 100:.0f}%-a)*" if becsult > 0 else "") + "\n"
                 f"• **Futamidő:** **{futamido_kor} kör**"
             ),
             color=discord.Color.blue(),

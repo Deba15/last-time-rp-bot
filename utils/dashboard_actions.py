@@ -341,7 +341,6 @@ def _egyseg_muvelet(utvonal: str, cim: str, felallitas: bool = False):
 
 
 gyartas = _egyseg_muvelet("military produce", "Hadosztály felállítása", felallitas=True)
-vasarlas = _egyseg_muvelet("military buy", "Külföldi vásárlás")
 
 
 async def _hadiipar_embed(user_id: int) -> Optional[discord.Embed]:
@@ -860,7 +859,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ])),
     ],
     "military": [
-        ("🏭 Hadiipar", hadiipar), ("🪖 Hadosztály felállítása", gyartas), ("🛒 Vásárlás", vasarlas),
+        ("🏭 Hadiipar", hadiipar), ("🪖 Hadosztály felállítása", gyartas),
         ("📋 Sorozás", sorozas),
         ("📐 Doktrína", doktrina), ("🏰 Erődítés", erodites),
         ("🎽 Felszereltség", P("military outfit", "Felszereltség", kerdez=("equipment_tier", "support_focus"))),
