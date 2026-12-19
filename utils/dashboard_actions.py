@@ -130,6 +130,11 @@ class Megerosites(discord.ui.View):
         await interaction.response.edit_message(content="Megszakítva.", view=None)
 
 
+def _ft(osszeg: float, sym: str) -> str:
+    from utils.formatters import format_currency
+    return format_currency(osszeg, sym)
+
+
 def _opciok(choices: List[app_commands.Choice]) -> List[discord.SelectOption]:
     return [discord.SelectOption(label=c.name[:100], value=str(c.value)) for c in choices[:25]]
 
@@ -223,18 +228,48 @@ async def beruhazas(i: discord.Interaction):
 
 
 async def presztizs(i: discord.Interaction):
+    from cogs.economy_actions import PRESTIGE_SPECS
+    c = await _sajat_orszag(i.user.id)
+    if not c:
+        return await i.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+    sym = c.currency_symbol or "$"
+    arak = {k: max(v[0], float(c.gdp or 0) * v[1]) for k, v in PRESTIGE_SPECS.items()}
+    opciok = [discord.SelectOption(label=ch.name[:100], value=str(ch.value),
+                                   description=f"Ára: {_ft(arak.get(str(ch.value), 0), sym)}")
+              for ch in valasztek(i.client, "economy prestige", "projekt")]
+
     async def valasztott(si: discord.Interaction, v: str):
-        await si.response.send_message("Elindítod? Az árát rögtön levonja a kincstárból.",
-                                       view=Megerosites(lambda mi: futtat(mi, "economy prestige", projekt=v)),
-                                       ephemeral=True)
-    await _valassz(i, "Melyik presztízsprojekt?", _opciok(valasztek(i.client, "economy prestige", "projekt")), valasztott)
+        await si.response.send_message(
+            f"Elindítod? **{_ft(arak.get(v, 0), sym)}** rögtön lemegy a kincstárból "
+            f"(most {_ft(c.treasury or 0, sym)} van benne).",
+            view=Megerosites(lambda mi: futtat(mi, "economy prestige", projekt=v)), ephemeral=True)
+    await _valassz(i, "Melyik presztízsprojekt?", opciok, valasztott)
 
 
 async def banya(i: discord.Interaction):
+    from cogs.trade import calculate_upgrade_cost, get_raw_province_resources, get_or_create_res_dev
+    async with get_session() as s:
+        c = await s.scalar(select(Country).where(Country.discord_user_id == i.user.id))
+        if not c:
+            return await i.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+        raw = await get_raw_province_resources(s, c.id)
+        dev = await get_or_create_res_dev(s, c.id)
+        sym = c.currency_symbol or "$"
+        opciok = []
+        for ch in valasztek(i.client, "trade develop", "nyersanyag"):
+            k = str(ch.value)
+            lvl = int(getattr(dev, f"{k}_level", 0) or 0)
+            info = calculate_upgrade_cost(c, k, lvl, raw.get(k, 0.0))
+            if lvl >= info["max_level"]:
+                d = f"{lvl}. szint, ennél tovább nem fejleszthető"
+            else:
+                d = (f"{info['next_level']}. szint: {_ft(info['cost'], sym)}, +{str(info['yield_gain']).replace('.', ',').removesuffix(',0')}/kör"
+                     + ("" if info["has_deposit"] else ", lelőhely nélkül"))
+            opciok.append(discord.SelectOption(label=ch.name[:100], value=k, description=d[:100]))
+
     async def valasztott(si: discord.Interaction, v: str):
         await futtat(si, "trade develop", nyersanyag=v)
-    await _valassz(i, "Melyik nyersanyag kitermelését fejleszted?",
-                   _opciok(valasztek(i.client, "trade develop", "nyersanyag")), valasztott)
+    await _valassz(i, "Melyik nyersanyag kitermelését fejleszted?", opciok, valasztott)
 
 
 async def nyersanyagok(i: discord.Interaction):
@@ -261,14 +296,18 @@ async def _egyseg_opciok(user_id: int, felallitas: bool = False) -> Tuple[List[d
         profil = await get_or_create_profile(s, c.id)
         tier = EQUIPMENT_TIERS.get(profil.equipment_tier or "standard", EQUIPMENT_TIERS["standard"])["cost_mult"]
         raktar = hi.keszlet(await hi.allapot(s, c)) if felallitas else {}
+        sym = c.currency_symbol or "$"
+        infra = min(0.15, float(c.infrastructure_level or 1.0) * 0.015)
 
     def leiras(kod: str, sp: dict, szorzo: float, alap: str) -> Tuple[str, Optional[int]]:
         if not felallitas:
-            return alap, None
+            from cogs.military import EMERGENCY_BUY_COST_MULT
+            return f"Ára: {_ft(float(sp.get('prod_cost', 0)) * EMERGENCY_BUY_COST_MULT * szorzo, sym)} · {alap}", None
         ig = hi.egyseg_igeny(kod, sp, szorzo)
         mx = min(int(raktar.get(t, 0) // db) for t, db in ig.items())
         fo = f"{int(sp.get('manpower', 0)):,}".replace(",", " ")
-        return f"{hi.igeny_szoveg(ig)} · {fo} fő · raktárból: {mx} db", mx
+        kik = hi.kikepzesi_koltseg(sp, szorzo) * (1.0 - infra)
+        return f"{hi.igeny_szoveg(ig)} · {fo} fő · {_ft(kik, sym)} · raktárból: {mx} db", mx
 
     out: List[discord.SelectOption] = []
     for v in varians:
@@ -416,8 +455,22 @@ async def doktrina(i: discord.Interaction):
 
 
 async def erodites(i: discord.Interaction):
-    await i.response.send_message("Építesz egy erődszintet? Az árát rögtön levonja a kincstárból.",
-                                  view=Megerosites(lambda mi: futtat(mi, "military fortify")), ephemeral=True)
+    from cogs.military import get_or_create_profile
+    async with get_session() as s:
+        c = await s.scalar(select(Country).where(Country.discord_user_id == i.user.id))
+        if not c:
+            return await i.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+        lvl = int((await get_or_create_profile(s, c.id)).fortification_level or 0)
+        sym = c.currency_symbol or "$"
+        ar = max(50_000_000.0, float(c.gdp or 0) * 0.015) * (lvl + 1)
+        fenn = float(c.gdp or 0) * 0.0015
+        kincstar = float(c.treasury or 0)
+    if lvl >= 10:
+        return await i.response.send_message("Az erődrendszer már a 10. (legmagasabb) szinten van.", ephemeral=True)
+    await i.response.send_message(
+        f"Építed a következő erődszintet ({lvl + 1}/10)? Ára **{_ft(ar, sym)}**, most {_ft(kincstar, sym)} van a kincstárban. "
+        f"Utána a fenntartás körönként kb. **{_ft(fenn, sym)}** plusz.",
+        view=Megerosites(lambda mi: futtat(mi, "military fortify")), ephemeral=True)
 
 
 async def katalogus(i: discord.Interaction):
@@ -434,9 +487,19 @@ async def kutatas_inditas(i: discord.Interaction):
             return await i.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
         have = await researched_set(s, c.id)
         fut = set((await s.scalars(select(TechProject.tech_key).where(TechProject.country_id == c.id))).all())
-    opciok = [discord.SelectOption(label=f"{t['name']} ({t['year']})"[:100], value=t["key"],
-                                   description=BRANCHES[t["branch"]]["short"][:100])
-              for t in available(have) if t["key"] not in fut][:25]
+        from cogs.research import current_game_year, cost_and_rp
+        ev = await current_game_year(s)
+        gdp = float(c.gdp or 0)
+        sym = c.currency_symbol or "$"
+    opciok = []
+    for t in available(have):
+        if t["key"] in fut:
+            continue
+        cr = cost_and_rp(t["key"], ev, gdp)
+        opciok.append(discord.SelectOption(
+            label=f"{t['name']} ({t['year']})"[:100], value=t["key"],
+            description=f"{BRANCHES[t['branch']]['short']} · {_ft(cr['cost'], sym)} · {cr['required_rp']:.0f} RP"[:100]))
+    opciok = opciok[:25]
 
     async def valasztott(si: discord.Interaction, v: str):
         await futtat(si, "research start", technologia=v)
@@ -484,14 +547,34 @@ async def belugy_lista(i: discord.Interaction):
 async def kemkedes(i: discord.Interaction):
     async def k(mi: discord.Interaction, ertek: str):
         await futtat(mi, "hirszerzes spy", country_tag=ertek.strip().upper())
-    await i.response.send_modal(SzamModal("Kémakció", "Célország kódja", "pl. GER, ENG, SOV", k))
+    c = await _sajat_orszag(i.user.id)
+    ar = _ft(max(500_000.0, float(c.gdp or 0) * 0.005), c.currency_symbol or "$") if c else "?"
+    await i.response.send_modal(SzamModal(f"Kémakció ({ar})", "Célország kódja", f"pl. GER, ENG, SOV · ára {ar}", k))
+
+
+def _intel_ar(szint: int, lepes: int) -> float:
+    return float(sum(int(1_000_000 * (1.06 ** l)) for l in range(szint, szint + lepes)))
 
 
 async def hirszerzes_fejlesztes(i: discord.Interaction):
+    c = await _sajat_orszag(i.user.id)
+    if not c:
+        return await i.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+    sym = c.currency_symbol or "$"
+    szintek = {"intel": int(c.intel_level or 1), "counter_intel": int(c.counter_intel_level or 1)}
+    opciok = [discord.SelectOption(
+        label=ch.name[:100], value=str(ch.value),
+        description=(f"most {szintek.get(str(ch.value), 1)}. szint · +1: {_ft(_intel_ar(szintek.get(str(ch.value), 1), 1), sym)}"
+                     f" · +5: {_ft(_intel_ar(szintek.get(str(ch.value), 1), 5), sym)}")[:100])
+        for ch in valasztek(i.client, "hirszerzes upgrade", "branch")]
+
     async def valasztott(si: discord.Interaction, ag: str):
-        await si.response.send_modal(SzamModal("Hírszerzés fejlesztése", "Hány szintet lépsz?", "pl. 5",
-                                               _egesz_kezelo("hirszerzes upgrade", "levels", branch=ag), "1"))
-    await _valassz(i, "Mit fejlesztesz?", _opciok(valasztek(i.client, "hirszerzes upgrade", "branch")), valasztott)
+        sz = szintek.get(ag, 1)
+        await si.response.send_modal(SzamModal(
+            "Hírszerzés fejlesztése", "Hány szintet lépsz?",
+            f"1 szint {_ft(_intel_ar(sz, 1), sym)}, 10 szint {_ft(_intel_ar(sz, 10), sym)}",
+            _egesz_kezelo("hirszerzes upgrade", "levels", branch=ag), "1"))
+    await _valassz(i, "Mit fejlesztesz?", opciok, valasztott)
 
 
 async def hirszerzes_allapot(i: discord.Interaction):
@@ -540,7 +623,8 @@ def _cimke(p) -> str:
 
 class Folyam:
     def __init__(self, utvonal: str, cim: str, megerosit: bool = False, kerdez: tuple = (),
-                 fix: Optional[Dict[str, Any]] = None):
+                 fix: Optional[Dict[str, Any]] = None, ar: str = ""):
+        self.ar = ar
         self.utvonal = utvonal
         self.cim = cim
         self.megerosit = megerosit
@@ -626,7 +710,10 @@ class Folyam:
 
     async def _vege(self, inter: discord.Interaction) -> None:
         if self.megerosit:
-            return await self._valasz(inter, False, f"**{self.cim}**: biztosan mehet?",
+            cmd = self._cmd(inter.client)
+            leiras = (cmd.description or "").strip() if cmd else ""
+            ar = f"\n{self.ar}" if self.ar else (f"\n_{leiras}_" if leiras else "")
+            return await self._valasz(inter, False, f"**{self.cim}**: biztosan mehet?{ar}",
                                       Megerosites(lambda mi: futtat(mi, self.utvonal, **self.ertekek)))
         await futtat(inter, self.utvonal, **self.ertekek)
 
@@ -706,10 +793,10 @@ class _FolyamUrlap(discord.ui.Modal):
         await f._vege(inter)
 
 
-def P(utvonal: str, cim: str, megerosit: bool = False, kerdez: tuple = (), **fix) -> Kezelo:
-    """Gomb-kezelő, ami az adott parancsot kattintható lépésekben viszi végig."""
+def P(utvonal: str, cim: str, megerosit: bool = False, kerdez: tuple = (), ar: str = "", **fix) -> Kezelo:
+    """Gomb-kezelő, ami az adott parancsot kattintható lépésekben viszi végig (ar: a megerősítésnél kiírt költség)."""
     async def k(i: discord.Interaction):
-        await Folyam(utvonal, cim, megerosit, kerdez, fix).indit(i)
+        await Folyam(utvonal, cim, megerosit, kerdez, fix, ar).indit(i)
     return k
 
 
@@ -754,7 +841,6 @@ MUVELETEK: Dict[str, List[tuple]] = {
             ("Az ország naplója", P("kor history", "Napló")),
         ])),
         ("📚 Súgó", P("sugo", "Súgó")),
-        ("🏳️ Feladás", P("feladas", "Az ország feladása", megerosit=True)),
     ],
     "economy": [
         ("💸 Adókulcs", adokulcs), ("📊 Költségvetés", koltsegvetes), ("🏗️ Beruházás", beruhazas),
@@ -784,7 +870,8 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ("🎖️ Alakulatok", M("Alakulatok", [
             ("Tartalékból frontra", P("military deploy", "Mozgósítás")),
             ("Frontról tartalékba", P("military reserve", "Tartalékba helyezés")),
-            ("Eladás vagy leszerelés", P("military scrap", "Leszerelés", megerosit=True)),
+            ("Eladás vagy leszerelés", P("military scrap", "Leszerelés", megerosit=True,
+                                      ar="Eladás: az ár 25%-a visszajön pénzben. Leszerelés: a hadianyag fele visszakerül a raktárba.")),
             ("Átadás más országnak", P("military transfer", "Fegyverszállítmány", megerosit=True)),
         ])),
         ("🗺️ Hadseregcsoportok", M("Hadseregcsoportok", [
@@ -821,7 +908,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
     "politics": [
         ("📜 Vészrendelet", rendelet), ("🗂️ Belügyek", belugy_lista),
         ("🏛️ Belpolitika", P("belpolitika info", "Belpolitika")),
-        ("🔁 Államforma-váltás", P("belpolitika reform", "Államforma-váltás", megerosit=True)),
+        ("🔁 Államforma-váltás", P("belpolitika reform", "Államforma-váltás", megerosit=True, ar="Ára 80 PP és −8% stabilitás.")),
         ("🗳️ Választás", M("Választás", [
             ("Pártok és parlament", P("valasztas info", "Pártok")),
             ("Eredmények", P("valasztas eredmenyek", "Eredmények")),
@@ -858,7 +945,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ("🏛️ Szervezetek", M("Nemzetközi szervezetek", [
             ("Lista", P("szervezet lista", "Szervezetek")),
             ("Egy szervezet adatai", P("szervezet info", "Szervezet")),
-            ("Alapítás", P("szervezet alapit", "Szervezet alapítása", megerosit=True)),
+            ("Alapítás", P("szervezet alapit", "Szervezet alapítása", megerosit=True, ar="Az alapítás 2 500 a kincstárból, ez lesz a közös kassza induló tőkéje.")),
             ("Meghívás", P("szervezet meghiv", "Meghívás")),
             ("Befizetés", P("szervezet befizetes", "Befizetés", megerosit=True)),
             ("Határozati javaslat", P("szervezet hatarozat", "Határozat")),
