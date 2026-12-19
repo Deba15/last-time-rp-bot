@@ -1993,10 +1993,13 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     "❌ Tengeri partraszálláshoz aktív haditengerészeti flottára van szükséged!", ephemeral=True
                 )
 
-            if metrics.get("att_front") is not None and not metrics["att_front"]["csoportok"]:
+            # Támadni csak a frontra kiküldött hadseregcsoporttal lehet (csoport nélkül sem a teljes haderővel).
+            if not metrics.get("att_front") or not metrics["att_front"]["csoportok"]:
                 return await interaction.followup.send(
-                    "❌ Erre a frontra még nem küldtél hadseregcsoportot. Küldj ki egyet a "
-                    "`/hadseregcsoport kikuld` paranccsal, és azzal támadhatsz.",
+                    "❌ Erre a frontra még nem küldtél hadseregcsoportot, így nem támadhatsz. "
+                    "Az `/attekintes` Hadsereg lapján a Hadseregcsoportok → Kiküldés a frontra gombbal "
+                    "(vagy a `/hadseregcsoport kikuld` paranccsal) küldj ki egyet, és azzal támadhatsz. "
+                    "Ha még nincs csoportod, ugyanott az Új csoport gombbal hozhatsz létre.",
                     ephemeral=True,
                 )
 
