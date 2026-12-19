@@ -925,6 +925,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ("🕵️ Kémakció", P("hirszerzes spy", "Kémakció")),
         ("📈 Hírszerzés fejlesztése", hirszerzes_fejlesztes),
         ("🛰️ Hírszerzés állapota", hirszerzes_allapot),
+        ("⚔️ Szövetségkötés", P("diplomacia propose", "Szövetségkötés", treaty_type="alliance")),
         ("🤝 Egyezmények", M("Egyezmények", [
             ("Aktív egyezmények", P("diplomacia treaties", "Egyezmények")),
             ("Egyezmény ajánlása", P("diplomacia propose", "Egyezmény ajánlása")),

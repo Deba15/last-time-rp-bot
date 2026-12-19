@@ -261,6 +261,9 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
         await interaction.followup.send(embed=embed)
 
     @app_commands.command(name="propose", description="Kétoldalú egyezmény ajánlása másik országnak")
+    @app_commands.describe(country_tag="Melyik országnak ajánlod?", treaty_type="Az egyezmény fajtája",
+                           duration_rounds="Hány körig érvényes (üresen hagyva állandó)",
+                           megjegyzes="RP feltételek, amiket a másik fél is lát")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     @app_commands.choices(treaty_type=[
         app_commands.Choice(name="🤝 Kereskedelmi egyezmény (+2% kereskedelem, +0.5% növekedés)", value="trade"),
