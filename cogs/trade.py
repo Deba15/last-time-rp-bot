@@ -363,7 +363,8 @@ async def get_effective_resource_adjustments(session: AsyncSession, country_id: 
 async def get_full_resource_breakdown(session: AsyncSession, country_id: int) -> Dict[str, Dict[str, float]]:
     """Részletes bontást ad minden nyersanyagról (alap, fejlesztett, K+F szintetikus, nettó kereskedelem, összesen)."""
     raw = await get_raw_province_resources(session, country_id)
-    dev = await get_or_create_res_dev(session, country_id)
+    # csak olvasunk: a bontás lekérése (mérleg, weboldal) ne írjon az adatbázisba
+    dev = await session.scalar(select(ResourceDevelopment).where(ResourceDevelopment.country_id == country_id))
     synth = await _get_synthetic_research_resources(session, country_id)
 
     gs = await session.scalar(select(GameState).limit(1))
@@ -391,7 +392,7 @@ async def get_full_resource_breakdown(session: AsyncSession, country_id: int) ->
 
     breakdown: Dict[str, Dict[str, float]] = {}
     for r, meta in RESOURCE_META.items():
-        lvl = int(getattr(dev, f"{r}_level", 0) or 0)
+        lvl = int(getattr(dev, f"{r}_level", 0) or 0) if dev else 0
         per_lvl = meta["yield_per_level"] if raw[r] > 0 else meta["yield_per_level"] * 0.6
         dev_bonus = round(lvl * per_lvl, 1)
         synth_bonus = round(synth.get(r, 0.0), 1)

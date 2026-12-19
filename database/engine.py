@@ -5,7 +5,10 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from config import Config
 from database.models import Base
 
-engine = create_async_engine(Config.DATABASE_URL, echo=False)
+# SQLite-nál egyszerre csak egy író lehet. Ha épp más ír (pl. körzárás), a parancs ne dobjon
+# azonnal „database is locked” hibát 5 mp után, hanem várjon legfeljebb 60 másodpercig (a körzárás SRK-n ennyi is lehet).
+_connect_args = {"timeout": 60} if Config.DATABASE_URL.startswith("sqlite") else {}
+engine = create_async_engine(Config.DATABASE_URL, echo=False, connect_args=_connect_args)
 SessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
 
 
