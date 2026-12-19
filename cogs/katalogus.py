@@ -151,8 +151,8 @@ def build_catalog_embeds() -> List[discord.Embed]:
         "szorozva. Hadiipari beruházással és ipari kutatásokkal (szerszámgépek, futószalag) nő. "
         "A keretet százalékosan osztod el öt gyártósor között; amit nem osztasz ki, az kárba vész."))
     e.add_field(name="A hadianyag fajtái", inline=False, value="\n".join(
-        f"{hi.TIPUSOK[t][1]} {hi.TIPUSOK[t][0]}: darabja {_penz(hi.TIPUSOK[t][2])}, "
-        f"{str(hi.nyersanyag_per_db(t)).replace('.', ',')} {hi.NYERSANYAG_NEV[hi.TIPUSOK[t][3]]}"
+        f"{hi.TIPUSOK[t][1]} {hi.TIPUSOK[t][0]}: {'tonnája' if t == 'hajo' else 'darabja'} "
+        f"{_penz(hi.TIPUSOK[t][2])}, {hi.nyersanyag_kiiras(t)}"
         + (" (csak tengerparttal)" if t == "hajo" else "") for t in hi.SORREND))
     e.add_field(name="Nyersanyag és pénz", inline=False, value=(
         "A körönkénti acél és alumínium plafon: nem fogy el véglegesen, de egy körben a sorok nem használhatnak "
@@ -174,7 +174,7 @@ def build_catalog_embeds() -> List[discord.Embed]:
             e.add_field(name=f"{sp['name']}", inline=False, value=(
                 f"{sp.get('role', '')}.{jel}\n"
                 f"Kell hozzá: {hi.igeny_szoveg(hi.egyseg_igeny(code, sp))}, {fo} fő és "
-                f"{_penz(hi.kikepzesi_koltseg(sp))} kiképzés ({sp['train_rounds']} kör).\n"
+                f"{_penz(hi.kikepzesi_koltseg(sp, 1.0, code))} felállítási költség (kiképzés, ellátás; {sp['train_rounds']} kör).\n"
                 f"Fenntartása {_penz(sp['upkeep'])} körönként. Erő {sp['power']:g}, technológia {tech}."))
         e.set_footer(text=(
             "Amíg tart a kiképzés, az egység 45%-os erővel harcol. Külföldről (Hadsereg → Vásárlás) "

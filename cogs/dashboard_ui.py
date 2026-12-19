@@ -55,12 +55,12 @@ def hi_osszegzes(terv: dict, keszlet: dict, sym: str) -> str:
     """Rövid hadiipari összefoglaló a Hadsereg lapra."""
     from simulation import hadiipar as hi
     from utils.formatters import format_currency
-    k = " · ".join(f"{hi.TIPUSOK[t][1]} {int(keszlet.get(t, 0))}" for t in hi.SORREND)
+    k = " · ".join(f"{hi.TIPUSOK[t][1]} {hi.szam(keszlet.get(t, 0))}" for t in hi.SORREND)
     if terv["kihasznalt"] <= 0:
         gy = "⚠️ A gyártósorok állnak, körzáráskor nem készül hadianyag (🏭 Hadiipar gomb)."
     else:
         gy = "Körzáráskor várhatóan: " + (" · ".join(
-            f"{hi.TIPUSOK[t][1]} +{terv['darab'][t]:.0f}" for t in hi.SORREND if terv["darab"][t] >= 0.5) or "semmi") \
+            f"{hi.TIPUSOK[t][1]} +{hi.szam(terv['darab'][t])}" for t in hi.SORREND if terv["darab"][t] >= 0.5) or "semmi") \
             + f" (`{format_currency(terv['koltseg'], sym)}`)"
         if terv["korlat"]:
             gy += "\n⚠️ " + "; ".join(sorted(set(terv["korlat"].values())))

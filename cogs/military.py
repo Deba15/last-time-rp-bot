@@ -2370,7 +2370,7 @@ class MilitaryCog(
             hianyzik = hi.hiany(allapot, igeny, count)
             if hianyzik:
                 sorok_txt = "\n".join(
-                    f"• {hi.nev(t)}: kell `{kell:g}`, a raktárban `{int(van)}`" for t, (kell, van) in hianyzik.items()
+                    f"• {hi.nev(t)}: kell `{hi.szam(kell)}`, a raktárban `{hi.szam(van)}`" for t, (kell, van) in hianyzik.items()
                 )
                 return await interaction.followup.send(
                     f"❌ Nincs elég hadianyag ehhez: **{count}× {display_name}**.\n{sorok_txt}\n"
@@ -2380,7 +2380,7 @@ class MilitaryCog(
                 )
 
             infra_disc = min(0.15, (country.infrastructure_level or 1.0) * 0.015)
-            total_cost = round(count * hi.kikepzesi_koltseg(spec, szorzo) * (1.0 - infra_disc), 2)
+            total_cost = round(count * hi.kikepzesi_koltseg(spec, szorzo, alap_kod) * (1.0 - infra_disc), 2)
             sym = country.currency_symbol or "$"
 
             if (country.treasury or 0.0) < total_cost:
@@ -2398,8 +2398,8 @@ class MilitaryCog(
             await interaction.followup.send(
                 f"🪖 **{country.name}** felállít **{count}× {display_name}** alakulatot.\n"
                 f"• Hadianyag a raktárból: {hi.igeny_szoveg({k: v * count for k, v in igeny.items()})}\n"
-                f"• Emberállomány: `{count * spec['manpower']:,}` fő\n"
-                f"• Kiképzés: `{format_currency(total_cost, sym)}`, **{rec.training_rounds_left} kör** "
+                f"• Emberállomány: `{hi.szam(count * spec['manpower'])}` fő\n"
+                f"• Felállítási költség (kiképzés, ellátás): `{format_currency(total_cost, sym)}`, a kiképzés **{rec.training_rounds_left} kör** "
                 f"(addig 45%-os erővel harcolnak)."
             )
 

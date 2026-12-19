@@ -306,7 +306,7 @@ async def _egyseg_opciok(user_id: int, felallitas: bool = False) -> Tuple[List[d
         ig = hi.egyseg_igeny(kod, sp, szorzo)
         mx = min(int(raktar.get(t, 0) // db) for t, db in ig.items())
         fo = f"{int(sp.get('manpower', 0)):,}".replace(",", " ")
-        kik = hi.kikepzesi_koltseg(sp, szorzo) * (1.0 - infra)
+        kik = hi.kikepzesi_koltseg(sp, szorzo, kod) * (1.0 - infra)
         return f"{hi.igeny_szoveg(ig)} · {fo} fő · {_ft(kik, sym)} · raktárból: {mx} db", mx
 
     out: List[discord.SelectOption] = []
@@ -367,10 +367,11 @@ async def _hadiipar_embed(user_id: int) -> Optional[discord.Embed]:
         f"alumínium {tv['nyersanyag']['aluminium']:.0f} ({tv['hasznalt']['aluminium']:.0f})."))
     sorok = []
     for t in hi.SORREND:
-        n, ikon, ar, ny = hi.TIPUSOK[t]
-        sor = (f"{ikon} **{n}** · {tv['sorok'][t]:.0f}% · raktárban **{int(rk[t])}** · "
-               f"körzáráskor +{tv['darab'][t]:.0f}  _(darabja {format_currency(ar, sym)}, "
-               f"{str(hi.nyersanyag_per_db(t)).replace('.', ',')} {hi.NYERSANYAG_NEV[ny]})_")
+        n, ikon, ar, ny, _ = hi.TIPUSOK[t]
+        egys = "tonna" if t == "hajo" else "db"
+        sor = (f"{ikon} **{n}** · {tv['sorok'][t]:.0f}% · raktárban **{hi.szam(rk[t])} {egys}** · "
+               f"körzáráskor +{hi.szam(tv['darab'][t])}  _({'tonnája' if t == 'hajo' else 'darabja'} "
+               f"{format_currency(ar, sym)}, {hi.nyersanyag_kiiras(t)})_")
         if t in tv["korlat"]:
             sor += f"\n  ⚠️ {tv['korlat'][t]}"
         sorok.append(sor)
@@ -378,7 +379,7 @@ async def _hadiipar_embed(user_id: int) -> Optional[discord.Embed]:
     e.add_field(name="Körzáráskor fizetendő", inline=False,
                 value=f"`{format_currency(tv['koltseg'], sym)}` a kincstárból. Ha kevesebb pénz van, arányosan kevesebb készül.")
     if ut.get("kor") is not None:
-        gy = " · ".join(f"{hi.TIPUSOK[t][1]} +{v:.0f}" for t, v in (ut.get("darab") or {}).items() if v >= 0.5) or "semmi"
+        gy = " · ".join(f"{hi.TIPUSOK[t][1]} +{hi.szam(v)}" for t, v in (ut.get("darab") or {}).items() if v >= 0.5) or "semmi"
         e.add_field(name=f"Legutóbbi körzárás ({ut['kor']}. kör)", inline=False,
                     value=f"{gy}, `{format_currency(ut.get('koltseg', 0.0), sym)}`")
     e.set_footer(text="Hadosztályt a Hadsereg lapon, a 🪖 Hadosztály felállítása gombbal állíthatsz fel a raktárból.")

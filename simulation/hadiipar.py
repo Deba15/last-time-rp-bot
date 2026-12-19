@@ -30,70 +30,129 @@ HADIANYAG_ARANY = 0.70       # a régi egységár ennyi része hadianyag, a töb
 NYERSANYAG_PER_M = 0.5       # 1 millió értékű hadianyaghoz ennyi egység fő nyersanyag kell
 LESZERELES_VISSZA = 0.5      # leszereléskor a hadianyag ennyi része visszakerül a raktárba
 
-# kod -> (név, ikon, ár egy darabra, fő nyersanyag)
+# kod -> (név, ikon, ár egy darabra/tonnára, fő nyersanyag, mértékegység a szövegekben)
 TIPUSOK: Dict[str, tuple] = {
-    "gyalogsagi": ("Gyalogsági fegyver", "🔫", 500_000.0, "steel"),
-    "tuzerseg": ("Tüzérség", "💣", 1_500_000.0, "steel"),
-    "pancelos": ("Páncélos és jármű", "🛡️", 3_000_000.0, "steel"),
-    "repulo": ("Repülőgép", "✈️", 4_000_000.0, "aluminium"),
-    "hajo": ("Hajó", "⚓", 5_000_000.0, "steel"),
+    "gyalogsagi": ("Gyalogsági fegyver", "🔫", 300.0, "steel", "puska és géppuska"),
+    "tuzerseg": ("Löveg", "💣", 100_000.0, "steel", "löveg"),
+    "pancelos": ("Harcjármű", "🛡️", 120_000.0, "steel", "harcjármű"),
+    "repulo": ("Repülőgép", "✈️", 1_000_000.0, "aluminium", "repülőgép"),
+    "hajo": ("Hajótest", "⚓", 6_500.0, "steel", "tonna hajótest"),
 }
 SORREND = list(TIPUSOK)
 NYERSANYAG_NEV = {"steel": "acél", "aluminium": "alumínium"}
+# a nyersanyagigényt ennyi darabra írjuk ki (a puskánál ezer darabra, a hajónál ezer tonnára)
+KIIRAS_EGYSEG = {"gyalogsagi": 1000, "tuzerseg": 1, "pancelos": 1, "repulo": 1, "hajo": 1000}
+
+# Egy alakulat felszerelése korabeli (1920-as évekbeli) létszámtáblák alapján.
+# Ami az alakulat árából ezen felül marad, az a felállítási költség (kiképzés, lovak, ellátás).
+FELSZERELES: Dict[str, Dict[str, int]] = {
+    "militia": {"gyalogsagi": 8_000, "tuzerseg": 4},
+    "infantry": {"gyalogsagi": 11_000, "tuzerseg": 24},
+    "mountaineers": {"gyalogsagi": 7_500, "tuzerseg": 24},
+    "marines": {"gyalogsagi": 7_500, "tuzerseg": 12},
+    "cavalry": {"gyalogsagi": 5_500, "tuzerseg": 12},
+    "motorized": {"gyalogsagi": 7_500, "tuzerseg": 24, "pancelos": 100},
+    "armored_car": {"gyalogsagi": 800, "pancelos": 80},
+    "light_armor": {"gyalogsagi": 1_500, "pancelos": 150},
+    "medium_armor": {"gyalogsagi": 1_800, "pancelos": 140},
+    "heavy_armor": {"gyalogsagi": 2_000, "pancelos": 110},
+    "field_artillery": {"gyalogsagi": 1_000, "tuzerseg": 48},
+    "heavy_artillery": {"gyalogsagi": 1_200, "tuzerseg": 36},
+    "anti_tank": {"gyalogsagi": 800, "tuzerseg": 48},
+    "anti_air": {"gyalogsagi": 800, "tuzerseg": 36},
+    "engineers": {"gyalogsagi": 2_500, "tuzerseg": 6, "pancelos": 30},
+    "recon_air": {"repulo": 18},
+    "fighter": {"repulo": 36},
+    "cas": {"repulo": 36},
+    "bomber": {"repulo": 30},
+    "coastal_patrol": {"hajo": 600},
+    "destroyer": {"hajo": 1_500},
+    "submarine": {"hajo": 1_000},
+    "cruiser": {"hajo": 10_000},
+    "battleship": {"hajo": 32_000},
+    "carrier": {"hajo": 25_000},
+}
+MIN_FELALLITAS = 0.10   # a felállítási költség legalább az alakulat árának ennyi része
+
+# a régi (absztrakt) egységekből az újakba: régi darabár / új darabár
+_ATVALTAS = {"gyalogsagi": 500_000.0 / 300.0, "tuzerseg": 1_500_000.0 / 100_000.0,
+             "pancelos": 3_000_000.0 / 120_000.0, "repulo": 4_000_000.0 / 1_000_000.0,
+             "hajo": 5_000_000.0 / 6_500.0}
+VERZIO = 2
 
 # induló készlet aránya (a keret egyszeresének értékében)
 INDULO_ARANY = {"gyalogsagi": 0.45, "tuzerseg": 0.20, "pancelos": 0.15, "repulo": 0.15, "hajo": 0.05}
 
 
 def nev(tipus: str) -> str:
-    n, ikon, _, _ = TIPUSOK[tipus]
-    return f"{ikon} {n}"
+    return f"{TIPUSOK[tipus][1]} {TIPUSOK[tipus][0]}"
 
 
 def nyersanyag_per_db(tipus: str) -> float:
     return TIPUSOK[tipus][2] / 1_000_000.0 * NYERSANYAG_PER_M
 
 
+def szam(n: float) -> str:
+    """Egész szám ezres tagolással (10 500)."""
+    return f"{int(round(n)):,}".replace(",", " ")
+
+
+def nyersanyag_kiiras(tipus: str) -> str:
+    """Pl. „1000 db-hoz 0,25 acél” vagy „1 db: 0,2 acél”."""
+    e = KIIRAS_EGYSEG[tipus]
+    mennyi = f"{nyersanyag_per_db(tipus) * e:.3g}".replace(".", ",")
+    ny = NYERSANYAG_NEV[TIPUSOK[tipus][3]]
+    if tipus == "hajo":
+        return f"{mennyi} {ny} 1000 tonnánként"
+    return f"{mennyi} {ny} {'1000 darabonként' if e > 1 else 'darabonként'}"
+
+
 # ---------------------------------------------------------------------------
 # Egységek hadianyag-igénye
 # ---------------------------------------------------------------------------
 
-def osszetetel(kod: str, spec: Dict[str, Any]) -> Dict[str, float]:
-    """Milyen arányban áll egy egység hadianyaga az egyes típusokból."""
+def _kerekit(n: float) -> int:
+    if n >= 1000:
+        return int(round(n / 100.0)) * 100
+    return max(0, int(math.floor(n + 0.5)))
+
+
+def _becsles(kod: str, spec: Dict[str, Any]) -> Dict[str, int]:
+    """Táblázatban nem szereplő (pl. admin által felvett) egység: az árából becsült felszerelés."""
+    ertek = float(spec.get("prod_cost", 0.0)) * HADIANYAG_ARANY
     kat = spec.get("category", "")
-    if kat == "Légierő":
-        return {"repulo": 1.0}
     if kat == "Haditengerészet":
-        return {"hajo": 1.0}
-    if kat == "Páncélosok":
-        return {"pancelos": 1.0} if kod == "armored_car" else {"pancelos": 0.85, "gyalogsagi": 0.15}
-    if kat == "Tüzérség":
-        return {"gyalogsagi": 0.6, "tuzerseg": 0.4} if kod == "engineers" else {"tuzerseg": 0.85, "gyalogsagi": 0.15}
-    if kod == "motorized":
-        return {"gyalogsagi": 0.4, "pancelos": 0.6}
-    return {"gyalogsagi": 1.0}
+        return {"hajo": _kerekit(ertek / TIPUSOK["hajo"][2])}
+    if kat == "Légierő":
+        return {"repulo": max(1, _kerekit(ertek / TIPUSOK["repulo"][2]))}
+    fo = float(spec.get("manpower", 0) or 0)
+    puska = _kerekit(min(fo * 0.9, ertek * 0.5 / TIPUSOK["gyalogsagi"][2]))
+    masik = "pancelos" if kat == "Páncélosok" else "tuzerseg"
+    out = {"gyalogsagi": puska, masik: _kerekit((ertek - puska * TIPUSOK["gyalogsagi"][2]) / TIPUSOK[masik][2])}
+    return {k: v for k, v in out.items() if v > 0} or {"gyalogsagi": 1}
 
 
 def egyseg_igeny(kod: str, spec: Dict[str, Any], szorzo: float = 1.0) -> Dict[str, int]:
-    """Egy darab egységhez szükséges hadianyag (szorzo: felszereltség × sablon költségszorzója)."""
-    ertek = float(spec.get("prod_cost", 0.0)) * HADIANYAG_ARANY * szorzo
-    out: Dict[str, int] = {}
-    for t, arany in osszetetel(kod, spec).items():
-        db = int(math.floor(ertek * arany / TIPUSOK[t][2] + 0.5))
-        if db > 0:
-            out[t] = db
-    if not out:
-        out = {next(iter(osszetetel(kod, spec))): 1}
-    return out
+    """Egy alakulathoz szükséges hadianyag darabban/tonnában (szorzo: felszereltség × sablon)."""
+    alap = FELSZERELES.get(kod) or _becsles(kod, spec)
+    out = {t: _kerekit(db * szorzo) for t, db in alap.items()}
+    return {t: db for t, db in out.items() if db > 0} or {next(iter(alap)): 1}
 
 
-def kikepzesi_koltseg(spec: Dict[str, Any], szorzo: float = 1.0) -> float:
-    """Egy darab egység kiképzési költsége (pénz)."""
-    return float(spec.get("prod_cost", 0.0)) * (1.0 - HADIANYAG_ARANY) * szorzo
+def hadianyag_ertek(igeny: Dict[str, float]) -> float:
+    return sum(db * TIPUSOK[t][2] for t, db in igeny.items())
 
 
-def igeny_szoveg(igeny: Dict[str, int]) -> str:
-    return ", ".join(f"{db} {TIPUSOK[t][0].lower()}" for t, db in igeny.items())
+def kikepzesi_koltseg(spec: Dict[str, Any], szorzo: float = 1.0, kod: Optional[str] = None) -> float:
+    """Egy alakulat felállítási költsége pénzben: az ára mínusz a hadianyag értéke (legalább 10%)."""
+    ar = float(spec.get("prod_cost", 0.0)) * szorzo
+    if kod is None:
+        return ar * (1.0 - HADIANYAG_ARANY)
+    return max(ar * MIN_FELALLITAS, ar - hadianyag_ertek(egyseg_igeny(kod, spec, szorzo)))
+
+
+def igeny_szoveg(igeny: Dict[str, float]) -> str:
+    return ", ".join(f"{szam(db)} {TIPUSOK[t][4]}" for t, db in igeny.items())
 
 
 # ---------------------------------------------------------------------------
@@ -115,7 +174,8 @@ def sorok(a: HadiiparAllapot) -> Dict[str, float]:
 
 def keszlet(a: HadiiparAllapot) -> Dict[str, float]:
     d = _b(a.keszlet)
-    return {t: float(d.get(t, 0.0) or 0.0) for t in SORREND}
+    szorzo = (lambda t: 1.0) if d.get("_v") == VERZIO else (lambda t: _ATVALTAS[t])
+    return {t: float(d.get(t, 0.0) or 0.0) * szorzo(t) for t in SORREND}
 
 
 def utolso(a: HadiiparAllapot) -> Dict[str, Any]:
@@ -127,7 +187,9 @@ def set_sorok(a: HadiiparAllapot, uj: Dict[str, float]) -> None:
 
 
 def set_keszlet(a: HadiiparAllapot, uj: Dict[str, float]) -> None:
-    a.keszlet = json.dumps({t: round(max(0.0, float(uj.get(t, 0.0))), 3) for t in SORREND})
+    d: Dict[str, Any] = {t: round(max(0.0, float(uj.get(t, 0.0))), 3) for t in SORREND}
+    d["_v"] = VERZIO
+    a.keszlet = json.dumps(d)
 
 
 async def _part_menti(session: AsyncSession, country_id: int) -> bool:
@@ -159,6 +221,12 @@ async def allapot(session: AsyncSession, country: Country) -> HadiiparAllapot:
     """Az ország hadiipari állapota. Első alkalommal létrehozza, induló készlettel (egy környi keret)."""
     a = await session.get(HadiiparAllapot, country.id)
     if a is not None:
+        if _b(a.keszlet).get("_v") != VERZIO:   # régi, absztrakt egységek → valós darabszám
+            set_keszlet(a, keszlet(a))
+            ut = utolso(a)
+            if ut.get("darab"):
+                ut["darab"] = {k: v * _ATVALTAS.get(k, 1.0) for k, v in ut["darab"].items()}
+                a.utolso = json.dumps(ut, ensure_ascii=False)
         return a
     k = await keret(session, country)
     arany = dict(INDULO_ARANY)
@@ -262,7 +330,10 @@ async def process_hadiipar_round(session: AsyncSession, current_round: int, **_:
     """Körzáráskor a gyártósorok legyártják a hadianyagot (keret, nyersanyag és pénz erejéig)."""
     for country in (await session.scalars(select(Country))).all():
         a = await session.get(HadiiparAllapot, country.id)
-        if a is None or sum(sorok(a).values()) <= 0:
+        if a is None:
+            continue
+        a = await allapot(session, country)
+        if sum(sorok(a).values()) <= 0:
             continue
         t = await terv(session, country, a, penz=float(country.treasury or 0.0))
         if t["koltseg"] <= 0:
