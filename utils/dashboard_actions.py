@@ -955,20 +955,41 @@ MUVELETEK: Dict[str, List[tuple]] = {
 }
 
 
-class MuveletGomb(discord.ui.Button):
-    def __init__(self, felirat: str, kezelo: Kezelo, sor: int, tulaj_id: int):
-        super().__init__(label=felirat, style=discord.ButtonStyle.success, row=sor)
-        self.kezelo = kezelo
-        self.tulaj_id = tulaj_id
+class MuveletGomb(discord.ui.DynamicItem[discord.ui.Button],
+                  template=r"dact:(?P<tab>[a-z]+):(?P<n>\d+):(?P<uid>\d+)"):
+    """Az áttekintő műveleti gombja. Az azonosítóban benne van a fül, a sorszám és a tulajdonos,
+    így a bot újraindítása vagy a panel lejárta után is működik."""
+
+    def __init__(self, tab: str, n: int, tulaj_id: int, felirat: Optional[str] = None, sor: Optional[int] = None):
+        if felirat is None:
+            felirat = MUVELETEK.get(tab, [("?", None)] * (n + 1))[n][0] if n < len(MUVELETEK.get(tab, [])) else "?"
+        super().__init__(discord.ui.Button(label=felirat, style=discord.ButtonStyle.success,
+                                           row=2 + n // 5 if sor is None else sor,
+                                           custom_id=f"dact:{tab}:{n}:{tulaj_id}"))
+        self.tab, self.n, self.tulaj_id, self.felirat = tab, n, tulaj_id, felirat
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match):
+        return cls(match["tab"], int(match["n"]), int(match["uid"]), item.label, item.row)
+
+    def _kezelo(self) -> Optional[Kezelo]:
+        tetelek = MUVELETEK.get(self.tab, [])
+        if self.n < len(tetelek) and tetelek[self.n][0] == self.felirat:
+            return tetelek[self.n][1]
+        # a gombok sorrendje egy frissítés óta változhatott: felirat alapján keressük
+        return next((k for f, k in tetelek if f == self.felirat), None)
 
     async def callback(self, interaction: discord.Interaction):
         if interaction.user.id != self.tulaj_id:
             return await interaction.response.send_message(
                 "❌ Ezek a gombok csak az ország vezetőjének működnek. Saját felületet az `/attekintes` nyit.",
                 ephemeral=True)
-        await self.kezelo(interaction)
+        kezelo = self._kezelo()
+        if kezelo is None:
+            return await interaction.response.send_message(
+                "Ez a gomb már nincs meg, a bot frissült közben. Nyomd meg a 🔄 Frissítés gombot.", ephemeral=True)
+        await kezelo(interaction)
 
 
 def muvelet_gombok(tab: str, tulaj_id: int) -> List[MuveletGomb]:
-    return [MuveletGomb(felirat, kezelo, 2 + n // 5, tulaj_id)
-            for n, (felirat, kezelo) in enumerate(MUVELETEK.get(tab, [])[:15])]
+    return [MuveletGomb(tab, n, tulaj_id, felirat) for n, (felirat, _) in enumerate(MUVELETEK.get(tab, [])[:15])]

@@ -659,91 +659,77 @@ async def varhato_embed(country_id: int) -> Optional[discord.Embed]:
     return embed
 
 
-class CountryDashboardView(discord.ui.View):
-    """Interaktív lapfüles kezelőfelület az ország összes adatához."""
+FULEK = [  # (kulcs, felirat, sor)
+    ("overview", "🏛️ Áttekintés", 0), ("economy", "💰 Gazdaság", 0), ("politics", "📜 Belpolitika", 0),
+    ("varhato", "🔮 Várható kör", 0),
+    ("military", "⚔️ Hadsereg", 1), ("research", "🔬 Kutatás", 1), ("diplomacy", "🤝 Diplomácia", 1),
+]
 
-    def __init__(self, author_id: int, country_id: int, active_tab: str = "overview", sajat: bool = False):
-        super().__init__(timeout=1800)
-        self.author_id = author_id
-        self.country_id = country_id
-        self.active_tab = active_tab
-        self.sajat = sajat  # a megnyitó vezeti az országot: csak ekkor jelennek meg a műveleti gombok
-        self._sync_button_styles()
-        self._sync_actions()
 
-    def _sync_actions(self) -> None:
-        from utils.dashboard_actions import MuveletGomb, muvelet_gombok
-        for item in [x for x in self.children if isinstance(x, MuveletGomb)]:
-            self.remove_item(item)
-        if self.sajat:
-            for g in muvelet_gombok(self.active_tab, self.author_id):
-                self.add_item(g)
+class FulGomb(discord.ui.DynamicItem[discord.ui.Button],
+              template=r"dash:(?P<tab>[a-z]+):(?P<cid>\d+):(?P<uid>\d+)(?P<r>:r)?"):
+    """Lapfül-gomb. Az állapot (ország, fül, megnyitó) az azonosítóban van, ezért újraindítás után is működik."""
 
-    def _sync_button_styles(self) -> None:
-        for item in self.children:
-            if isinstance(item, discord.ui.Button) and item.custom_id:
-                tab_key = item.custom_id.replace("dash_", "")
-                if tab_key == "refresh":
-                    item.style = discord.ButtonStyle.secondary
-                elif tab_key == self.active_tab:
-                    item.style = discord.ButtonStyle.primary
-                else:
-                    item.style = discord.ButtonStyle.secondary
+    def __init__(self, tab: str, cid: int, uid: int, felirat: str, stilus: discord.ButtonStyle, sor: int,
+                 frissites: bool = False):
+        super().__init__(discord.ui.Button(label=felirat, style=stilus, row=sor,
+                                           custom_id=f"dash:{tab}:{cid}:{uid}" + (":r" if frissites else "")))
+        self.tab, self.cid, self.uid = tab, cid, uid
 
-    async def _switch_tab(self, interaction: discord.Interaction, tab: str) -> None:
-        if interaction.user.id != self.author_id:
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match):
+        return cls(match["tab"], int(match["cid"]), int(match["uid"]), item.label, item.style, item.row or 0,
+                   bool(match["r"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        if self.tab == "varhato":
+            return await _varhato_kattintas(interaction, self.cid)
+        if interaction.user.id != self.uid:
             return await interaction.response.send_message(
                 "❌ Csak a parancsot megnyitó játékos válthat lapfület. Saját nézetet az `/attekintes` paranccsal nyithatsz.",
                 ephemeral=True,
             )
         await interaction.response.defer()
-        self.active_tab = tab
-        self._sync_button_styles()
-        self._sync_actions()
-        embed = await _build_tab_embed(self.country_id, self.active_tab)
-        await interaction.edit_original_response(embed=embed, view=self)
-
-    @discord.ui.button(label="🏛️ Áttekintés", custom_id="dash_overview", row=0)
-    async def btn_overview(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, "overview")
-
-    @discord.ui.button(label="💰 Gazdaság", custom_id="dash_economy", row=0)
-    async def btn_economy(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, "economy")
-
-    @discord.ui.button(label="📜 Belpolitika", custom_id="dash_politics", row=0)
-    async def btn_politics(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, "politics")
-
-    @discord.ui.button(label="🔮 Várható kör", custom_id="dash_varhato", row=0)
-    async def btn_varhato(self, interaction: discord.Interaction, button: discord.ui.Button):
         async with get_session() as session:
-            c = await session.get(Country, self.country_id)
-            sajat = bool(c and c.discord_user_id == interaction.user.id)
-        if not sajat and not (is_gm(interaction) or is_admin(interaction)):
-            return await interaction.response.send_message(
-                "❌ Más ország előrejelzését csak a GM láthatja.", ephemeral=True)
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        embed = await varhato_embed(self.country_id)
-        if not embed:
-            return await interaction.followup.send("❌ Ennek az országnak most nincs rendes költségvetése.", ephemeral=True)
-        await interaction.followup.send(embed=embed, ephemeral=True)
+            c = await session.get(Country, self.cid)
+            sajat = bool(c and c.discord_user_id == self.uid)
+        view = CountryDashboardView(self.uid, self.cid, self.tab, sajat)
+        embed = await _build_tab_embed(self.cid, self.tab)
+        await interaction.edit_original_response(embed=embed, view=view)
 
-    @discord.ui.button(label="⚔️ Hadsereg", custom_id="dash_military", row=1)
-    async def btn_military(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, "military")
 
-    @discord.ui.button(label="🔬 Kutatás", custom_id="dash_research", row=1)
-    async def btn_research(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, "research")
+async def _varhato_kattintas(interaction: discord.Interaction, country_id: int) -> None:
+    async with get_session() as session:
+        c = await session.get(Country, country_id)
+        sajat = bool(c and c.discord_user_id == interaction.user.id)
+    if not sajat and not (is_gm(interaction) or is_admin(interaction)):
+        return await interaction.response.send_message(
+            "❌ Más ország előrejelzését csak a GM láthatja.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    embed = await varhato_embed(country_id)
+    if not embed:
+        return await interaction.followup.send("❌ Ennek az országnak most nincs rendes költségvetése.", ephemeral=True)
+    await interaction.followup.send(embed=embed, ephemeral=True)
 
-    @discord.ui.button(label="🤝 Diplomácia", custom_id="dash_diplomacy", row=1)
-    async def btn_diplomacy(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, "diplomacy")
 
-    @discord.ui.button(label="🔄 Frissítés", custom_id="dash_refresh", row=1)
-    async def btn_refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self._switch_tab(interaction, self.active_tab)
+class CountryDashboardView(discord.ui.View):
+    """Interaktív lapfüles kezelőfelület az ország összes adatához. Nem jár le, és újraindítás után is működik."""
+
+    def __init__(self, author_id: int, country_id: int, active_tab: str = "overview", sajat: bool = False):
+        super().__init__(timeout=None)
+        self.author_id = author_id
+        self.country_id = country_id
+        self.active_tab = active_tab
+        self.sajat = sajat  # a megnyitó vezeti az országot: csak ekkor jelennek meg a műveleti gombok
+        for kulcs, felirat, sor in FULEK:
+            stilus = discord.ButtonStyle.primary if kulcs == active_tab else discord.ButtonStyle.secondary
+            self.add_item(FulGomb(kulcs, country_id, author_id, felirat, stilus, sor))
+        self.add_item(FulGomb(active_tab, country_id, author_id, "🔄 Frissítés", discord.ButtonStyle.secondary, 1,
+                              frissites=True))
+        if sajat:
+            from utils.dashboard_actions import muvelet_gombok
+            for g in muvelet_gombok(active_tab, author_id):
+                self.add_item(g)
 
 
 class DashboardUICog(commands.Cog):
@@ -751,6 +737,15 @@ class DashboardUICog(commands.Cog):
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
+
+    async def cog_load(self) -> None:
+        # a régi üzenetek gombjai is működjenek (újraindítás és lejárat után)
+        from utils.dashboard_actions import MuveletGomb
+        self.bot.add_dynamic_items(FulGomb, MuveletGomb)
+
+    async def cog_unload(self) -> None:
+        from utils.dashboard_actions import MuveletGomb
+        self.bot.remove_dynamic_items(FulGomb, MuveletGomb)
 
     @app_commands.command(
         name="attekintes",
