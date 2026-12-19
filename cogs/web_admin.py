@@ -452,6 +452,25 @@ def _render_page(title: str, body: str, is_admin: bool = False, flash: str = "",
     .val-jel strong {{ display: block; font-family: var(--font-head); font-size: 1.1rem; overflow-wrap: anywhere; }}
     .val-jel b {{ font-family: var(--font-head); font-size: 1.5rem; font-variant-numeric: lining-nums; }}
     .map-info .val-allamok {{ display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: .84rem; }}
+    .hab-cim {{ font-family: var(--font-head); font-size: 1.15rem; margin-top: 6px; }}
+    .hab-felek {{ display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; margin-top: 8px; align-items: start; }}
+    .hab-fej {{ font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }}
+    .hab-vs {{ align-self: center; font-size: .9rem; }}
+    .hab-orsz {{ display: flex; align-items: center; gap: 6px; margin: 3px 0; line-height: 1.2; }}
+    .hab-orsz.jobb {{ justify-content: flex-end; text-align: right; }}
+    .hab-orsz .vezeto {{ font-weight: 700; }}
+    .hab-z {{ border: 1px solid rgba(0,0,0,.35); vertical-align: middle; flex: none; }}
+    .hab-sav {{ position: relative; display: flex; height: 14px; border: 1px solid var(--ink); margin: 8px 0 2px; background: #e9e2cf; }}
+    .hab-sav.vekony {{ height: 6px; margin: 4px 0 0; }}
+    .hab-sav::after {{ content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; border-left: 2px solid var(--ink); }}
+    .hab-szam {{ display: flex; justify-content: space-between; align-items: baseline; font-size: .8rem; color: var(--muted); }}
+    .hab-szam b {{ font-family: var(--font-head); font-size: 1.05rem; color: var(--ink); font-variant-numeric: lining-nums; }}
+    .hab-sor {{ display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px dotted var(--border-strong);
+      padding: 8px 2px; margin: 0; cursor: pointer; font: inherit; color: inherit; min-height: 44px; }}
+    .hab-sor:hover, .hab-sor:focus-visible {{ background: rgba(43,38,32,.06); }}
+    .hab-sor-nev {{ display: block; font-weight: 700; }}
+    .hab-sor-felek {{ display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px; align-items: center; font-size: .8rem; margin-top: 2px; }}
+    .hab-sor-felek .hab-z {{ margin-right: 2px; }}
     .val-sav {{ position: relative; display: flex; height: 16px; border: 1px solid var(--ink); margin: 6px 0; }}
     .val-sav::after {{ content: ""; position: absolute; left: 50%; top: -5px; bottom: -5px; border-left: 2px dashed var(--ink); }}
     .map-modes .btn.active, .map-panel .seg .btn.active {{ background: var(--ink); color: var(--bg); }}
@@ -728,6 +747,55 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                 )
             ).all()
 
+        # nyilvános háborús áttekintés (HOI4-szerűen): oldalak, pontszám, kimerültség, megszállások.
+        # Hadseregek és frontra küldött erők nincsenek benne, az hírszerzési adat.
+        wars_payload = []
+        if await _table_exists(session, "wars"):
+            hab_sorok = (await session.execute(text(
+                "SELECT id, name, casus_belli, started_round, battle_turn, attacker_war_score, defender_war_score, "
+                "attacker_exhaustion, defender_exhaustion, attacker_id, defender_id FROM wars "
+                "WHERE status = 'active' ORDER BY id"))).all()
+            resztvevok: dict[int, list] = {}
+            if hab_sorok and await _table_exists(session, "war_participants"):
+                for r in (await session.execute(text(
+                        "SELECT war_id, country_id, side, is_leader FROM war_participants ORDER BY war_id, id"))).all():
+                    resztvevok.setdefault(r[0], []).append(r)
+            megsz: dict[int, list] = {}
+            if hab_sorok and await _table_exists(session, "state_occupations"):
+                for r in (await session.execute(text(
+                        "SELECT so.war_id, s.hoi4_state_id, s.name, so.occupier_id, so.progress, so.is_captured "
+                        "FROM state_occupations so JOIN states s ON s.id = so.state_id"))).all():
+                    megsz.setdefault(r[0], []).append(r)
+            ev0 = gs.start_year if gs else 1921
+            evk = gs.game_years_per_round if gs else 1.0
+            for w in hab_sorok:
+                tag = lambda cid: all_country_map[cid].tag if cid in all_country_map else None
+                oldal = {"attacker": [], "defender": []}
+                for r in sorted(resztvevok.get(w[0], []), key=lambda r: not r[3]):
+                    t = tag(r[1])
+                    if t and r[2] in oldal and t not in oldal[r[2]]:
+                        oldal[r[2]].append(t)
+                for s, fo in (("attacker", w[9]), ("defender", w[10])):
+                    t = tag(fo)
+                    if t and t not in oldal[s]:
+                        oldal[s].insert(0, t)
+                    elif t:  # a hadüzenő/megtámadott ország álljon elöl
+                        oldal[s].remove(t)
+                        oldal[s].insert(0, t)
+                tamado = set(oldal["attacker"])
+                occ = []
+                for r in megsz.get(w[0], []):
+                    t = tag(r[3])
+                    occ.append({"hid": r[1], "n": r[2], "o": "a" if t in tamado else "d",
+                                "p": round(float(r[4] or 0)), "c": bool(r[5])})
+                wars_payload.append({
+                    "id": w[0], "nev": w[1], "cb": w[2] or "", "ev": round(ev0 + (w[3] or 0) * evk),
+                    "utem": w[4] or 0, "pa": round(float(w[5] or 0), 1), "pd": round(float(w[6] or 0), 1),
+                    "ka": round(float(w[7] or 0) * 100), "kd": round(float(w[8] or 0) * 100),
+                    "a": oldal["attacker"], "d": oldal["defender"], "occ": occ,
+                })
+        wars_json = json.dumps(wars_payload, ensure_ascii=False).replace("</", "<\\/")
+
         treaties = (
             await session.scalars(
                 select(Treaty).where(Treaty.is_active == True).order_by(desc(Treaty.id)).limit(15)
@@ -848,6 +916,8 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         dl = [f'<span><b>{game_year:.0f}</b>, {cur_round}. kör</span>',
               f'<span><b>{total_countries}</b> ország' + (f', ebből <b>{active_count}</b> játékosé' if active_count else '') + '</span>',
               f'<span><b>{len(states_payload)}</b> régió' + (f', <b>{occupied_count}</b> megszállva' if occupied_count else '') + '</span>']
+        if wars_payload:
+            dl.append(f'<a href="#" onclick="setMode(\'war\');return false;"><b>{len(wars_payload)}</b> háború folyik</a>')
         if treaties:
             dl.append(f'<span><b>{len(treaties)}</b> érvényes szerződés</span>')
         if pending_affairs and is_admin:
@@ -954,7 +1024,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="players" onclick="setMode('players', this)">Foglaltság</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="subject" onclick="setMode('subject', this)">Alárendeltség</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="clique" onclick="setMode('clique', this)">Klikkek</button>
-                <button type="button" class="btn btn-sm btn-ghost" data-mode="occupation" onclick="setMode('occupation', this)">Megszállások</button>
+                <button type="button" class="btn btn-sm btn-ghost" data-mode="war" onclick="setMode('war', this)">Háborúk</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="resources" onclick="setMode('resources', this)">Nyersanyagok</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="ethnic" onclick="setMode('ethnic', this)">Etnikumok</button>
                 <button type="button" class="btn btn-sm btn-ghost" data-mode="religion" onclick="setMode('religion', this)">Vallások</button>
@@ -963,7 +1033,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               <div class="map-mobil">
                 <select id="mapColorMode" aria-label="Térképmód" onchange="setMode(this.value)">
                   <option value="owner">Politikai</option><option value="players">Foglaltság</option><option value="subject">Alárendeltség</option><option value="clique">Klikkek</option>
-                  <option value="occupation">Megszállások</option><option value="resources">Nyersanyagok</option>
+                  <option value="war">Háborúk</option><option value="resources">Nyersanyagok</option>
                   <option value="ethnic">Etnikumok</option><option value="religion">Vallások</option>
                   <option value="election">Választások</option>
                 </select>
@@ -1008,6 +1078,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         const IS_ADMIN = {'true' if is_admin else 'false'};
         const ARCULAT = {arculat_json};
         const ALL_STATES = {states_json};
+        const WARS = {wars_json};
         const COUNTRIES = {countries_json};
         const PROFILE = {profile.catalog_json()};
         const TRANSFER_OPTIONS_HTML = {json.dumps(''.join(transfer_country_opts))};
@@ -1114,6 +1185,16 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           // [alapszín, csíkszín vagy null]
           if (!st) return [toRgb('#6b6b6b'), null];
           if (mode === 'occupation') return [toRgb(st.occ ? (st.occ.captured ? '#c0392b' : '#e08a3c') : '#8a8a80'), null];
+          if (mode === 'war') {{
+            // HOI4 háborús nézet: a résztvevők a saját színükben, a többi ország halvány papírszín
+            const o = HAB_OLDAL || {{}};
+            const ur = st.occ && st.occ.captured ? st.occ.tag : st.tag;
+            if (!o[ur] && !o[st.tag]) return [toRgb('#e4ddca'), null];
+            const own = toRgb(tagColor(st.tag));
+            if (st.occ && st.occ.captured) return [toRgb(tagColor(st.occ.tag)), own];
+            if (st.occ) return [own, toRgb(tagColor(st.occ.tag))];
+            return [own, null];
+          }}
           if (mode === 'ethnic' || mode === 'religion') {{
             // a legnagyobb csoport színe; csíkozva a második, ha legalább 20%
             const mx = mixOf(st, mode);
@@ -1242,6 +1323,112 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             + a.szaz.map(([p, s]) => `<div>${{escH(p)}}: ${{szazalek(s)}}</div>`).join('');
         }}
 
+        // Háborúk mód (HOI4 háborús áttekintés): -1 = minden háború
+        let haboruSel = -1, HAB_OLDAL = null;
+        const haboruk = () => haboruSel >= 0 && WARS[haboruSel] ? [WARS[haboruSel]] : WARS;
+        function haboruOldalak() {{
+          HAB_OLDAL = {{}};
+          for (const w of haboruk()) {{ for (const t of w.a) HAB_OLDAL[t] = HAB_OLDAL[t] || 'a'; for (const t of w.d) HAB_OLDAL[t] = HAB_OLDAL[t] || 'd'; }}
+        }}
+        const orszNev = t => (COUNTRIES[t] || {{}}).name || HOI4_NAMES[t] || t;
+        function zaszloKep(t, h) {{
+          const a = ARCULAT[t] || {{}};
+          return a.z ? `<img src="/kepek/${{a.z}}" alt="" class="hab-z" style="height:${{h}}px">`
+                     : `<span class="hab-z" style="display:inline-block;height:${{h}}px;width:${{Math.round(h * 1.5)}}px;background:${{tagColor(t)}}"></span>`;
+        }}
+        const egeszSzam = v => Math.round(v).toLocaleString('hu-HU');
+        function pontSav(w, vekony) {{
+          // mint a HOI4-ben: balról a támadók, jobbról a védők háborús pontja, középen a mérleg nyelve
+          const ca = tagColor(w.a[0]), cd = tagColor(w.d[0]);
+          return `<div class="hab-sav${{vekony ? ' vekony' : ''}}"><span style="width:${{Math.min(100, w.pa) / 2}}%;background:${{ca}}"></span>`
+            + `<span style="flex:1"></span><span style="width:${{Math.min(100, w.pd) / 2}}%;background:${{cd}}"></span></div>`;
+        }}
+        function oldalLista(tags, jobbra) {{
+          return tags.map((t, i) => `<div class="hab-orsz${{jobbra ? ' jobb' : ''}}">${{jobbra ? '' : zaszloKep(t, i ? 16 : 24)}}`
+            + `<span${{i ? '' : ' class="vezeto"'}}>${{escH(orszNev(t))}}</span>${{jobbra ? zaszloKep(t, i ? 16 : 24) : ''}}</div>`).join('');
+        }}
+        function haboruPanel() {{
+          const p = document.getElementById('valPanel');
+          p.hidden = false;
+          haboruOldalak();
+          if (!WARS.length) {{ p.innerHTML = '<div class="hab-cim">Béke van</div><div class="muted">Most sehol nem folyik háború.</div>'; return; }}
+          const opciok = `<option value="-1">Minden háború (${{WARS.length}})</option>`
+            + WARS.map((w, i) => `<option value="${{i}}"${{i === haboruSel ? ' selected' : ''}}>${{escH(w.nev)}}</option>`).join('');
+          let html = `<div class="val-fej"><select aria-label="Melyik háború" onchange="haboruValt(+this.value)">${{opciok}}</select>`
+            + (haboruSel >= 0 ? `<button type="button" class="btn btn-sm btn-ghost" onclick="haboruKozelit()">Mutasd a térképen</button>` : '') + '</div>';
+          if (haboruSel < 0) {{
+            html += WARS.map((w, i) => `<button type="button" class="hab-sor" onclick="haboruValt(${{i}})">
+                <span class="hab-sor-nev">${{escH(w.nev)}}</span>
+                <span class="hab-sor-felek"><span>${{w.a.slice(0, 4).map(t => zaszloKep(t, 16)).join('')}} ${{escH(orszNev(w.a[0]))}}</span>
+                <span class="muted">${{egeszSzam(w.pa)}} : ${{egeszSzam(w.pd)}}</span>
+                <span style="text-align:right">${{escH(orszNev(w.d[0]))}} ${{w.d.slice(0, 4).map(t => zaszloKep(t, 16)).join('')}}</span></span>
+                ${{pontSav(w, true)}}</button>`).join('');
+          }} else {{
+            const w = WARS[haboruSel];
+            const reszlet = [w.cb, w.ev + ' óta', w.utem ? w.utem + '. hadműveleti ütem' : 'még nem volt ütközet'].filter(Boolean).map(escH).join(' · ');
+            const kezen = o => w.occ.filter(x => x.c && x.o === o);
+            const folyik = w.occ.filter(x => !x.c).length;
+            const nevek = l => l.slice(0, 5).map(x => escH(x.n)).join(', ') + (l.length > 5 ? ` és még ${{l.length - 5}}` : '');
+            const ma = kezen('a'), md = kezen('d');
+            html += `<div class="hab-cim">${{escH(w.nev)}}</div><div class="muted">${{reszlet}}</div>
+              <div class="hab-felek"><div><div class="hab-fej">Támadók</div>${{oldalLista(w.a)}}</div>
+                <div class="hab-fej hab-vs">vs</div>
+                <div style="text-align:right"><div class="hab-fej">Védők</div>${{oldalLista(w.d, true)}}</div></div>
+              ${{pontSav(w)}}
+              <div class="hab-szam"><b>${{egeszSzam(w.pa)}}</b><span>háborús pont</span><b>${{egeszSzam(w.pd)}}</b></div>
+              <div class="hab-szam"><b>${{w.ka}}%</b><span>kimerültség</span><b>${{w.kd}}%</b></div>
+              <div class="muted" style="margin-top:6px">`
+              + (ma.length ? `A támadók kezén ${{ma.length}} régió: ${{nevek(ma)}}. ` : '')
+              + (md.length ? `A védők kezén ${{md.length}} régió: ${{nevek(md)}}. ` : '')
+              + (folyik ? `${{folyik}} régióért most is folynak a harcok. ` : '')
+              + (!ma.length && !md.length && !folyik ? 'Még egyik fél sem foglalt el területet. ' : '')
+              + '</div>';
+          }}
+          html += '<div class="muted" style="margin-top:4px">Piros vonal: a frontvonal. Csíkos régió: megszállt vagy épp ostromolt terület.</div>';
+          p.innerHTML = html;
+        }}
+        function haboruValt(i) {{
+          haboruSel = i;
+          haboruPanel();
+          drawMap();
+          if (i >= 0) haboruKozelit();
+        }}
+        function haboruKozelit() {{
+          // a frontvonal menti régiókra nagyít; ha nincs közös határ, a két vezető ország területére
+          const w = WARS[haboruSel];
+          if (!w || !mapReady) return;
+          const ur = st => st.occ && st.occ.captured ? st.occ.tag : st.tag;
+          const A = new Set(w.a), D = new Set(w.d);
+          let hids = [];
+          for (const st of ALL_STATES) {{
+            const g = GEO[st.hid], u = ur(st);
+            if (!g || !(A.has(u) || D.has(u))) continue;
+            const ellenseg = A.has(u) ? D : A;
+            if (g[6].some(nb => STATE_BY_HID[nb] && ellenseg.has(ur(STATE_BY_HID[nb])))) hids.push(st.hid);
+          }}
+          for (const o of w.occ) hids.push(o.hid);
+          // közös határ nélkül a megtámadott országra, bőven körülötte
+          const tart = hids.length ? 60 : 250;
+          if (!hids.length) hids = ALL_STATES.filter(st => st.tag === w.d[0]).map(st => st.hid);
+          const g = hids.map(h => GEO[h]).filter(Boolean);
+          if (!g.length) return;
+          const x0 = Math.min(...g.map(a => a[0] - 2 * Math.sqrt(a[3]))) - tart, x1 = Math.max(...g.map(a => a[0] + 2 * Math.sqrt(a[3]))) + tart;
+          const y0 = Math.min(...g.map(a => a[1] - 2 * Math.sqrt(a[4]))) - tart, y1 = Math.max(...g.map(a => a[1] + 2 * Math.sqrt(a[4]))) + tart;
+          const rect = document.getElementById('worldMap').getBoundingClientRect();
+          const pr = document.querySelector('.map-panel').getBoundingClientRect();
+          const also = document.getElementById('selectedStateBar').getBoundingClientRect().top - rect.top - 10;
+          const oldalt = pr.width < rect.width * 0.5;
+          // keskeny képernyőn a panel alatt kevés hely marad: ott a teljes térképre igazítunk
+          const alatta = !oldalt && also - (pr.bottom - rect.top) > rect.height * 0.4;
+          const bal = oldalt ? pr.right - rect.left + 10 : 10, felso = oldalt || !alatta ? 10 : pr.bottom - rect.top + 10;
+          const sz = rect.width - bal - 10, m = Math.max(120, also - felso);
+          view.s = Math.min(sz / (x1 - x0), m / (y1 - y0), 1.5);
+          view.x = (x0 + x1) / 2 - (bal + sz / 2) / view.s;
+          view.y = (y0 + y1) / 2 - (felso + m / 2) / view.s;
+          document.querySelectorAll('[data-region]').forEach(b => b.classList.remove('active'));
+          render();
+        }}
+
         const LORDS = new Set(ALL_STATES.filter(s => s.lord).map(s => s.lord));
         const SUB_LABEL = {{colony: 'gyarmata', puppet: 'bábállama'}};
         // kínai hadúri szövetségi tömbök: tömb színe = a vezető klikk színe
@@ -1363,14 +1550,23 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             stripe[h] = s ? pack(...s) : 0;
             stBorder[h] = mode === 'election' && valRegio(st) ? pack(243, 234, 212) : pack(...mix(c, [0, 0, 0], 0.22));
             const key = (mode === 'ethnic' || mode === 'religion') ? 'g:' + groupOf(st, mode)
-              : mode === 'owner' ? (st.occ && st.occ.captured ? st.occ.tag : st.tag) : st.tag;
+              : (mode === 'owner' || mode === 'war') ? (st.occ && st.occ.captured ? st.occ.tag : st.tag) : st.tag;
             if (!(key in tagIdx)) tagIdx[key] = Object.keys(tagIdx).length;
             owner[h] = tagIdx[key];
+          }}
+          // frontvonal: két, egymással háborúzó fél által irányított régió határa
+          let ellen = null;
+          if (mode === 'war') {{
+            ellen = new Set();
+            for (const w of haboruk()) for (const a of w.a) for (const d of w.d)
+              if (a in tagIdx && d in tagIdx) {{ ellen.add(tagIdx[a] * 8192 + tagIdx[d]); ellen.add(tagIdx[d] * 8192 + tagIdx[a]); }}
           }}
           const selH = selectedStateId ? (ALL_STATES.find(s => s.id === selectedStateId) || {{}}).hid : -5;
           const img = pctx.createImageData(MAP_W, MAP_H);
           const out = new Uint32Array(img.data.buffer);
-          const CB = pack(28, 24, 20), COAST = pack(55, 60, 62), SELB = pack(255, 255, 255);
+          const CB = pack(28, 24, 20), COAST = pack(55, 60, 62), SELB = pack(255, 255, 255), FRONT = pack(214, 32, 24);
+          const front = (o, n) => n >= 0 && owner[n] >= 0 && ellen.has(o * 8192 + owner[n]);
+          const frontPx = [];
           const W = MAP_W, H = MAP_H;
           for (let y = 0; y < H; y++) {{
             const row = y * W;
@@ -1381,10 +1577,25 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               const l = x > 0 ? SID[i - 1] : s, r = x < W - 1 ? SID[i + 1] : s;
               const u = y > 0 ? SID[i - W] : s, dn = y < H - 1 ? SID[i + W] : s;
               if ((l !== s || r !== s || u !== s || dn !== s) && s === selH) {{ out[i] = SELB; continue; }}
-              if ((l >= 0 && owner[l] !== o) || (r >= 0 && owner[r] !== o) || (u >= 0 && owner[u] !== o) || (dn >= 0 && owner[dn] !== o)) {{ out[i] = CB; continue; }}
+              if ((l >= 0 && owner[l] !== o) || (r >= 0 && owner[r] !== o) || (u >= 0 && owner[u] !== o) || (dn >= 0 && owner[dn] !== o)) {{
+                if (ellen && (front(o, l) || front(o, r) || front(o, u) || front(o, dn))) {{ out[i] = FRONT; frontPx.push(i); }}
+                else out[i] = CB;
+                continue;
+              }}
               if (l < 0 || r < 0 || u < 0 || dn < 0) {{ out[i] = COAST; continue; }}
               if (r !== s || dn !== s) {{ out[i] = stBorder[s]; continue; }}
               out[i] = (stripe[s] && ((x + y) & 15) < 5) ? stripe[s] : base[s];
+            }}
+          }}
+          // a frontvonalat vastagítjuk, hogy kis nagyításon is látsszon
+          for (const i of frontPx) {{
+            const x = i % W, y = (i - x) / W;
+            for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {{
+              if (Math.abs(dx) + Math.abs(dy) > 2) continue;
+              const xx = x + dx, yy = y + dy;
+              if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+              const j = yy * W + xx;
+              if (SID[j] >= 0) out[j] = FRONT;
             }}
           }}
           pctx.putImageData(img, 0, 0);
@@ -1403,7 +1614,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
             }}
             const grp = mode === 'ethnic' || mode === 'religion';
             if (grp && !groupOf(st, mode)) continue;
-            const t = grp ? groupOf(st, mode) : (mode === 'owner' && st.occ && st.occ.captured) ? st.occ.tag : st.tag;
+            const t = grp ? groupOf(st, mode) : ((mode === 'owner' || mode === 'war') && st.occ && st.occ.captured) ? st.occ.tag : st.tag;
             (byTag[t] = byTag[t] || []).push(st);
           }}
           for (const [tag, list] of Object.entries(byTag)) {{
@@ -1793,6 +2004,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           btn = btn || document.querySelector('[data-mode="' + mode + '"]');
           document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
           if (mode === 'election') {{ drawMap(); valBetolt(); return; }}
+          if (mode === 'war') {{ haboruPanel(); drawMap(); return; }}
           if (!document.getElementById('valPanel').hidden || (document.getElementById('etnoSav') && mode !== 'ethnic' && mode !== 'religion'))
             document.getElementById('selectedStateBar').innerHTML = SAV_ALAP;
           document.getElementById('valPanel').hidden = true;
