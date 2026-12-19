@@ -107,16 +107,16 @@ def build_catalog_embeds() -> List[discord.Embed]:
         "E fölött drágul: a kapacitás másfélszereséig 2,2-szeres, kétszereséig 3,5-szörös, utána ötszörös "
         "az ár, és inflációt is okoz. A bányafejlesztés ugyanebből a kapacitásból megy."))
     e.add_field(name="Technológia és infrastruktúra (max 10. szint)", inline=False, value=(
-        f"A GDP {pelda(3.5)} szint. Egy beruházásból legfeljebb +0,8.\n"
+        f"A GDP {pelda(3.5)} szint. Körönként legfeljebb +0,8, akárhány részletben fizeted be.\n"
         "A technológia termelékenyebb gazdaságot, gyorsabb növekedést és kutatást ad, és kell az újabb "
         "fegyverekhez meg bányákhoz. Az infrastruktúra emeli a GDP-plafont, gyorsítja a növekedést, nagyobb "
         "építési kapacitást ad, és szintenként 1,5%-kal (max 15%) olcsóbb tőle a hadigyártás."))
     e.add_field(name="Oktatás (írástudás, max 100%)", inline=False, value=(
-        f"A GDP {pelda(35)} százalékpont. Egy beruházásból legfeljebb +8.\n"
+        f"A GDP {pelda(35)} százalékpont. Körönként legfeljebb +8.\n"
         "Az írástudás a technológiával együtt adja a termelékenységet, és gyorsítja a kutatást."))
     e.add_field(name="Szektor (ipar, hadiipar, mezőgazdaság, energia, bányászat)", inline=False, value=(
         "A befektetett pénz 85%-a rögtön termelés lesz, és a szektor hatékonysága is nő egy kicsit "
-        "(legfeljebb 6 ponttal). Az ipar és a hadiipar az építési kapacitást is növeli. Hosszú távon "
+        "(körönként legfeljebb 6 ponttal). Az ipar és a hadiipar az építési kapacitást is növeli. Hosszú távon "
         "többnyire a technológia, az oktatás és az infrastruktúra hoz többet."))
     E.append(e)
 

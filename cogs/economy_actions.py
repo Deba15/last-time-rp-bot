@@ -2,7 +2,7 @@ from simulation.utils import nz
 import discord
 from discord.ext import commands
 from discord import app_commands
-from sqlalchemy import Column, Integer, Float, ForeignKey, select, desc, func, or_
+from sqlalchemy import Column, Integer, Float, ForeignKey, String, select, desc, func, or_
 from sqlalchemy.orm import selectinload
 
 from database.engine import engine, get_session
@@ -72,6 +72,44 @@ class RoundInvestment(Base):
     country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
     round_number = Column(Integer, index=True, nullable=False)
     amount = Column(Float, default=0.0, nullable=False)
+
+
+class KoriBefizetes(Base):
+    """Körönként és célterületenként összesített befizetések. A csökkenő hozadékú hatásokat
+    (tech, infra, oktatás, szektor-hatékonyság, aranytartalék, segély-PP) az egész körre
+    számoljuk, így apró részletekkel sem lehet többet kihozni, mint egyben."""
+    __tablename__ = "kori_befizetesek"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    round_number = Column(Integer, index=True, nullable=False)
+    celpont = Column(String, index=True, nullable=False)
+    amount = Column(Float, default=0.0, nullable=False)
+
+
+async def _kori_osszeg(session, country_id: int, round_number: int, celpont: str) -> float:
+    return float((await session.scalar(
+        select(func.coalesce(func.sum(KoriBefizetes.amount), 0.0)).where(
+            KoriBefizetes.country_id == country_id,
+            KoriBefizetes.round_number == round_number,
+            KoriBefizetes.celpont == celpont,
+        ))) or 0.0)
+
+
+def _novekmeny(hatas, elotte: float, utana: float, plafon: float) -> float:
+    """Ennyit ad hozzá az új befizetés ahhoz, amit a kör eddigi befizetései már adtak."""
+    return max(0.0, min(plafon, hatas(utana)) - min(plafon, hatas(elotte)))
+
+
+# célterület: (együttható, körönkénti plafon, kijelzett lépés, lépés neve, mértékegység)
+BERUHAZAS_HATAS = {
+    "infrastructure": (3.5, 0.8, 0.1, "+0,1 szinthez", "szint"),
+    "technology": (3.5, 0.8, 0.1, "+0,1 szinthez", "szint"),
+    "literacy": (0.35, 0.08, 0.01, "+1 százalékponthoz", "százalékpont"),
+}
+SZEKTOR_HATEKONYSAG_PLAFON = 0.06
+ARANY_PLAFON = 0.15
+SEGELY_PP_PLAFON = 30.0  # külföldi segélyből és lobbiból körönként összesen ennyi PP
 
 
 class EconomyActionsCog(
@@ -402,6 +440,28 @@ class EconomyActionsCog(
             total_cost, overtime_amt = self._calculate_overdrive_cost(used_cap, osszeg, max_cap)
             surcharge = max(0.0, total_cost - osszeg)
 
+            val = celpont.value
+            sym = country.currency_symbol
+            gdp_ref = max(100_000.0, float(country.gdp or 1_000_000.0))
+            ratio = osszeg / gdp_ref
+            # a kör eddigi befizetései ugyanide: a hatás a kör összegére számít, nem befizetésenként
+            elozo = await _kori_osszeg(session, country.id, rnd, val)
+            gain = 0.0
+            plafonon = False
+            if val in BERUHAZAS_HATAS:
+                egyutt, plafon, _, _, egyseg = BERUHAZAS_HATAS[val]
+                hatas = lambda x: ((x / gdp_ref) ** 0.75) * egyutt
+                gain = _novekmeny(hatas, elozo, elozo + osszeg, plafon)
+                plafonon = hatas(elozo + osszeg) >= plafon
+                if gain <= 0.0:
+                    lepes = f"{plafon:.2f}".replace(".", ",") if egyseg == "szint" else f"{plafon * 100:.0f}"
+                    return await interaction.response.send_message(
+                        f"ℹ️ Ide ebben a körben már a legnagyobb hatást hozó összeget beruháztad "
+                        f"(+{lepes} {egyseg} körönként). Ami most menne, hatás nélkül veszne el, "
+                        f"ezért nem vontam le semmit. A következő körben folytathatod.",
+                        ephemeral=True,
+                    )
+
             treasury = float(country.treasury or 0.0)
             if treasury < total_cost:
                 return await interaction.response.send_message(
@@ -416,6 +476,7 @@ class EconomyActionsCog(
             country.treasury = treasury - total_cost
             country.construction_used_this_round = round(used_cap + osszeg, 2)
             session.add(RoundInvestment(country_id=country.id, round_number=rnd, amount=osszeg))
+            session.add(KoriBefizetes(country_id=country.id, round_number=rnd, celpont=val, amount=osszeg))
 
             overdrive_note = ""
             if overtime_amt > 0.0:
@@ -429,33 +490,34 @@ class EconomyActionsCog(
                     f"| **Kincstárból levont végösszeg:** `{format_currency(total_cost, country.currency_symbol)}`"
                 )
 
-            gdp_ref = max(100_000.0, float(country.gdp or 1_000_000.0))
-            ratio = osszeg / gdp_ref
-
-            val = celpont.value
-            sym = country.currency_symbol
+            tipp = ""
+            if val in BERUHAZAS_HATAS:
+                _, plafon, lepes, cimke, egyseg = BERUHAZAS_HATAS[val]
+                if plafonon:
+                    hatar = f"{plafon:.1f}".replace(".", ",") if egyseg == "szint" else f"{plafon * 100:.0f}"
+                    tipp = (f"\n   ↳ Ezzel elérted a körönkénti +{hatar} {egyseg} határt. "
+                            f"Ide a következő körben fektethetsz újra.")
+                elif elozo <= 0.0:
+                    tipp = _beruhazasi_tipp(gain, lepes, BERUHAZAS_HATAS[val][0], cimke, gdp_ref, sym)
             if val == "infrastructure":
-                gain = min(0.8, (ratio ** 0.75) * 3.5)
                 old_v = country.infrastructure_level or 3.0
                 country.infrastructure_level = clamp(old_v + gain, 0.5, 10.0)
                 result_txt = (f"Infrastruktúra szint: `{old_v:.2f}` → **`{country.infrastructure_level:.2f}/10`** "
                               f"(`{country.infrastructure_level - old_v:+.3f}`)")
-                result_txt += _beruhazasi_tipp(gain, 0.1, 3.5, "+0,1 szinthez", gdp_ref, sym)
+                result_txt += tipp
             elif val == "technology":
-                gain = min(0.8, (ratio ** 0.75) * 3.5)
                 old_v = country.technology_level or 3.0
                 country.technology_level = clamp(old_v + gain, 0.5, 10.0)
                 result_txt = (f"Technológiai szint: `{old_v:.2f}` → **`{country.technology_level:.2f}/10`** "
                               f"(`{country.technology_level - old_v:+.3f}`)")
-                result_txt += _beruhazasi_tipp(gain, 0.1, 3.5, "+0,1 szinthez", gdp_ref, sym)
+                result_txt += tipp
             elif val == "literacy":
-                gain = min(0.08, (ratio ** 0.75) * 0.35)
                 old_v = nz(country.literacy_rate, 0.5)
                 country.literacy_rate = clamp(old_v + gain, 0.05, 1.0)
                 valt = (country.literacy_rate - old_v) * 100
                 result_txt = (f"Írástudási ráta: `{old_v * 100:.1f}%` → **`{country.literacy_rate * 100:.1f}%`** "
                               f"(`{valt:+.3f}` százalékpont)")
-                result_txt += _beruhazasi_tipp(gain, 0.01, 0.35, "+1 százalékponthoz", gdp_ref, sym)
+                result_txt += tipp
             else:
                 sec_name = val.split(":", 1)[1]
                 sector = next((s for s in country.sectors if s.name == sec_name), None)
@@ -471,7 +533,8 @@ class EconomyActionsCog(
                     session.add(sector)
                 old_out = float(sector.output or 0.0)
                 sector.output = old_out + (osszeg * 0.85)
-                sector.efficiency = clamp((sector.efficiency or 0.5) + min(0.06, ratio * 0.6), 0.1, 1.5)
+                eff_gain = _novekmeny(lambda x: x / gdp_ref * 0.6, elozo, elozo + osszeg, SZEKTOR_HATEKONYSAG_PLAFON)
+                sector.efficiency = clamp((sector.efficiency or 0.5) + eff_gain, 0.1, 1.5)
                 result_txt = (
                     f"{SECTOR_LABELS_HU.get(sec_name, sec_name)} termelése: "
                     f"`{format_currency(old_out, country.currency_symbol)}` → **`{format_currency(sector.output, country.currency_symbol)}`** "
@@ -980,14 +1043,24 @@ class EconomyActionsCog(
             gs = await session.scalar(select(GameState).limit(1))
             rnd = gs.current_round if gs else 1
 
+            # a hatás a kör összes aranyvásárlására számít, így részletekben sem ad többet
+            elozo = await _kori_osszeg(session, country.id, rnd, "arany")
+            gold_gain = _novekmeny(lambda x: ((x / gdp) ** 0.70) * 0.85, elozo, elozo + osszeg, ARANY_PLAFON)
+            if gold_gain <= 0.0:
+                return await interaction.response.send_message(
+                    f"ℹ️ Ebben a körben már a legnagyobb hatású aranyvásárlást megcsináltad "
+                    f"(+{ARANY_PLAFON * 100:.0f} százalékpont fedezet körönként). Nem vontam le semmit, "
+                    f"a következő körben vehetsz újra.",
+                    ephemeral=True,
+                )
+
             country.treasury = treasury - osszeg
-            ratio = osszeg / gdp
+            session.add(KoriBefizetes(country_id=country.id, round_number=rnd, celpont="arany", amount=osszeg))
             old_gold = float(mon.gold_reserve_ratio or 0.45)
-            gold_gain = min(0.15, (ratio ** 0.70) * 0.85)
             mon.gold_reserve_ratio = round(clamp(old_gold + gold_gain, 0.02, 0.95), 3)
 
             old_inf = float(mon.inflation_rate or 0.025)
-            cool = min(0.03, ratio * 0.40)
+            cool = _novekmeny(lambda x: x / gdp * 0.40, elozo, elozo + osszeg, 0.03)
             mon.inflation_rate = round(max(0.010, old_inf - cool), 4)
 
             session.add(
@@ -1097,13 +1170,19 @@ class EconomyActionsCog(
             )
 
             pp_note = ""
-            pp_val = (10.0 if is_aid else 20.0) * (0.5 if risk_hit else 1.0)
+            # a PP az összeggel nő (a GDP 2%-ánál teljes), és körönként összesen legfeljebb SEGELY_PP_PLAFON
+            pp_val = (10.0 if is_aid else 20.0) * (0.5 if risk_hit else 1.0) * min(1.0, ratio / 0.02)
+            eddigi_pp = await _kori_osszeg(session, sender.id, rnd, "segely_pp")
+            pp_val = round(max(0.0, min(pp_val, SEGELY_PP_PLAFON - eddigi_pp)), 1)
+            if pp_val > 0:
+                session.add(KoriBefizetes(country_id=sender.id, round_number=rnd, celpont="segely_pp", amount=pp_val))
             try:
                 from cogs.internal_affairs import get_or_create_political_profile
                 pol = await get_or_create_political_profile(session, sender.id)
                 if hasattr(pol, "political_power"):
                     pol.political_power = clamp((pol.political_power or 50.0) + pp_val, 0.0, 200.0)
-                    pp_note = f" | `+{pp_val:.0f} PP`"
+                    pp_note = (f" | `+{pp_val:.0f} PP`" if pp_val > 0
+                               else f" | PP nem jár, ebben a körben már megkaptad a segélyekből járó {SEGELY_PP_PLAFON:.0f} PP-t")
             except Exception:
                 pass
 
