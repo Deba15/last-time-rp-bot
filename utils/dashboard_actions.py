@@ -6,6 +6,7 @@ A választható értékeket (pl. presztízsprojektek, sorozási törvények) is 
 saját választéklistájából veszik.
 """
 import re
+from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import discord
@@ -47,13 +48,23 @@ async def futtat(interaction: discord.Interaction, utvonal: str, **kwargs: Any) 
     cmd = _parancs(interaction.client, utvonal)
     if cmd is None:
         return await interaction.response.send_message("❌ Ez a művelet most nem érhető el.", ephemeral=True)
+    import inspect
+    try:
+        jegyek = inspect.signature(cmd.callback).parameters
+    except (TypeError, ValueError):
+        jegyek = {}
     for p in cmd.parameters:
-        if p.name in kwargs and p.choices and not isinstance(kwargs[p.name], app_commands.Choice):
-            v = kwargs[p.name]
-            ch = next((c for c in p.choices if c.value == v or str(c.value) == str(v)), None)
-            if ch is None:
-                return await interaction.response.send_message("❌ Érvénytelen választás.", ephemeral=True)
-            kwargs[p.name] = ch
+        if p.name not in kwargs or not p.choices:
+            continue
+        v = kwargs[p.name]
+        ch = v if isinstance(v, app_commands.Choice) else next(
+            (c for c in p.choices if c.value == v or str(c.value) == str(v)), None)
+        if ch is None:
+            return await interaction.response.send_message("❌ Érvénytelen választás.", ephemeral=True)
+        # Ahol a parancs Choice-t vár, Choice-t kap; ahol sima értéket (pl. str + @choices), ott az értéket.
+        jegy = jegyek.get(p.name)
+        choice_kell = jegy is None or "Choice" in str(jegy.annotation)
+        kwargs[p.name] = ch if choice_kell else ch.value
     await cmd.callback(cmd.binding, interaction, **kwargs)
 
 
@@ -367,19 +378,364 @@ async def egyezmenyek(i: discord.Interaction):
     await futtat(i, "diplomacia treaties")
 
 
-# lapfül → [(felirat, kezelő)]
+# ---------------------------------------------------------------------------
+# Általános parancs → kattintható folyamat
+# ---------------------------------------------------------------------------
+# Bármelyik slash-parancsot végig lehet vinni gombokkal: a választós és
+# automatikus kiegészítéses paraméterek legördülő listát kapnak (egymás után),
+# a szöveges, szám- és képparaméterek egy űrlapot. Kockázatos lépésnél a végén
+# megerősítést kér.
+
+_KIHAGY = "__kihagy__"
+_KERES = "__keres__"
+
+
+class _Proxy:
+    """Az autocomplete-függvényeknek: a valódi interakció, de saját namespace-szel."""
+
+    def __init__(self, inter: discord.Interaction, ertekek: Dict[str, Any], cmd=None):
+        self._i = inter
+        self.command = cmd
+        self.namespace = SimpleNamespace(**{k: (v.value if isinstance(v, app_commands.Choice) else v)
+                                            for k, v in ertekek.items()})
+
+    def __getattr__(self, n):
+        return getattr(self._i, n)
+
+
+def _cimke(p) -> str:
+    leiras = (p.description or "").strip()
+    if leiras and leiras != "…" and len(leiras) <= 45:
+        return leiras
+    return p.display_name.replace("_", " ").capitalize()[:45]
+
+
+class Folyam:
+    def __init__(self, utvonal: str, cim: str, megerosit: bool = False, kerdez: tuple = (),
+                 fix: Optional[Dict[str, Any]] = None):
+        self.utvonal = utvonal
+        self.cim = cim
+        self.megerosit = megerosit
+        self.kerdez = set(kerdez)       # opcionális választós paraméterek, amiket mégis megkérdezünk
+        self.ertekek: Dict[str, Any] = dict(fix or {})
+        self.kihagyva: set = set()
+        self.van_uzenet = False
+
+    def _cmd(self, client) -> Optional[app_commands.Command]:
+        return _parancs(client, self.utvonal)
+
+    @staticmethod
+    def _valasztos(p) -> bool:
+        return bool(p.choices) or bool(p.autocomplete) or p.type == discord.AppCommandOptionType.boolean
+
+    async def _ac(self, inter: discord.Interaction, cmd, p, keres: str) -> List[app_commands.Choice]:
+        par = cmd._params.get(p.name)
+        fn = getattr(par, "autocomplete", None)
+        if fn is None:
+            return []
+        prox = _Proxy(inter, self.ertekek, cmd)
+        try:
+            if getattr(fn, "pass_command_binding", False):
+                return list(await fn(cmd.binding, prox, keres))[:25]
+            return list(await fn(prox, keres))[:25]
+        except Exception:
+            return []
+
+    async def indit(self, inter: discord.Interaction) -> None:
+        await self._lep(inter, uj=True)
+
+    async def _valasz(self, inter: discord.Interaction, uj: bool, szoveg: str, view: Optional[discord.ui.View]):
+        # Az első lépés új (csak neked látható) üzenet; a további lépések azt az üzenetet írják át.
+        if self.van_uzenet and inter.type == discord.InteractionType.component:
+            await inter.response.edit_message(content=szoveg, view=view)
+        else:
+            await inter.response.send_message(szoveg, view=view, ephemeral=True)
+            self.van_uzenet = True
+
+    async def _lep(self, inter: discord.Interaction, uj: bool = False, keres: Optional[str] = None,
+                   keres_param: Optional[str] = None) -> None:
+        cmd = self._cmd(inter.client)
+        if cmd is None:
+            return await inter.response.send_message("❌ Ez a művelet most nem érhető el.", ephemeral=True)
+
+        for p in cmd.parameters:
+            if p.name in self.ertekek or p.name in self.kihagyva or not self._valasztos(p):
+                continue
+            if not p.required and p.name not in self.kerdez:
+                continue
+            opciok: List[discord.SelectOption] = []
+            if p.type == discord.AppCommandOptionType.boolean and not p.choices:
+                opciok = [discord.SelectOption(label="Igen", value="1"), discord.SelectOption(label="Nem", value="0")]
+            elif p.choices:
+                opciok = [discord.SelectOption(label=c.name[:100], value=str(c.value)) for c in p.choices[:25]]
+            else:
+                talalat = await self._ac(inter, cmd, p, keres if keres_param == p.name else "")
+                if not talalat and keres_param != p.name:
+                    if not p.required:
+                        self.kihagyva.add(p.name)
+                        return await self._lep(inter, uj=uj)
+                    return await self._valasz(inter, uj, f"**{self.cim}**: nincs mit választani ({_cimke(p).lower()}).", None)
+                opciok = [discord.SelectOption(label=c.name[:100], value=str(c.value)[:100]) for c in talalat]
+                if keres_param != p.name and len(talalat) >= 25:
+                    opciok = opciok[:24] + [discord.SelectOption(label="🔎 Keresés név vagy kód alapján…", value=_KERES)]
+                if not talalat and keres_param == p.name:
+                    opciok = [discord.SelectOption(label="🔎 Nincs találat, új keresés…", value=_KERES)]
+            if not p.required:
+                opciok = [discord.SelectOption(label="(nem adom meg)", value=_KIHAGY)] + opciok[:24]
+            return await self._valasz(inter, uj, f"**{self.cim}** · {_cimke(p)}",
+                                      _FolyamValaszto(self, p, opciok[:25]))
+
+        # szöveges / szám / kép paraméterek egy űrlapon
+        szoveges = [p for p in cmd.parameters
+                    if p.name not in self.ertekek and p.name not in self.kihagyva and not self._valasztos(p)
+                    and p.type in (discord.AppCommandOptionType.string, discord.AppCommandOptionType.number,
+                                   discord.AppCommandOptionType.integer, discord.AppCommandOptionType.attachment)]
+        if szoveges:
+            if inter.response.is_done():
+                return
+            return await inter.response.send_modal(_FolyamUrlap(self, szoveges[:5]))
+        await self._vege(inter)
+
+    async def _vege(self, inter: discord.Interaction) -> None:
+        if self.megerosit:
+            return await self._valasz(inter, False, f"**{self.cim}**: biztosan mehet?",
+                                      Megerosites(lambda mi: futtat(mi, self.utvonal, **self.ertekek)))
+        await futtat(inter, self.utvonal, **self.ertekek)
+
+
+class _FolyamValaszto(discord.ui.View):
+    def __init__(self, folyam: Folyam, p, opciok: List[discord.SelectOption]):
+        super().__init__(timeout=300)
+        self.folyam, self.p = folyam, p
+        sel = discord.ui.Select(placeholder=_cimke(p)[:150], options=opciok)
+        sel.callback = self._cb
+        self.sel = sel
+        self.add_item(sel)
+
+    async def _cb(self, inter: discord.Interaction):
+        v = self.sel.values[0]
+        f, p = self.folyam, self.p
+        if v == _KERES:
+            async def k(mi: discord.Interaction, szoveg: str):
+                await f._lep(mi, keres=szoveg.strip(), keres_param=p.name)
+            return await inter.response.send_modal(SzamModal(f.cim, f"{_cimke(p)}: keresés", "név vagy kód", k))
+        if v == _KIHAGY:
+            f.kihagyva.add(p.name)
+        elif p.type == discord.AppCommandOptionType.boolean and not p.choices:
+            f.ertekek[p.name] = v == "1"
+        elif p.choices:
+            f.ertekek[p.name] = next(c for c in p.choices if str(c.value) == v)
+        elif p.type == discord.AppCommandOptionType.integer:
+            f.ertekek[p.name] = int(v)
+        else:
+            f.ertekek[p.name] = v
+        await f._lep(inter)
+
+
+class _FolyamUrlap(discord.ui.Modal):
+    def __init__(self, folyam: Folyam, parameterek: list):
+        super().__init__(title=folyam.cim[:45], timeout=600)
+        self.folyam = folyam
+        self.mezok = []
+        for p in parameterek:
+            if p.type == discord.AppCommandOptionType.attachment:
+                comp = discord.ui.FileUpload(required=p.required, max_values=1)
+                self.add_item(discord.ui.Label(text=_cimke(p), component=comp))
+            else:
+                hosszu = p.type == discord.AppCommandOptionType.string and p.name in (
+                    "rp_order", "leiras", "description", "megjegyzes", "gm_summary", "reason")
+                minta = {"number": "pl. 500M, 1,5 Mrd vagy 2.5", "integer": "egész szám"}.get(p.type.name, "")
+                comp = discord.ui.TextInput(label=_cimke(p), required=p.required, placeholder=minta or None,
+                                            style=discord.TextStyle.paragraph if hosszu else discord.TextStyle.short,
+                                            max_length=1500 if hosszu else 200)
+                self.add_item(comp)
+            self.mezok.append((p, comp))
+
+    async def on_submit(self, inter: discord.Interaction) -> None:
+        f = self.folyam
+        for p, comp in self.mezok:
+            if isinstance(comp, discord.ui.FileUpload):
+                if comp.values:
+                    f.ertekek[p.name] = comp.values[0]
+                elif p.required:
+                    return await inter.response.send_message("❌ Tölts fel egy képet.", ephemeral=True)
+                continue
+            s = str(comp.value or "").strip()
+            if not s:
+                continue
+            if p.type == discord.AppCommandOptionType.number:
+                v = osszeg(s)
+                if v is None:
+                    return await inter.response.send_message(f"❌ Nem értem ezt a számot: `{s}`.", ephemeral=True)
+                f.ertekek[p.name] = v
+            elif p.type == discord.AppCommandOptionType.integer:
+                v = osszeg(s)
+                if v is None or v != int(v):
+                    return await inter.response.send_message(f"❌ Egész számot adj meg: `{s}`.", ephemeral=True)
+                f.ertekek[p.name] = int(v)
+            else:
+                f.ertekek[p.name] = s
+        await f._vege(inter)
+
+
+def P(utvonal: str, cim: str, megerosit: bool = False, kerdez: tuple = (), **fix) -> Kezelo:
+    """Gomb-kezelő, ami az adott parancsot kattintható lépésekben viszi végig."""
+    async def k(i: discord.Interaction):
+        await Folyam(utvonal, cim, megerosit, kerdez, fix).indit(i)
+    return k
+
+
+class _Almenu(discord.ui.View):
+    def __init__(self, tetelek: List[tuple]):
+        super().__init__(timeout=600)
+        for n, (felirat, kezelo) in enumerate(tetelek[:25]):
+            b = discord.ui.Button(label=felirat[:80], style=discord.ButtonStyle.secondary, row=n // 5)
+
+            async def cb(inter: discord.Interaction, kezelo=kezelo):
+                await kezelo(inter)
+            b.callback = cb
+            self.add_item(b)
+
+
+def M(cim: str, tetelek: List[tuple]) -> Kezelo:
+    """Gomb-kezelő, ami egy almenüt nyit további gombokkal (csak neked látszik)."""
+    async def k(i: discord.Interaction):
+        await i.response.send_message(f"**{cim}**", view=_Almenu(tetelek), ephemeral=True)
+    return k
+
+
+# ---------------------------------------------------------------------------
+# Lapfülek gombjai (lapfülenként legfeljebb 15)
+# ---------------------------------------------------------------------------
+
 MUVELETEK: Dict[str, List[tuple]] = {
-    "economy": [("💸 Adókulcs", adokulcs), ("📊 Költségvetés", koltsegvetes), ("🏗️ Beruházás", beruhazas),
-                ("⛏️ Bányafejlesztés", banya), ("🏆 Presztízs", presztizs), ("📦 Nyersanyagok", nyersanyagok),
-                ("📑 Szállítási szerződések", szerzodesek)],
-    "military": [("🏭 Gyártás", gyartas), ("🛒 Vásárlás", vasarlas), ("🪖 Sorozás", sorozas),
-                 ("📐 Doktrína", doktrina), ("🏰 Erődítés", erodites), ("📋 Eszközkatalógus", katalogus)],
-    "research": [("🔬 Új kutatás", kutatas_inditas), ("🎯 Kutatási fókusz", kutatas_fokusz),
-                 ("⏹️ Kutatás leállítása", kutatas_leallitas)],
-    "politics": [("📜 Vészrendelet", rendelet), ("🗂️ Belügyek", belugy_lista)],
-    "diplomacy": [("🕵️ Kémakció", kemkedes), ("📈 Hírszerzés fejlesztése", hirszerzes_fejlesztes),
-                  ("🛰️ Hírszerzés állapota", hirszerzes_allapot), ("🔗 Alattvalók", alattvalok),
-                  ("🤝 Egyezmények", egyezmenyek)],
+    "overview": [
+        ("👑 Vezető", P("orszag vezeto", "Az ország vezetője")),
+        ("🏳️ Zászló", P("orszag zaszlo", "Új zászló")),
+        ("👥 Népesség", M("Népesség", [
+            ("Az ország népessége", P("orszag demographics", "Népesség")),
+            ("Egy régió nemzetiségei", P("orszag state_demographics", "Régió népessége")),
+        ])),
+        ("🧾 Módosítók", P("orszag modifiers", "Módosítók")),
+        ("🧮 Összehasonlítás", P("orszag compare", "Két ország összevetése")),
+        ("🏆 Ranglista", P("ranglista", "Ranglista")),
+        ("🌍 A világ", P("world_overview", "A világ")),
+        ("🗓️ Kör és napló", M("Kör és napló", [
+            ("Melyik kör van", P("kor info", "Kör")),
+            ("Az ország naplója", P("kor history", "Napló")),
+        ])),
+        ("📚 Súgó", P("sugo", "Súgó")),
+        ("🏳️ Feladás", P("feladas", "Az ország feladása", megerosit=True)),
+    ],
+    "economy": [
+        ("💸 Adókulcs", adokulcs), ("📊 Költségvetés", koltsegvetes), ("🏗️ Beruházás", beruhazas),
+        ("⛏️ Bányafejlesztés", banya), ("🏆 Presztízs", presztizs),
+        ("📦 Nyersanyagok", nyersanyagok), ("📑 Szállítási szerződések", szerzodesek),
+        ("🏭 Szektorok", P("economy sectors", "Szektorok")),
+        ("🏦 Államadósság", P("economy debt", "Államadósság")),
+        ("🪙 Jegybank", P("economy monetary", "Jegybank", kerdez=("osszeg",))),
+        ("🥇 Aranytartalék", P("economy gold_reserve", "Aranytartalék")),
+        ("📜 Jóvátétel", P("economy reparations", "Jóvátétel")),
+        ("🤲 Külföldi segély", P("economy foreign_aid", "Külföldi segély", megerosit=True)),
+        ("⚙️ Gazdasági rendszer", P("economy system", "Gazdasági rendszer", megerosit=True)),
+        ("🌍 Világgazdaság", M("Világgazdaság", [
+            ("Áttekintés és top 10", P("economy overview", "Világgazdaság")),
+            ("Válság és infláció", P("economy crisis", "Válság")),
+        ])),
+    ],
+    "military": [
+        ("🏭 Gyártás", gyartas), ("🛒 Vásárlás", vasarlas), ("🪖 Sorozás", sorozas),
+        ("📐 Doktrína", doktrina), ("🏰 Erődítés", erodites),
+        ("🎽 Felszereltség", P("military outfit", "Felszereltség", kerdez=("equipment_tier", "support_focus"))),
+        ("⭐ Saját sablonok", M("Saját divíziósablonok", [
+            ("Új sablon", P("military variant", "Új divíziósablon")),
+            ("Sablon törlése", P("military variant_delete", "Sablon törlése", megerosit=True)),
+        ])),
+        ("🎖️ Alakulatok", M("Alakulatok", [
+            ("Tartalékból frontra", P("military deploy", "Mozgósítás")),
+            ("Frontról tartalékba", P("military reserve", "Tartalékba helyezés")),
+            ("Eladás vagy leszerelés", P("military scrap", "Leszerelés", megerosit=True)),
+            ("Átadás más országnak", P("military transfer", "Fegyverszállítmány", megerosit=True)),
+        ])),
+        ("🗺️ Hadseregcsoportok", M("Hadseregcsoportok", [
+            ("Lista", P("hadseregcsoport lista", "Hadseregcsoportok")),
+            ("Új csoport", P("hadseregcsoport letrehoz", "Új hadseregcsoport")),
+            ("Alakulat beosztása", P("hadseregcsoport beoszt", "Beosztás")),
+            ("Alakulat kivonása", P("hadseregcsoport kivon", "Kivonás")),
+            ("Kiküldés a frontra", P("hadseregcsoport kikuld", "Kiküldés")),
+            ("Hazahívás", P("hadseregcsoport hazahiv", "Hazahívás")),
+            ("Átnevezés", P("hadseregcsoport atnevez", "Átnevezés")),
+            ("Feloszlatás", P("hadseregcsoport feloszlat", "Feloszlatás", megerosit=True)),
+        ])),
+        ("⚔️ Háború", M("Háború", [
+            ("Háborúk állása", P("war status", "Háborúk")),
+            ("Támadás", P("war attack", "Támadás", kerdez=("tactic",))),
+            ("RP-parancs a csatához", P("war battle_rp", "Hadműveleti RP")),
+            ("Szövetséges behívása", P("war call_ally", "Szövetséges behívása")),
+            ("Békeajánlat", P("war offer_peace", "Békeajánlat", megerosit=True)),
+            ("Hadüzenet", P("war declare", "Hadüzenet", megerosit=True)),
+            ("Ellenállás (megszállt ország)", P("ellenallas", "Ellenállás", megerosit=True)),
+        ])),
+        ("🗂️ Haditerv", P("military warplan", "Titkos haditerv")),
+        ("🔓 Újrafegyverkezés", P("military rearm", "Újrafegyverkezés", megerosit=True)),
+        ("📋 Hadsereg állapota", P("military status", "Hadsereg")),
+        ("📖 Eszközkatalógus", katalogus),
+        ("🥇 Erősorrend", P("military leaderboard", "Erősorrend")),
+    ],
+    "research": [
+        ("🔬 Új kutatás", kutatas_inditas), ("🎯 Kutatási fókusz", kutatas_fokusz),
+        ("⏹️ Kutatás leállítása", kutatas_leallitas),
+        ("📜 Licencvásárlás", P("research license", "Licenc", megerosit=True)),
+        ("🌳 Kutatási fa", P("research tree", "Kutatási fa")),
+        ("📊 Kutatások állása", P("research status", "Kutatások")),
+    ],
+    "politics": [
+        ("📜 Vészrendelet", rendelet), ("🗂️ Belügyek", belugy_lista),
+        ("🏛️ Belpolitika", P("belpolitika info", "Belpolitika")),
+        ("🔁 Államforma-váltás", P("belpolitika reform", "Államforma-váltás", megerosit=True)),
+        ("🗳️ Választás", M("Választás", [
+            ("Pártok és parlament", P("valasztas info", "Pártok")),
+            ("Eredmények", P("valasztas eredmenyek", "Eredmények")),
+            ("Kampány finanszírozása", P("valasztas kampany", "Kampány")),
+            ("Új párt alapítása", P("valasztas part_alapitas", "Pártalapítás", megerosit=True)),
+            ("Előrehozott választás", P("valasztas elorehozott", "Előrehozott választás", megerosit=True)),
+            ("USA: elnökválasztás állása", P("valasztas elnok_allas", "Elnökválasztás")),
+            ("USA: elnökjelölt", P("valasztas elnokjelolt", "Elnökjelölt", kerdez=("bazis",))),
+            ("USA: harmadik jelölt visszalép", P("valasztas harmadik_visszalep", "Visszalépés", megerosit=True)),
+        ])),
+    ],
+    "diplomacy": [
+        ("🕵️ Kémakció", P("hirszerzes spy", "Kémakció")),
+        ("📈 Hírszerzés fejlesztése", hirszerzes_fejlesztes),
+        ("🛰️ Hírszerzés állapota", hirszerzes_allapot),
+        ("🤝 Egyezmények", M("Egyezmények", [
+            ("Aktív egyezmények", P("diplomacia treaties", "Egyezmények")),
+            ("Egyezmény ajánlása", P("diplomacia propose", "Egyezmény ajánlása")),
+            ("Egyezmény felmondása", P("diplomacia cancel", "Felmondás", megerosit=True)),
+        ])),
+        ("💰 Átutalás", P("diplomacia transfer", "Átutalás", megerosit=True)),
+        ("📦 Nyersanyag-szerződések", M("Nyersanyag-szerződések", [
+            ("Aktív szerződések", P("trade contracts", "Szerződések")),
+            ("Szállítás ajánlása", P("trade offer", "Szállítási ajánlat")),
+            ("Szerződés felmondása", P("trade cancel", "Felmondás", megerosit=True)),
+        ])),
+        ("🔗 Alattvalók", M("Alattvalók", [
+            ("Alattvalók és úr", P("alattvalo lista", "Alattvalók")),
+            ("Adó beállítása", P("alattvalo ado", "Alattvalói adó")),
+            ("Bekebelezés", P("alattvalo annektal", "Bekebelezés")),
+            ("Szabadon engedés", P("alattvalo felszabadit", "Szabadon engedés", megerosit=True)),
+            ("Függetlenedés", P("alattvalo fuggetlenseg", "Függetlenedés", megerosit=True)),
+        ])),
+        ("🏛️ Szervezetek", M("Nemzetközi szervezetek", [
+            ("Lista", P("szervezet lista", "Szervezetek")),
+            ("Egy szervezet adatai", P("szervezet info", "Szervezet")),
+            ("Alapítás", P("szervezet alapit", "Szervezet alapítása", megerosit=True)),
+            ("Meghívás", P("szervezet meghiv", "Meghívás")),
+            ("Befizetés", P("szervezet befizetes", "Befizetés", megerosit=True)),
+            ("Határozati javaslat", P("szervezet hatarozat", "Határozat")),
+            ("Kilépés", P("szervezet kilep", "Kilépés", megerosit=True)),
+        ])),
+    ],
 }
 
 
@@ -398,7 +754,5 @@ class MuveletGomb(discord.ui.Button):
 
 
 def muvelet_gombok(tab: str, tulaj_id: int) -> List[MuveletGomb]:
-    gombok = []
-    for n, (felirat, kezelo) in enumerate(MUVELETEK.get(tab, [])[:15]):
-        gombok.append(MuveletGomb(felirat, kezelo, 2 + n // 5, tulaj_id))
-    return gombok
+    return [MuveletGomb(felirat, kezelo, 2 + n // 5, tulaj_id)
+            for n, (felirat, kezelo) in enumerate(MUVELETEK.get(tab, [])[:15])]

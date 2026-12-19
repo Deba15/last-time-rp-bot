@@ -114,7 +114,7 @@ class HadseregcsoportCog(commands.GroupCog, group_name="hadseregcsoport",
             "\n\nEz az első csoportod. Mostantól háborúban csak a frontra kiküldött csoportjaid támadnak; "
             "a saját régióidat az otthon maradt erő is védi, fél erővel.")
         await interaction.followup.send(
-            f"✅ Létrejött a(z) **{nev}** ({c.name}). Alakulatokat a `/hadseregcsoport beoszt` paranccsal tehetsz bele.{elso}",
+            f"✅ Létrejött a(z) **{nev}** ({c.name}). Alakulatokat az `/attekintes` Hadsereg lapján, a Hadseregcsoportok gombbal (vagy a `/hadseregcsoport beoszt` paranccsal) tehetsz bele.{elso}",
             ephemeral=True)
 
     @app_commands.command(name="feloszlat", description="Hadseregcsoport feloszlatása (az alakulatai hazatérnek)")
