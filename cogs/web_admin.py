@@ -14,7 +14,7 @@ from discord.ext import commands
 from sqlalchemy import select, desc, func, text
 
 from database.engine import get_session, init_db
-from database.models import Country, GameState, Modifier, InternalAffair, RoundLog, Treaty, State
+from database.models import Country, GameState, Modifier, InternalAffair, RoundLog, Treaty, State, Sector
 from utils import country_profile as profile
 from utils import web_jatekos as wj
 from utils.cimkek import GOV_LABELS_HU as _GOV_HU, ECON_LABELS_HU as _ECON_HU
@@ -3170,6 +3170,24 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         from utils.arculat import arculat
         arc = await arculat(session, country)
 
+        # gazdaság: szektorok termelése és a nyersanyagok körönként
+        szektorok = (await session.scalars(select(Sector).where(Sector.country_id == country.id))).all()
+        nyers, arak, ciklus, hadi_hasznal = {}, {}, "", {}
+        try:
+            from cogs.trade import get_full_resource_breakdown, becsult_arak, RESOURCE_META
+            nyers = await get_full_resource_breakdown(session, country.id)
+            arak, ciklus = await becsult_arak(session)
+        except Exception as exc:
+            logger.warning("Nyersanyag-bontás nem sikerült (%s): %s", country.tag, exc)
+            RESOURCE_META = {}
+        try:
+            import simulation.hadiipar as hi
+            hall = await session.get(hi.HadiiparAllapot, country.id)
+            if hall is not None:  # csak megnézzük, nem hozunk létre hadiipart a lap megnyitásával
+                hadi_hasznal = (await hi.terv(session, country, hall))["hasznalt"]
+        except Exception as exc:
+            logger.warning("Hadiipari terv nem sikerült (%s): %s", country.tag, exc)
+
     sym = country.currency_symbol or "$"
     gr = (country.gdp_growth_rate or 0.0) * 100
 
@@ -3249,6 +3267,57 @@ async def handle_orszagom(request: web.Request) -> web.Response:
     naplo_html = "".join(f'<div class="log-item"><strong>{lg.round_number}. kör:</strong> {_esc(lg.description)}</div>'
                          for lg in naplo) or '<div class="log-item">Még nincs bejegyzés.</div>'
 
+    from cogs.economy_actions import SECTOR_LABELS_HU
+    gdp_v = max(1.0, float(country.gdp or 0))
+    szek_osszeg = sum(float(x.output or 0) for x in szektorok)
+    szek_sorok = "".join(
+        f'<tr><td>{_esc(SECTOR_LABELS_HU.get(x.name, x.name))}</td>'
+        f'<td class="num">{_esc(format_currency(x.output or 0, sym))}</td>'
+        f'<td class="num">{(x.output or 0) / gdp_v * 100:.0f}%</td>'
+        f'<td class="num">{(x.efficiency or 0.5) * 100:.0f}%</td>'
+        f'<td class="num">{(x.employment or 0) * 100:.0f}%</td></tr>'
+        for x in sorted(szektorok, key=lambda x: -(x.output or 0)))
+    szektor_html = (
+        '<table><thead><tr><th>Szektor</th><th class="num">Termelés / év</th><th class="num">A GDP-ből</th>'
+        '<th class="num">Hatékonyság</th><th class="num">Foglalkoztatás</th></tr></thead>'
+        f'<tbody>{szek_sorok}</tbody><tfoot><tr><td><strong>Összesen</strong></td>'
+        f'<td class="num"><strong>{_esc(format_currency(szek_osszeg, sym))}</strong></td>'
+        f'<td class="num">{szek_osszeg / gdp_v * 100:.0f}%</td><td></td><td></td></tr></tfoot></table>'
+        + ('<p class="muted" style="font-size:.82rem;margin:6px 0 0">Az összeg most több a GDP-nél: a kör közbeni '
+           'szektorberuházások kör végén épülnek be, körönként legfeljebb a GDP 10%-áig.</p>'
+           if szek_osszeg > gdp_v * 1.005 else '')
+    ) if szektorok else '<div class="log-item">Nincs szektoradat.</div>'
+
+    ny_sorok, ny_ertek = "", 0.0
+    for r, meta in RESOURCE_META.items():
+        b = nyers.get(r)
+        if not b:
+            continue
+        kiterm = b["raw"] + b["dev_bonus"]
+        szerz = b["import_qty"] - b["export_qty"]
+        ertek = b["total"] * arak.get(r, meta.get("base_price", 0))
+        ny_ertek += ertek
+        hasznal = hadi_hasznal.get(r)
+        szint = f"+{b['synthetic']:.0f}" if b["synthetic"] else "–"
+        ny_sorok += (
+            f'<tr><td>{_esc(meta["short"])}</td>'
+            f'<td class="num">{kiterm:.0f}' + (f' <small class="muted">({int(b["level"])}. szintű bánya)</small>' if b["level"] else "") + '</td>'
+            f'<td class="num">{f"{szerz:+.0f}" if szerz else "–"}</td>'
+            f'<td class="num">{szint}</td>'
+            f'<td class="num"><strong>{b["total"]:.0f}</strong></td>'
+            f'<td class="num">{f"{hasznal:.0f}" if hasznal is not None else "–"}</td>'
+            f'<td class="num">{_esc(format_currency(ertek, sym))}</td></tr>')
+    nyers_html = (
+        '<table><thead><tr><th>Nyersanyag</th><th class="num">Kitermelés</th><th class="num">Szerződések</th>'
+        '<th class="num">Szintetikus</th><th class="num">Elérhető</th><th class="num">Hadiipar használja</th>'
+        '<th class="num">Becsült érték</th></tr></thead>'
+        f'<tbody>{ny_sorok}</tbody><tfoot><tr><td colspan="6"><strong>Összesen</strong></td>'
+        f'<td class="num"><strong>{_esc(format_currency(ny_ertek, sym))}</strong></td></tr></tfoot></table>'
+        f'<p class="muted" style="font-size:.82rem;margin:6px 0 0">Minden szám körönkénti (évi) mennyiség. A nyersanyag '
+        f'nem fogy el és nem halmozódik: ennyit használhatsz fel egy körben. A becsült érték a mostani '
+        f'világgazdasági helyzetben ({_esc(ciklus)}) számolt ár, csak támpont a szállítási szerződésekhez.</p>'
+    ) if ny_sorok else '<div class="log-item">Nincs nyersanyagadat.</div>'
+
     udv = f'Belépve: {_esc(jatekos["nev"])}' if jatekos else "Játékvezetői nézet"
     body = f"""
     <div class="card">
@@ -3263,6 +3332,8 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         {_esc(ECON_LABELS_HU.get(country.economic_system, country.economic_system)).lower()} · {ev}, {cur_round}. kör</p>
       <div class="grid">{statok}</div>
     </div>
+    <div class="card"><h3>Gazdasági szektorok</h3><div style="overflow-x:auto;">{szektor_html}</div></div>
+    <div class="card"><h3>Nyersanyagok körönként</h3><div style="overflow-x:auto;">{nyers_html}</div></div>
     <div class="card"><h3>Haderő</h3><div style="overflow-x:auto;">{haderő}{csoportok_html}</div></div>
     <div class="two-col">
       <div class="card"><h3>Külpolitika</h3>{kulpol}</div>
