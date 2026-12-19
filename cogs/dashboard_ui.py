@@ -51,6 +51,23 @@ DOCTRINE_LABELS_HU = {
 }
 
 
+def hi_osszegzes(terv: dict, keszlet: dict, sym: str) -> str:
+    """Rövid hadiipari összefoglaló a Hadsereg lapra."""
+    from simulation import hadiipar as hi
+    from utils.formatters import format_currency
+    k = " · ".join(f"{hi.TIPUSOK[t][1]} {int(keszlet.get(t, 0))}" for t in hi.SORREND)
+    if terv["kihasznalt"] <= 0:
+        gy = "⚠️ A gyártósorok állnak, körzáráskor nem készül hadianyag (🏭 Hadiipar gomb)."
+    else:
+        gy = "Körzáráskor várhatóan: " + (" · ".join(
+            f"{hi.TIPUSOK[t][1]} +{terv['darab'][t]:.0f}" for t in hi.SORREND if terv["darab"][t] >= 0.5) or "semmi") \
+            + f" (`{format_currency(terv['koltseg'], sym)}`)"
+        if terv["korlat"]:
+            gy += "\n⚠️ " + "; ".join(sorted(set(terv["korlat"].values())))
+    return (f"Raktár: {k}\nGyártási keret: `{format_currency(terv['keret'], sym)}`/kör, "
+            f"kihasználva {terv['kihasznalt']:.0f}%\n{gy}")
+
+
 async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
     """Felépíti a kiválasztott lapfülhöz tartozó részletes, magyar nyelvű Discord Embedet."""
     async with get_session() as session:
@@ -120,6 +137,15 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                 mp_total, mp_used, mp_free = await calculate_manpower_stats(session, country, mil_profile)
         except Exception:
             UNIT_CATALOG = {}
+
+        hadiipar_sor = None
+        if tab == "military":
+            try:
+                from simulation import hadiipar as hi
+                hadiipar_sor = hi_osszegzes(await hi.terv(session, country), hi.keszlet(await hi.allapot(session, country)),
+                                            country.currency_symbol or "$")
+            except Exception:
+                hadiipar_sor = None
 
         active_wars = []
         try:
@@ -447,6 +473,8 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                     u_lines.append(
                         f"• **{u_name}:** Aktív `{u.active_count}` | Tartalék `{u.reserve_count}` | Kiképzés `{u.training_count}`"
                     )
+            if hadiipar_sor:
+                embed.add_field(name="🏭 Hadiipar és hadianyag", value=hadiipar_sor[:1024], inline=False)
             tot_p = mil_summary.get("effective_power", mil_summary.get("total_power", 0.0))
             embed.add_field(
                 name=f"🪖 Hadosztályok és flotta (összharcérték: {tot_p:,.1f})",
@@ -611,6 +639,7 @@ async def varhato_embed(country_id: int) -> Optional[discord.Embed]:
         "jovatetel": "Jóvátétel",
         "szerzodesek": "Nyersanyag-szerződések",
         "elfolyas": "Elfolyik (a GDP 25%-a fölötti kincstárból)",
+        "hadianyag": "Hadianyag-gyártás (gyártósorok)",
     }
     egyeb = [f"{nevek[k]}: `{el(v)}`" for k, v in vh["tetelek"].items() if k in nevek and abs(v) >= 1]
     embed.add_field(name="Ebből jön ki a változás", inline=False, value=(

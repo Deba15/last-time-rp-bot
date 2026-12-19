@@ -146,7 +146,7 @@ def build_category_embed(bot: commands.Bot, key: str) -> discord.Embed:
             f"**3. Belpolitika ({pol_cmd}):** politikai erő (PP), rendeletek. Amit a **belügyek-és-infok** szobádba írsz, az magától "
             f"belügyként megy a GM-hez (egy üzenet = egy belügy, 📨 jelzi). Titkos belügyet a privát "
             f"szobádból küldhetsz: jobbklikk → Alkalmazások → **Belugy bekuldese**.\n"
-            f"**4. Hadsereg, kutatás, kereskedelem ({mil_cmd}, {res_cmd}, {trd_cmd}):** egységek gyártása, "
+            f"**4. Hadsereg, kutatás, kereskedelem ({mil_cmd}, {res_cmd}, {trd_cmd}):** hadiipar és hadosztályok felállítása, "
             f"a nyolc kutatási ág, nyersanyagvásárlás és -eladás.\n"
             f"**5. Diplomácia ({diplo_cmd}, {org_cmd}):** kétoldalú szerződések és nemzetközi szervezetek."
         )

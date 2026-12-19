@@ -7,7 +7,7 @@ saját választéklistájából veszik.
 """
 import re
 from types import SimpleNamespace
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import discord
 from discord import app_commands
@@ -247,32 +247,160 @@ async def szerzodesek(i: discord.Interaction):
 
 # --- Hadsereg ---
 
-async def _egyseg_opciok(user_id: int) -> List[discord.SelectOption]:
-    from cogs.military import UNIT_CATALOG, MilitaryVariant
+async def _egyseg_opciok(user_id: int, felallitas: bool = False) -> Tuple[List[discord.SelectOption], Dict[str, int]]:
+    """Választható egységek. Felállításnál a leírás a hadianyag-igényt és a raktárból kiállítható darabszámot mutatja."""
+    from cogs.military import UNIT_CATALOG, MilitaryVariant, EQUIPMENT_TIERS, VARIANT_TUNINGS, get_or_create_profile
+    from simulation import hadiipar as hi
+    maxok: Dict[str, int] = {}
     async with get_session() as s:
         c = await s.scalar(select(Country).where(Country.discord_user_id == user_id))
         if not c:
-            return []
+            return [], maxok
         tech = float(c.technology_level or 0)
         varians = (await s.scalars(select(MilitaryVariant).where(MilitaryVariant.country_id == c.id))).all()
-    out = [discord.SelectOption(label=f"⭐ {v.custom_name}"[:100], value=f"var:{v.variant_code}") for v in varians]
+        profil = await get_or_create_profile(s, c.id)
+        tier = EQUIPMENT_TIERS.get(profil.equipment_tier or "standard", EQUIPMENT_TIERS["standard"])["cost_mult"]
+        raktar = hi.keszlet(await hi.allapot(s, c)) if felallitas else {}
+
+    def leiras(kod: str, sp: dict, szorzo: float, alap: str) -> Tuple[str, Optional[int]]:
+        if not felallitas:
+            return alap, None
+        ig = hi.egyseg_igeny(kod, sp, szorzo)
+        mx = min(int(raktar.get(t, 0) // db) for t, db in ig.items())
+        fo = f"{int(sp.get('manpower', 0)):,}".replace(",", " ")
+        return f"{hi.igeny_szoveg(ig)} · {fo} fő · raktárból: {mx} db", mx
+
+    out: List[discord.SelectOption] = []
+    for v in varians:
+        sp = UNIT_CATALOG.get(v.base_unit_code)
+        if not sp:
+            continue
+        sz = tier * VARIANT_TUNINGS.get(v.tuning or "standard", VARIANT_TUNINGS["standard"])["cost_mult"]
+        desc, mx = leiras(v.base_unit_code, sp, sz, sp.get("name", ""))
+        if mx is not None:
+            maxok[f"var:{v.variant_code}"] = mx
+        out.append(discord.SelectOption(label=f"⭐ {v.custom_name}"[:100], value=f"var:{v.variant_code}",
+                                        description=desc[:100]))
     for code, sp in UNIT_CATALOG.items():
         if float(sp.get("min_tech", 0)) <= tech:
-            out.append(discord.SelectOption(label=sp["name"][:100], value=code,
-                                            description=f"{sp.get('category', '')} · {sp.get('role', '')}"[:100]))
-    return out[:25]
+            desc, mx = leiras(code, sp, tier, f"{sp.get('category', '')} · {sp.get('role', '')}")
+            if mx is not None:
+                maxok[code] = mx
+            out.append(discord.SelectOption(label=sp["name"][:100], value=code, description=desc[:100]))
+    return out[:25], maxok
 
 
-def _egyseg_muvelet(utvonal: str, cim: str):
+def _egyseg_muvelet(utvonal: str, cim: str, felallitas: bool = False):
     async def m(i: discord.Interaction):
+        opciok, maxok = await _egyseg_opciok(i.user.id, felallitas)
+
         async def valasztott(si: discord.Interaction, unit: str):
-            await si.response.send_modal(SzamModal(cim, "Hány darab?", "pl. 3", _egesz_kezelo(utvonal, "count", unit=unit)))
-        await _valassz(i, "Melyik egység? (a technológiádhoz elérhetők)", await _egyseg_opciok(i.user.id), valasztott)
+            minta = f"legfeljebb {maxok[unit]} (ennyire elég a raktár)" if unit in maxok else "pl. 3"
+            await si.response.send_modal(SzamModal(cim, "Hány darab?", minta, _egesz_kezelo(utvonal, "count", unit=unit)))
+        await _valassz(i, "Melyik egység? (a technológiádhoz elérhetők)", opciok, valasztott)
     return m
 
 
-gyartas = _egyseg_muvelet("military produce", "Hazai gyártás")
+gyartas = _egyseg_muvelet("military produce", "Hadosztály felállítása", felallitas=True)
 vasarlas = _egyseg_muvelet("military buy", "Külföldi vásárlás")
+
+
+async def _hadiipar_embed(user_id: int) -> Optional[discord.Embed]:
+    from simulation import hadiipar as hi
+    from utils.formatters import format_currency
+    async with get_session() as s:
+        c = await s.scalar(select(Country).where(Country.discord_user_id == user_id))
+        if not c:
+            return None
+        a = await hi.allapot(s, c)
+        tv = await hi.terv(s, c, a)
+        rk = hi.keszlet(a)
+        ut = hi.utolso(a)
+        sym = c.currency_symbol or "$"
+        nev = c.name
+    e = discord.Embed(title=f"🏭 {nev} hadiipara", color=discord.Color.dark_red(), description=(
+        "A hadosztályokhoz hadianyag kell. Ezt a hadiipar gyártja minden körzáráskor, a gyártósorok "
+        "beállítása szerint. A keretet a hadiipar szektor mérete adja; beruházással (Gazdaság → Beruházás → "
+        "Hadiipar) és ipari kutatásokkal nő."))
+    e.add_field(name="Gyártási keret", inline=False, value=(
+        f"`{format_currency(tv['keret'], sym)}` körönként, ebből most {tv['kihasznalt']:.0f}% van kiosztva.\n"
+        f"Nyersanyag körönként: acél {tv['nyersanyag']['steel']:.0f} (a sorok {tv['hasznalt']['steel']:.0f}-at használnak), "
+        f"alumínium {tv['nyersanyag']['aluminium']:.0f} ({tv['hasznalt']['aluminium']:.0f})."))
+    sorok = []
+    for t in hi.SORREND:
+        n, ikon, ar, ny = hi.TIPUSOK[t]
+        sor = (f"{ikon} **{n}** · {tv['sorok'][t]:.0f}% · raktárban **{int(rk[t])}** · "
+               f"körzáráskor +{tv['darab'][t]:.0f}  _(darabja {format_currency(ar, sym)}, "
+               f"{str(hi.nyersanyag_per_db(t)).replace('.', ',')} {hi.NYERSANYAG_NEV[ny]})_")
+        if t in tv["korlat"]:
+            sor += f"\n  ⚠️ {tv['korlat'][t]}"
+        sorok.append(sor)
+    e.add_field(name="Gyártósorok", value="\n".join(sorok)[:1024], inline=False)
+    e.add_field(name="Körzáráskor fizetendő", inline=False,
+                value=f"`{format_currency(tv['koltseg'], sym)}` a kincstárból. Ha kevesebb pénz van, arányosan kevesebb készül.")
+    if ut.get("kor") is not None:
+        gy = " · ".join(f"{hi.TIPUSOK[t][1]} +{v:.0f}" for t, v in (ut.get("darab") or {}).items() if v >= 0.5) or "semmi"
+        e.add_field(name=f"Legutóbbi körzárás ({ut['kor']}. kör)", inline=False,
+                    value=f"{gy}, `{format_currency(ut.get('koltseg', 0.0), sym)}`")
+    e.set_footer(text="Hadosztályt a Hadsereg lapon, a 🪖 Hadosztály felállítása gombbal állíthatsz fel a raktárból.")
+    return e
+
+
+class _SorUrlap(discord.ui.Modal):
+    def __init__(self, sorok: Dict[str, float]):
+        super().__init__(title="Gyártósorok (% a keretből)", timeout=600)
+        from simulation import hadiipar as hi
+        self.mezok = {}
+        for t in hi.SORREND:
+            m = discord.ui.TextInput(label=hi.TIPUSOK[t][0], default=f"{sorok.get(t, 0):g}", required=False,
+                                     max_length=5, placeholder="0–100")
+            self.add_item(m)
+            self.mezok[t] = m
+
+    async def on_submit(self, inter: discord.Interaction):
+        from simulation import hadiipar as hi
+        uj = {}
+        for t, m in self.mezok.items():
+            v = szam(str(m.value or "").strip() or "0")
+            if v is None or v < 0 or v > 100:
+                return await inter.response.send_message(
+                    f"❌ 0 és 100 közötti számot adj meg ({hi.TIPUSOK[t][0]}).", ephemeral=True)
+            uj[t] = v
+        if sum(uj.values()) > 100.0001:
+            return await inter.response.send_message(
+                f"❌ Összesen legfeljebb 100% osztható ki (most {sum(uj.values()):g}%).", ephemeral=True)
+        async with get_session() as s:
+            c = await s.scalar(select(Country).where(Country.discord_user_id == inter.user.id))
+            if not c:
+                return await inter.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+            a = await hi.allapot(s, c)
+            if uj["hajo"] > 0 and (await hi.nyersanyagok(s, c.id))["coastal"] <= 0:
+                return await inter.response.send_message("❌ Tengerpart nélkül nem építhetsz hajót.", ephemeral=True)
+            hi.set_sorok(a, uj)
+        await inter.response.send_message(embed=await _hadiipar_embed(inter.user.id), view=_HadiiparNezet(),
+                                          ephemeral=True)
+
+
+class _HadiiparNezet(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=600)
+
+    @discord.ui.button(label="Gyártósorok beállítása", style=discord.ButtonStyle.success)
+    async def beallit(self, inter: discord.Interaction, _b: discord.ui.Button):
+        from simulation import hadiipar as hi
+        async with get_session() as s:
+            c = await s.scalar(select(Country).where(Country.discord_user_id == inter.user.id))
+            if not c:
+                return await inter.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+            sv = hi.sorok(await hi.allapot(s, c))
+        await inter.response.send_modal(_SorUrlap(sv))
+
+
+async def hadiipar(i: discord.Interaction):
+    e = await _hadiipar_embed(i.user.id)
+    if e is None:
+        return await i.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+    await i.response.send_message(embed=e, view=_HadiiparNezet(), ephemeral=True)
 
 
 async def sorozas(i: discord.Interaction):
@@ -620,6 +748,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ("🧮 Összehasonlítás", P("orszag compare", "Két ország összevetése")),
         ("🏆 Ranglista", P("ranglista", "Ranglista")),
         ("🌍 A világ", P("world_overview", "A világ")),
+        ("🥇 Katonai erősorrend", P("military leaderboard", "Erősorrend")),
         ("🗓️ Kör és napló", M("Kör és napló", [
             ("Melyik kör van", P("kor info", "Kör")),
             ("Az ország naplója", P("kor history", "Napló")),
@@ -644,7 +773,8 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ])),
     ],
     "military": [
-        ("🏭 Gyártás", gyartas), ("🛒 Vásárlás", vasarlas), ("🪖 Sorozás", sorozas),
+        ("🏭 Hadiipar", hadiipar), ("🪖 Hadosztály felállítása", gyartas), ("🛒 Vásárlás", vasarlas),
+        ("📋 Sorozás", sorozas),
         ("📐 Doktrína", doktrina), ("🏰 Erődítés", erodites),
         ("🎽 Felszereltség", P("military outfit", "Felszereltség", kerdez=("equipment_tier", "support_focus"))),
         ("⭐ Saját sablonok", M("Saját divíziósablonok", [
@@ -680,7 +810,6 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ("🔓 Újrafegyverkezés", P("military rearm", "Újrafegyverkezés", megerosit=True)),
         ("📋 Hadsereg állapota", P("military status", "Hadsereg")),
         ("📖 Eszközkatalógus", katalogus),
-        ("🥇 Erősorrend", P("military leaderboard", "Erősorrend")),
     ],
     "research": [
         ("🔬 Új kutatás", kutatas_inditas), ("🎯 Kutatási fókusz", kutatas_fokusz),

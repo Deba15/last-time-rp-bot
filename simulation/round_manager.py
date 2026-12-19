@@ -319,6 +319,8 @@ class RoundManager:
             game_years=game_years,
             mil_budget_map=mil_budget_map,
         )
+        # hadiipar: a gyártósorok legyártják a hadianyagot (a katonai kör után, a háború előtt)
+        await _run_optional_round_hook("simulation.hadiipar", "process_hadiipar_round", session, current_round)
         await _run_optional_round_hook("cogs.war", "process_war_round", session, current_round)
         await _run_optional_round_hook("cogs.diplomacy", "process_diplomacy_round", session, current_round)
         await _run_optional_round_hook("cogs.organizations", "process_organizations_round", session, current_round)

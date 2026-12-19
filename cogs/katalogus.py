@@ -139,27 +139,47 @@ def build_catalog_embeds() -> List[discord.Embed]:
         "és csak az 5. szintig mehet (lelőhellyel a 10.-ig)."))
     E.append(e)
 
+    # Hadiipar és hadianyag
+    from simulation import hadiipar as hi
+    e = discord.Embed(title="🏭 Hadiipar és hadianyag (Hadsereg → Hadiipar)", color=0x5a1f1b)
+    e.add_field(name="Hogyan lesz hadosztály", inline=False, value=(
+        "Egy hadosztályhoz három dolog kell: hadianyag a raktárból, emberállomány és kiképzési költség. "
+        "A hadianyagot a hadiipar gyártja minden körzáráskor. Kész egységet külföldről is vehetsz "
+        f"{str(EMERGENCY_BUY_COST_MULT).replace('.', ',')}-szeres áron, ahhoz nem kell hadianyag."))
+    e.add_field(name="Gyártási keret", inline=False, value=(
+        f"Körönként a hadiipar szektor termelésének {_pct(hi.KERET_SZORZO * 100, 0)}-a, a szektor hatékonyságával "
+        "szorozva. Hadiipari beruházással és ipari kutatásokkal (szerszámgépek, futószalag) nő. "
+        "A keretet százalékosan osztod el öt gyártósor között; amit nem osztasz ki, az kárba vész."))
+    e.add_field(name="A hadianyag fajtái", inline=False, value="\n".join(
+        f"{hi.TIPUSOK[t][1]} {hi.TIPUSOK[t][0]}: darabja {_penz(hi.TIPUSOK[t][2])}, "
+        f"{str(hi.nyersanyag_per_db(t)).replace('.', ',')} {hi.NYERSANYAG_NEV[hi.TIPUSOK[t][3]]}"
+        + (" (csak tengerparttal)" if t == "hajo" else "") for t in hi.SORREND))
+    e.add_field(name="Nyersanyag és pénz", inline=False, value=(
+        "A körönkénti acél és alumínium plafon: nem fogy el véglegesen, de egy körben a sorok nem használhatnak "
+        "többet, mint amennyid van. Ha többet kérnének, arányosan kevesebbet gyártanak. A gyártás ára körzáráskor "
+        "a kincstárból megy; ha nincs rá elég pénz, kevesebb készül. Leszereléskor a hadianyag fele visszajön."))
+    E.append(e)
+
     # 5–9. Egységek haderőnemenként
     kategoriak = {}
     for code, sp in UNIT_CATALOG.items():
         kategoriak.setdefault(sp.get("category", "Egyéb"), []).append((code, sp))
     for kat, egysegek in kategoriak.items():
-        e = discord.Embed(title=f"⚔️ {kat} (Hadsereg → Gyártás)", color=0x5a1f1b)
+        e = discord.Embed(title=f"⚔️ {kat} (Hadsereg → Hadosztály felállítása)", color=0x5a1f1b)
         for code, sp in egysegek[:24]:
-            res = ", ".join(f"{RESOURCE_META.get(k, {}).get('short', k).lower()} {v:g}" for k, v in sp.get("resources", {}).items()) or "nem kell"
             jel = (" Békeszerződés tilthatja." if sp.get("banned_by_treaty") else "") + \
                   (" Kikötő kell hozzá." if sp.get("coastal_required") else "")
             fo = f"{sp['manpower']:,}".replace(",", "\u202f")
             tech = f"{sp['min_tech']:g}".replace(".", ",")
             e.add_field(name=f"{sp['name']}", inline=False, value=(
                 f"{sp.get('role', '')}.{jel}\n"
-                f"Ára {_penz(sp['prod_cost'])}, fenntartása {_penz(sp['upkeep'])} körönként. "
-                f"{fo} fő, {sp['train_rounds']} kör kiképzés.\n"
-                f"Erő {sp['power']:g}, technológia {tech}, nyersanyag: {res}."))
+                f"Kell hozzá: {hi.igeny_szoveg(hi.egyseg_igeny(code, sp))}, {fo} fő és "
+                f"{_penz(hi.kikepzesi_koltseg(sp))} kiképzés ({sp['train_rounds']} kör).\n"
+                f"Fenntartása {_penz(sp['upkeep'])} körönként. Erő {sp['power']:g}, technológia {tech}."))
         e.set_footer(text=(
             "Amíg tart a kiképzés, az egység 45%-os erővel harcol. Külföldről (Hadsereg → Vásárlás) "
             f"{str(EMERGENCY_BUY_COST_MULT).replace('.', ',')}-szeres áron veheted, de az rögtön bevethető. "
-            "A pontos árat a felszereltség, az infrastruktúra és a kutatások módosítják."))
+            "Elit felszereltséggel és saját sablonnal több hadianyag kell; a kiképzést az infrastruktúra olcsóbbítja."))
         E.append(e)
 
     # 10. Hadsereg-beállítások

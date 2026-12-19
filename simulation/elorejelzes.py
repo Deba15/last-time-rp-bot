@@ -110,6 +110,17 @@ async def _szamol(s, country_id: int) -> Optional[Dict[str, Any]]:
     elfolyas = max(0.0, t - new_gdp * 0.25) * 0.20 * years if new_gdp > 0 else 0.0
     tetelek["elfolyas"] = -elfolyas
 
+    # Hadianyag-gyártás (a gyártósorok körzáráskor fizetnek, a megmaradt pénz erejéig)
+    try:
+        from database.models import HadiiparAllapot
+        from simulation import hadiipar as hi
+        a = await s.get(HadiiparAllapot, country.id)
+        if a is not None and sum(hi.sorok(a).values()) > 0:
+            gy = await hi.terv(s, country, a, penz=max(0.0, treasury0 + sum(tetelek.values())))
+            tetelek["hadianyag"] = -gy["koltseg"]
+    except Exception:
+        pass
+
     netto = sum(tetelek.values())
     return {
         "kor": gs.current_round if gs else 0,

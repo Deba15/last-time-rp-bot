@@ -496,3 +496,15 @@ class UsaTenyezo(Base):
     ertek = Column(Float, default=0.0, nullable=False)            # százalékpont
     ev = Column(Integer, nullable=True)            # melyik elnökválasztásig él; üres: állandó
     affair_id = Column(Integer, nullable=True)     # ha belügyhöz tartozik, az automatikus értékelés kihagyja
+
+
+class HadiiparAllapot(Base):
+    """Az ország hadiipara: gyártósorok elosztása (%), hadianyag-készlet és az utolsó körzárás gyártása.
+    A JSON-mezők szótárak: tipus -> érték (lásd simulation/hadiipar.py)."""
+    __tablename__ = "hadiipar_allapot"
+
+    country_id = Column(Integer, ForeignKey("countries.id"), primary_key=True)
+    sorok = Column(Text, default="{}")      # tipus -> százalék (0-100)
+    keszlet = Column(Text, default="{}")    # tipus -> darab (float)
+    utolso = Column(Text, default="{}")     # utolsó körzárás jelentése
+    utolso_kor = Column(Integer, nullable=True)

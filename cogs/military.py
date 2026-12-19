@@ -2313,7 +2313,7 @@ class MilitaryCog(
 
     @app_commands.command(
         name="produce",
-        description="Hazai hadiipari gyártás és kiképzés (olcsóbb, de kiképzési időt igényel)",
+        description="Hadosztály felállítása: hadianyag a raktárból + emberállomány + kiképzési költség",
     )
     @app_commands.autocomplete(unit=unit_autocomplete)
     async def produce(self, interaction: discord.Interaction, unit: str, count: int):
@@ -2352,20 +2352,6 @@ class MilitaryCog(
                     "❌ Nincs tengerparti kikötőd hadihajók építéséhez!", ephemeral=True
                 )
 
-            missing_res = []
-            for r_name, req_per_unit in spec["resources"].items():
-                needed = req_per_unit * count
-                avail = res.get(r_name, 0.0)
-                if avail < needed:
-                    missing_res.append(f"{NYERSANYAG.get(r_name, r_name)}: kell `{needed:g}`, van `{avail:.1f}`")
-
-            if missing_res:
-                return await interaction.followup.send(
-                    "❌ Nincs elég nyersanyag-kapacitás (hazai + kereskedelmi + szintetikus) ekkora sorozathoz:\n• "
-                    + "\n• ".join(missing_res),
-                    ephemeral=True,
-                )
-
             _, _, free_mp = await calculate_manpower_stats(session, country, profile)
             needed_mp = count * spec["manpower"]
             if free_mp < needed_mp:
@@ -2374,41 +2360,47 @@ class MilitaryCog(
                     ephemeral=True,
                 )
 
-            prod_res_mult = 1.0
-            try:
-                from cogs.research import get_research_bonuses
-                res_bonuses = await get_research_bonuses(session, country.id)
-                prod_res_mult = float(res_bonuses.get("prod_cost_mult", 1.0))
-            except Exception:
-                pass
+            from simulation import hadiipar as hi
 
             tier_cfg = EQUIPMENT_TIERS.get(profile.equipment_tier or "standard", EQUIPMENT_TIERS["standard"])
+            szorzo = tier_cfg["cost_mult"] * tuning_cfg["cost_mult"]
+            alap_kod = rec.base_unit_code if is_var else rec.unit_code
+            igeny = hi.egyseg_igeny(alap_kod, spec, szorzo)
+            allapot = await hi.allapot(session, country)
+            hianyzik = hi.hiany(allapot, igeny, count)
+            if hianyzik:
+                sorok_txt = "\n".join(
+                    f"• {hi.nev(t)}: kell `{kell:g}`, a raktárban `{int(van)}`" for t, (kell, van) in hianyzik.items()
+                )
+                return await interaction.followup.send(
+                    f"❌ Nincs elég hadianyag ehhez: **{count}× {display_name}**.\n{sorok_txt}\n"
+                    "A hadianyagot a hadiipar gyártja körzáráskor. A gyártósorokat az `/attekintes` "
+                    "Hadsereg lapján, a 🏭 Hadiipar gombbal állíthatod be. Kész egységet külföldről is vehetsz (Vásárlás).",
+                    ephemeral=True,
+                )
+
             infra_disc = min(0.15, (country.infrastructure_level or 1.0) * 0.015)
-            total_cost = round(
-                count
-                * spec["prod_cost"]
-                * tier_cfg["cost_mult"]
-                * tuning_cfg["cost_mult"]
-                * (1.0 - infra_disc)
-                * prod_res_mult,
-                2,
-            )
+            total_cost = round(count * hi.kikepzesi_koltseg(spec, szorzo) * (1.0 - infra_disc), 2)
             sym = country.currency_symbol or "$"
 
             if (country.treasury or 0.0) < total_cost:
                 return await interaction.followup.send(
-                    f"❌ Nincs elég fedezet! Gyártási költség: `{format_currency(total_cost, sym)}`, egyenleg: `{format_currency(country.treasury, sym)}`.",
+                    f"❌ Nincs elég pénz a kiképzésre! Kell: `{format_currency(total_cost, sym)}`, egyenleg: `{format_currency(country.treasury, sym)}`.",
                     ephemeral=True,
                 )
 
             country.treasury -= total_cost
+            hi.levon(allapot, igeny, count)
             rec.training_count = (rec.training_count or 0) + count
             rec.training_rounds_left = max(rec.training_rounds_left or 0, spec["train_rounds"])
             await session.commit()
 
             await interaction.followup.send(
-                f"🏭 **{country.name}** elindította **{count}x {display_name}** hazai gyártását és kiképzését (`{format_currency(total_cost, sym)}`).\n"
-                f"🔰 Kiképzési idő: **{rec.training_rounds_left} kör** (addig újonc alakulatként 45%-os harcértékkel bírnak)."
+                f"🪖 **{country.name}** felállít **{count}× {display_name}** alakulatot.\n"
+                f"• Hadianyag a raktárból: {hi.igeny_szoveg({k: v * count for k, v in igeny.items()})}\n"
+                f"• Emberállomány: `{count * spec['manpower']:,}` fő\n"
+                f"• Kiképzés: `{format_currency(total_cost, sym)}`, **{rec.training_rounds_left} kör** "
+                f"(addig 45%-os erővel harcolnak)."
             )
 
     # -----------------------------------------------------------------
@@ -2485,7 +2477,7 @@ class MilitaryCog(
     @app_commands.choices(
         action=[
             app_commands.Choice(name="Eladás (25% visszatérítés)", value="sell"),
-            app_commands.Choice(name="Leszerelés (0 visszatérítés)", value="disband"),
+            app_commands.Choice(name="Leszerelés (a hadianyag fele vissza a raktárba)", value="disband"),
         ],
     )
     async def scrap(
@@ -2538,11 +2530,24 @@ class MilitaryCog(
                 )
                 country.treasury = (country.treasury or 0.0) + refund
 
+            vissza_txt = ""
+            if action.value == "disband":
+                from simulation import hadiipar as hi
+                profile = await get_or_create_profile(session, country.id)
+                tier_cfg = EQUIPMENT_TIERS.get(profile.equipment_tier or "standard", EQUIPMENT_TIERS["standard"])
+                alap_kod = rec.base_unit_code if is_var else rec.unit_code
+                igeny = hi.egyseg_igeny(alap_kod, spec, tier_cfg["cost_mult"] * tuning_cfg["cost_mult"])
+                allapot = await hi.allapot(session, country)
+                hi.hozzaad(allapot, igeny, count * hi.LESZERELES_VISSZA)
+                vissza_txt = " A hadianyag fele visszakerült a raktárba: " + hi.igeny_szoveg(
+                    {k: int(v * count * hi.LESZERELES_VISSZA) for k, v in igeny.items()}) + "."
+
             await session.commit()
             sym = country.currency_symbol or "$"
             msg = f"♻️ **{country.name}** leszerelt **{count}x {display_name}** egységet."
             if refund > 0:
                 msg += f" Visszatérítés: `{format_currency(refund, sym)}`."
+            msg += vissza_txt
             await interaction.response.send_message(msg)
 
     @app_commands.command(
