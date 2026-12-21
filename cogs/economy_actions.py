@@ -379,28 +379,41 @@ class EconomyActionsCog(
 
             await session.commit()
 
+            from simulation.economy import kotelezo_minimumok
             gdp = country.gdp or 0.0
-            total_pct = (
-                0.06
-                + policy.military_ratio
-                + policy.welfare_ratio
-                + policy.education_ratio
-                + policy.healthcare_ratio
-                + policy.infrastructure_ratio
-                + policy.research_ratio
-            )
+            sym = country.currency_symbol
+            m = kotelezo_minimumok(country)
+            # (név, beállított arány, kötelező minimum): ténylegesen a kettő közül a nagyobb megy ki
+            tetelek = [
+                ("🪖 Hadügy", policy.military_ratio, 0.0),
+                ("🏛️ Jólét", policy.welfare_ratio, m["welfare"]),
+                ("🎓 Oktatás", policy.education_ratio, m["edu"]),
+                ("🩺 Egészségügy", policy.healthcare_ratio, m["healthcare"]),
+                ("🛤️ Infrastruktúra", policy.infrastructure_ratio, m["infra"]),
+                ("🔬 Kutatás-fejlesztés", policy.research_ratio, m["tech"]),
+            ]
+            total_pct = m["admin"] + sum(max(r, minimum) for _, r, minimum in tetelek)
 
             embed = discord.Embed(
                 title=f"📑 Állami költségvetési terv — {country.name} ({country.tag})",
-                description=f"Összesített tervezett kiadás: **GDP `{total_pct * 100:.1f}%`-a** (~{format_currency(gdp * total_pct, country.currency_symbol)} / kör)",
+                description=(
+                    f"Összesített tervezett kiadás: **GDP `{total_pct * 100:.1f}%`-a** "
+                    f"(~{format_currency(gdp * total_pct, sym)} / kör)\n"
+                    f"Ebből a kötelező közigazgatás: `{m['admin'] * 100:.1f}%` "
+                    f"({format_currency(gdp * m['admin'], sym)}), ez minden országnak jár, nem állítható."
+                ),
                 color=discord.Color.blue(),
             )
-            embed.add_field(name="🪖 Hadügy", value=f"`{policy.military_ratio * 100:.1f}%` ({format_currency(gdp * policy.military_ratio, country.currency_symbol)})", inline=True)
-            embed.add_field(name="🏛️ Jólét & közigazgatás", value=f"`{(0.06 + policy.welfare_ratio) * 100:.1f}%` ({format_currency(gdp * (0.06 + policy.welfare_ratio), country.currency_symbol)})", inline=True)
-            embed.add_field(name="🎓 Oktatás", value=f"`{policy.education_ratio * 100:.1f}%` ({format_currency(gdp * policy.education_ratio, country.currency_symbol)})", inline=True)
-            embed.add_field(name="🩺 Egészségügy", value=f"`{policy.healthcare_ratio * 100:.1f}%` ({format_currency(gdp * policy.healthcare_ratio, country.currency_symbol)})", inline=True)
-            embed.add_field(name="🛤️ Infrastruktúra", value=f"`{policy.infrastructure_ratio * 100:.1f}%` ({format_currency(gdp * policy.infrastructure_ratio, country.currency_symbol)})", inline=True)
-            embed.add_field(name="🔬 Kutatás-fejlesztés", value=f"`{policy.research_ratio * 100:.1f}%` ({format_currency(gdp * policy.research_ratio, country.currency_symbol)})", inline=True)
+            alatta = []
+            for nev, r, minimum in tetelek:
+                ertek = f"`{r * 100:.1f}%` ({format_currency(gdp * r, sym)})"
+                if r < minimum:
+                    ertek += f"\n↳ a kötelező minimum `{minimum * 100:.1f}%`, ennyi megy ki"
+                    alatta.append(nev.split(" ", 1)[1])
+                embed.add_field(name=nev, value=ertek, inline=True)
+            if alatta:
+                embed.set_footer(text="A minimum alatti tételeknél (" + ", ".join(alatta) + ") az állam akkor is a "
+                                      "minimumot fizeti, ha kevesebbet állítasz be.")
 
             await interaction.response.send_message(embed=embed)
 

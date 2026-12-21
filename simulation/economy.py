@@ -265,6 +265,26 @@ async def calculate_sector_output(
     }
 
 
+def kotelezo_minimumok(country: Country) -> Dict[str, float]:
+    """A költségvetés kötelező minimumai a GDP arányában. Ennyit akkor is kifizet az állam,
+    ha a játékos kevesebbet állít be. admin: közigazgatás (mindig); welfare/healthcare: a
+    szociális padló 60/40%-a; a többi tételé a saját padlója."""
+    gdp_b = max(1.0, float(getattr(country, "gdp", 0.0) or 0.0) / 1_000_000_000.0)
+    infra = float(getattr(country, "infrastructure_level", 3.0) or 3.0)
+    tech = float(getattr(country, "technology_level", 3.0) or 3.0)
+    literacy = float(getattr(country, "literacy_rate", 0.5) or 0.5)
+    szoc = 0.025 + 0.018 * literacy + 0.003 * max(0.0, tech - 1.0)
+    return {
+        "admin": 0.045 + min(0.030, max(0.0, math.log10(gdp_b)) * 0.012),
+        "infra": 0.006 * max(0.0, infra - 1.0),
+        "edu": 0.010 + 0.020 * literacy,
+        "szoc": szoc,
+        "tech": 0.005 * max(0.0, tech - 1.0) + 0.0008 * (max(0.0, tech - 4.0) ** 2),
+        "welfare": szoc * 0.60,
+        "healthcare": szoc * 0.40,
+    }
+
+
 async def calculate_budget(
     country: Country,
     sector_results: Dict[str, Dict[str, Any]],
@@ -311,16 +331,8 @@ async def calculate_budget(
         mil_r, wel_r, edu_r, hlt_r, inf_r, res_r = 0.02, 0.04, 0.02, 0.02, 0.02, 0.02
 
     # 5 egymást nem fedő évesített fenntartási küszöb (kötelező rezsi-padló)
-    gdp_b = max(1.0, gdp / 1_000_000_000.0)
-    infra = float(getattr(country, "infrastructure_level", 3.0) or 3.0)
-    tech = float(getattr(country, "technology_level", 3.0) or 3.0)
-    literacy = float(getattr(country, "literacy_rate", 0.5) or 0.5)
-
-    r_admin = 0.045 + min(0.030, max(0.0, math.log10(gdp_b)) * 0.012)
-    r_infra = 0.006 * max(0.0, infra - 1.0)
-    r_edu = 0.010 + 0.020 * literacy
-    r_szoc = 0.025 + 0.018 * literacy + 0.003 * max(0.0, tech - 1.0)
-    r_tech = 0.005 * max(0.0, tech - 1.0) + 0.0008 * (max(0.0, tech - 4.0) ** 2)
+    m = kotelezo_minimumok(country)
+    r_admin, r_infra, r_edu, r_szoc, r_tech = m["admin"], m["infra"], m["edu"], m["szoc"], m["tech"]
 
     underfunded_floors = []
     if wel_r < r_szoc * 0.60:
