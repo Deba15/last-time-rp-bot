@@ -338,6 +338,14 @@ class RoundManager:
         game_state.last_round_close = datetime.utcnow()
         await session.flush()
 
+        # gépi országok: az új kör elején döntenek (költségvetés, kutatás, hadsereg, beruházás)
+        try:
+            from simulation.ai_orszagok import process_ai_round
+            report["ai"] = await process_ai_round(session, game_state.current_round)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("A gépi országok köre hibára futott")
+
         return report
 
     async def update_stability(self, country: Country, budget_result: Dict[str, Any], demo_result: Dict[str, Any], session: AsyncSession) -> None:

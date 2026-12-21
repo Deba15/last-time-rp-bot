@@ -803,7 +803,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
         ).all()
 
         recent_logs = (
-            await session.scalars(select(RoundLog).order_by(desc(RoundLog.id)).limit(15))
+            await session.scalars(select(RoundLog).where(RoundLog.event_type != "AI_TURN").order_by(desc(RoundLog.id)).limit(15))
         ).all()
         from utils.arculat import arculat_mind, vezeto_szoveg
         arc_mind = await arculat_mind(session, all_countries)
@@ -2620,7 +2620,7 @@ async def handle_affairs_and_logs(request: web.Request) -> web.Response:
     async with get_session() as session:
         countries = {c.id: c for c in (await session.scalars(select(Country))).all()}
         affairs = (await session.scalars(select(InternalAffair).order_by(desc(InternalAffair.id)).limit(25))).all()
-        logs = (await session.scalars(select(RoundLog).order_by(desc(RoundLog.id)).limit(30))).all()
+        logs = (await session.scalars(select(RoundLog).where(RoundLog.event_type != "AI_TURN").order_by(desc(RoundLog.id)).limit(30))).all()
 
         affair_rows = []
         for a in affairs:

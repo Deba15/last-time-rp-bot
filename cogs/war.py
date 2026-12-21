@@ -4,6 +4,8 @@ import os
 import random
 import asyncio
 from typing import Dict, Any, Optional, List
+import logging
+logger = logging.getLogger(__name__)
 
 import discord
 from discord import app_commands
@@ -1345,6 +1347,54 @@ class CallAllyView(discord.ui.View):
         )
 
 
+async def szovetsegesek(session: AsyncSession, country_id: int, rnd: int) -> List[Country]:
+    """Az ország érvényes katonai szövetségesei (alliance szerződés)."""
+    sorok = (await session.scalars(select(Treaty).where(
+        Treaty.treaty_type == "alliance", Treaty.is_active == True,
+        (Treaty.country_a_id == country_id) | (Treaty.country_b_id == country_id)))).all()
+    out = []
+    for t in sorok:
+        if t.expires_round is not None and t.expires_round <= rnd:
+            continue
+        masik = t.country_b_id if t.country_a_id == country_id else t.country_a_id
+        c = await session.get(Country, masik)
+        if c is not None and (c.status or "active") == "active" and all(x.id != c.id for x in out):
+            out.append(c)
+    return out
+
+
+async def szovetsegesek_hadba(session: AsyncSession, war: "War", attacker: Country, defender: Country,
+                              rnd: int) -> tuple:
+    """Hadüzenetkor: a megtámadott gépi szövetségesei automatikusan belépnek a védő oldalon,
+    a játékos szövetségesei és a támadó szövetségesei behívót kapnak (Belépés / Semlegesség).
+    Vissza: (automatikusan belépett nevek, [(oldal, ország_id, név, tag, discord_user_id), ...])."""
+    await session.flush()
+    bent = {r[0] for r in (await session.execute(
+        select(WarParticipant.country_id).where(WarParticipant.war_id == war.id))).all()}
+    tamado_szov = {c.id for c in await szovetsegesek(session, attacker.id, rnd)}
+    belepett: List[str] = []
+    kerdes: List[tuple] = []
+    for ally in await szovetsegesek(session, defender.id, rnd):
+        if ally.id in bent:
+            continue
+        if not ally.discord_user_id and ally.id not in tamado_szov and not ally.overlord_id:
+            session.add(WarParticipant(war_id=war.id, country_id=ally.id, side="defender", is_leader=False))
+            prof = await get_or_create_profile(session, ally.id)
+            if not prof.treaty_restricted and (prof.conscription_rate or 0.015) < 0.025:
+                prof.conscription_rate = 0.025
+            bent.add(ally.id)
+            belepett.append(ally.name)
+        else:
+            kerdes.append(("defender", ally.id, ally.name, ally.tag, ally.discord_user_id))
+            bent.add(ally.id)
+    for ally in await szovetsegesek(session, attacker.id, rnd):
+        if ally.id in bent:
+            continue
+        kerdes.append(("attacker", ally.id, ally.name, ally.tag, ally.discord_user_id))
+        bent.add(ally.id)
+    return belepett, kerdes
+
+
 async def add_subjects_to_war(session: AsyncSession, war: "War", attacker: Country, defender: Country) -> str:
     """A hadviselők alattvalói automatikusan belépnek uruk oldalán. Függetlenségi háborúban
     (alattvaló az ura ellen) az úr többi alattvalója az úrral tart."""
@@ -1769,6 +1819,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 WarParticipant(war_id=war.id, country_id=defender.id, side="defender", is_leader=True),
             ])
             joined_subjects = await add_subjects_to_war(session, war, attacker, defender)
+            belepett_szov, behivandok = await szovetsegesek_hadba(session, war, attacker, defender, rnd)
 
             def_prof = await get_or_create_profile(session, defender.id)
             if not att_prof.treaty_restricted and (att_prof.conscription_rate or 0.015) < 0.025:
@@ -1794,12 +1845,29 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     f"• **Hadműveletek:** támadni a `/war attack` paranccsal lehet. Stratégiai régióknál és döntő áttörésnél "
                     f"**kulcscsata** nyílik, ott a felek RP-terve és a GM dönt."
                     + (f"\n• **Az alattvalók is hadba léptek.** {joined_subjects}" if joined_subjects else "")
+                    + (f"\n• **Szövetségük alapján {defender.name} oldalán hadba lépett:** {', '.join(belepett_szov)}"
+                       if belepett_szov else "")
                 ),
                 color=discord.Color.dark_red(),
             )
             from utils.arculat import arculat, diszit
             fajlok = diszit(embed, await arculat(session, attacker))
             await interaction.response.send_message(embed=embed, files=fajlok)
+            war_id, war_title = war.id, war.name
+            att_nev, def_nev = attacker.name, defender.name
+
+        for oldal, ally_id, nev, tag, uid in behivandok:
+            kinek = f"<@{uid}>" if uid else f"**{nev}** (gépi ország, a GM dönt helyette)"
+            if oldal == "defender":
+                szoveg = (f"📯 {kinek}! Szövetségesedet, **{def_nev}** országot megtámadta **{att_nev}**. "
+                          f"A szövetségi szerződés alapján hadba hívnak a **{war_title}** háborúba, a védekező oldalon.")
+            else:
+                szoveg = (f"📯 {kinek}! Szövetségesed, **{att_nev}** hadat üzent **{def_nev}** országának. "
+                          f"Csatlakozol a támadó oldalon a **{war_title}** háborúhoz?")
+            try:
+                await interaction.followup.send(szoveg, view=CallAllyView(war_id, oldal, ally_id, uid))
+            except discord.HTTPException:
+                logger.warning("A behívó nem ment ki: %s (%s)", nev, tag)
 
     # -----------------------------------------------------------------
     # 2. /war status — Aktív háborúk, Kulcscsaták és frontvonalak állása
