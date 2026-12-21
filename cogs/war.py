@@ -1347,6 +1347,14 @@ class CallAllyView(discord.ui.View):
         )
 
 
+async def letezo_orszag_idk(session: AsyncSession) -> set:
+    """Azoknak az országoknak az id-je, amelyek aktívak és van legalább egy államuk.
+    A terület nélküli (csak papíron létező) országok nem lépnek háborúba és nem hívhatók be."""
+    sorok = await session.execute(
+        select(Country.id).join(State, State.country_id == Country.id).where(Country.status == "active").distinct())
+    return {r[0] for r in sorok.all()}
+
+
 async def klikktarsak(session: AsyncSession, country: Country, ellenfel: Optional[Country] = None) -> List[Country]:
     """A kínai hadúri klikk többi tagja. Klikken belüli háborúban (az ellenfél ugyanabban
     a tömbben van) senkit nem ad vissza: ott mindenki maga dönt. Semleges hadúrnak nincs klikktársa."""
@@ -1360,8 +1368,9 @@ async def klikktarsak(session: AsyncSession, country: Country, ellenfel: Optiona
         if e and e[0] == tomb:
             return []
     out = []
+    letezo = await letezo_orszag_idk(session)
     for c in (await session.scalars(select(Country).where(Country.id != country.id))).all():
-        if (c.status or "active") != "active":
+        if c.id not in letezo:
             continue
         ci = klikk_info(c)
         if ci and ci[0] == tomb:
@@ -1376,12 +1385,13 @@ async def szovetsegesek(session: AsyncSession, country_id: int, rnd: int,
         Treaty.treaty_type == "alliance", Treaty.is_active == True,
         (Treaty.country_a_id == country_id) | (Treaty.country_b_id == country_id)))).all()
     out = []
+    letezo = await letezo_orszag_idk(session)
     for t in sorok:
         if t.expires_round is not None and t.expires_round <= rnd:
             continue
         masik = t.country_b_id if t.country_a_id == country_id else t.country_a_id
         c = await session.get(Country, masik)
-        if c is not None and (c.status or "active") == "active" and all(x.id != c.id for x in out):
+        if c is not None and c.id in letezo and all(x.id != c.id for x in out):
             out.append(c)
     sajat = await session.get(Country, country_id)
     if sajat is not None:

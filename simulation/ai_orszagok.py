@@ -379,10 +379,12 @@ async def process_ai_round(session: AsyncSession, kor: int, **_: Any) -> Dict[st
         return {}
     orszagok = (await session.scalars(select(Country).options(selectinload(Country.sectors)))).all()
     haborus = await _haboruban(session)
+    from database.models import State
+    letezo = {r[0] for r in (await session.execute(select(State.country_id).distinct())).all()}
     eredmeny: Dict[str, List[str]] = {}
     for c in orszagok:
-        if not _jatekos_nelkul(c):
-            continue
+        if not _jatekos_nelkul(c) or c.id not in letezo:
+            continue    # játékos ország, vagy terület nélküli, csak papíron létező ország
         try:
             jegyzet = await egy_orszag(session, c, kor, haborus)
         except Exception:
