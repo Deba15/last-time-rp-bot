@@ -1347,8 +1347,31 @@ class CallAllyView(discord.ui.View):
         )
 
 
-async def szovetsegesek(session: AsyncSession, country_id: int, rnd: int) -> List[Country]:
-    """Az ország érvényes katonai szövetségesei (alliance szerződés)."""
+async def klikktarsak(session: AsyncSession, country: Country, ellenfel: Optional[Country] = None) -> List[Country]:
+    """A kínai hadúri klikk többi tagja. Klikken belüli háborúban (az ellenfél ugyanabban
+    a tömbben van) senkit nem ad vissza: ott mindenki maga dönt. Semleges hadúrnak nincs klikktársa."""
+    from simulation.kina_klikkek import klikk_info
+    info = klikk_info(country)
+    if not info or not info[0]:
+        return []
+    tomb = info[0]
+    if ellenfel is not None:
+        e = klikk_info(ellenfel)
+        if e and e[0] == tomb:
+            return []
+    out = []
+    for c in (await session.scalars(select(Country).where(Country.id != country.id))).all():
+        if (c.status or "active") != "active":
+            continue
+        ci = klikk_info(c)
+        if ci and ci[0] == tomb:
+            out.append(c)
+    return out
+
+
+async def szovetsegesek(session: AsyncSession, country_id: int, rnd: int,
+                        ellenfel: Optional[Country] = None) -> List[Country]:
+    """Az ország érvényes katonai szövetségesei: alliance szerződés és a kínai klikk többi tagja."""
     sorok = (await session.scalars(select(Treaty).where(
         Treaty.treaty_type == "alliance", Treaty.is_active == True,
         (Treaty.country_a_id == country_id) | (Treaty.country_b_id == country_id)))).all()
@@ -1360,6 +1383,11 @@ async def szovetsegesek(session: AsyncSession, country_id: int, rnd: int) -> Lis
         c = await session.get(Country, masik)
         if c is not None and (c.status or "active") == "active" and all(x.id != c.id for x in out):
             out.append(c)
+    sajat = await session.get(Country, country_id)
+    if sajat is not None:
+        for c in await klikktarsak(session, sajat, ellenfel):
+            if all(x.id != c.id for x in out):
+                out.append(c)
     return out
 
 
@@ -1371,10 +1399,10 @@ async def szovetsegesek_hadba(session: AsyncSession, war: "War", attacker: Count
     await session.flush()
     bent = {r[0] for r in (await session.execute(
         select(WarParticipant.country_id).where(WarParticipant.war_id == war.id))).all()}
-    tamado_szov = {c.id for c in await szovetsegesek(session, attacker.id, rnd)}
+    tamado_szov = {c.id for c in await szovetsegesek(session, attacker.id, rnd, defender)}
     belepett: List[str] = []
     kerdes: List[tuple] = []
-    for ally in await szovetsegesek(session, defender.id, rnd):
+    for ally in await szovetsegesek(session, defender.id, rnd, attacker):
         if ally.id in bent:
             continue
         if not ally.discord_user_id and ally.id not in tamado_szov and not ally.overlord_id:
@@ -1387,7 +1415,7 @@ async def szovetsegesek_hadba(session: AsyncSession, war: "War", attacker: Count
         else:
             kerdes.append(("defender", ally.id, ally.name, ally.tag, ally.discord_user_id))
             bent.add(ally.id)
-    for ally in await szovetsegesek(session, attacker.id, rnd):
+    for ally in await szovetsegesek(session, attacker.id, rnd, defender):
         if ally.id in bent:
             continue
         kerdes.append(("attacker", ally.id, ally.name, ally.tag, ally.discord_user_id))
@@ -1860,7 +1888,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             kinek = f"<@{uid}>" if uid else f"**{nev}** (gépi ország, a GM dönt helyette)"
             if oldal == "defender":
                 szoveg = (f"📯 {kinek}! Szövetségesedet, **{def_nev}** országot megtámadta **{att_nev}**. "
-                          f"A szövetségi szerződés alapján hadba hívnak a **{war_title}** háborúba, a védekező oldalon.")
+                          f"A szövetségetek alapján hadba hívnak a **{war_title}** háborúba, a védekező oldalon.")
             else:
                 szoveg = (f"📯 {kinek}! Szövetségesed, **{att_nev}** hadat üzent **{def_nev}** országának. "
                           f"Csatlakozol a támadó oldalon a **{war_title}** háborúhoz?")
