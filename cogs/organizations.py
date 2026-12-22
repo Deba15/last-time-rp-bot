@@ -683,8 +683,8 @@ class OrganizationsCog(
                 return await interaction.response.send_message("Csak a szervezet elnöke hívhat meg új tagokat.", ephemeral=True)
 
             target = await session.scalar(select(Country).where(Country.tag == country_tag.upper()))
-            if not target or not target.discord_user_id:
-                return await interaction.response.send_message("A célország nem található vagy nincs játékos vezetője.", ephemeral=True)
+            if not target:
+                return await interaction.response.send_message("A célország nem található.", ephemeral=True)
 
             already = await session.scalar(
                 select(OrganizationMember).where(
@@ -694,6 +694,23 @@ class OrganizationsCog(
             )
             if already:
                 return await interaction.response.send_message("Ez az ország már tagja a szervezetnek.", ephemeral=True)
+
+            if not target.discord_user_id:   # AI-ország: azonnal dönt
+                from simulation.ai_diplomacia import KELL, ai_dontes
+                await interaction.response.defer()
+                gs = await session.scalar(select(GameState).limit(1))
+                rnd = gs.current_round if gs else 1
+                d = await ai_dontes(session, inviter, target, rnd, org)
+                if not d.igen:
+                    return await interaction.followup.send(
+                        f"❌ **{target.name}** (AI) nem lép be ide: **{org.name}**.\n{d.szoveg()}\n"
+                        + (f"Összesen {d.pont} pont, {KELL} kellene. Amíg a helyzet nem változik, a válasz is ugyanez." if d.pont > 0 else ""))
+                session.add(OrganizationMember(org_id=org.id, country_id=target.id, role="member", joined_round=rnd))
+                await apply_org_membership_modifiers(session, org, target.id, rnd)
+                szoveg = f"✅ **{target.name}** (AI) belépett ide: **{org.name} ({org.tag})**.\n{d.szoveg()}"
+                await session.commit()
+                await interaction.followup.send(szoveg)
+                return await send_audit_log(self.bot, f"🏛️ Új szervezeti tag: {org_tag.upper()}", szoveg, discord.Color.green())
 
         view = OrgInviteView(
             bot=self.bot,

@@ -148,7 +148,7 @@ def build_category_embed(bot: commands.Bot, key: str) -> discord.Embed:
             f"szobádból küldhetsz: jobbklikk → Alkalmazások → **Belugy bekuldese**.\n"
             f"**4. Hadsereg, kutatás, kereskedelem ({mil_cmd}, {res_cmd}, {trd_cmd}):** hadiipar és hadosztályok felállítása, "
             f"a nyolc kutatási ág, nyersanyagvásárlás és -eladás.\n"
-            f"**5. Diplomácia ({diplo_cmd}, {org_cmd}):** kétoldalú szerződések és nemzetközi szervezetek."
+            f"**5. Diplomácia ({diplo_cmd}, {org_cmd}):** kétoldalú szerződések és nemzetközi szervezetek. Játékos nélküli (AI) országot is hívhatsz szövetségbe, azonnal válaszol."
         )
         embed = discord.Embed(title=cfg["title"], description=desc, color=cfg["color"])
         embed.set_footer(text="A témakörök parancsait az alsó menüben találod.")

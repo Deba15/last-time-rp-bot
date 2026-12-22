@@ -1,3 +1,5 @@
+import asyncio
+
 from simulation.utils import nz
 import discord
 from discord.ext import commands
@@ -72,6 +74,29 @@ async def get_active_treaty_between(
     return await session.scalar(stmt)
 
 
+async def szerzodest_rogzit(session: AsyncSession, ajanlo_id: int, cel_id: int, treaty_type: str, kor: int,
+                            idotartam: int | None = None, megjegyzes: str | None = None) -> Treaty:
+    """Létrehozza a szerződést és mindkét fél módosítóit (commit nélkül)."""
+    cfg = TREATY_CONFIG[treaty_type]
+    lejar = (kor + idotartam) if idotartam else None
+    treaty = Treaty(country_a_id=ajanlo_id, country_b_id=cel_id, treaty_type=treaty_type, created_round=kor,
+                    expires_round=lejar, is_active=True)
+    session.add(treaty)
+    await session.flush()
+    ajanlo, cel = await session.get(Country, ajanlo_id), await session.get(Country, cel_id)
+    leiras = (f"[TREATY_ID:{treaty.id}] {cfg['label']} ({ajanlo.tag} ↔ {cel.tag})"
+              + (f" | RP: {megjegyzes}" if megjegyzes else ""))
+    rovid = cfg["label"].split(" (")[0]
+    for kie, masik, modok in ((ajanlo, cel, cfg["proposer_mods"]), (cel, ajanlo, cfg["target_mods"])):
+        for tipus, ertek in modok:
+            session.add(Modifier(country_id=kie.id, name=f"{rovid}: {masik.name}", modifier_type=tipus, value=ertek,
+                                 description=leiras, applied_round=kor, expires_round=lejar, is_active=True))
+    return treaty
+
+
+_AI_ZAR = asyncio.Lock()   # két gyors ajánlatból ne legyen két szerződés
+
+
 class TreatyProposalView(discord.ui.View):
     def __init__(
         self,
@@ -142,49 +167,8 @@ class TreatyProposalView(discord.ui.View):
 
             game_state = await session.scalar(select(GameState).limit(1))
             current_round = game_state.current_round if game_state else 0
-            expires_round = (current_round + self.duration_rounds) if self.duration_rounds else None
-
-            treaty = Treaty(
-                country_a_id=self.proposer_id,
-                country_b_id=self.target_id,
-                treaty_type=self.treaty_type,
-                created_round=current_round,
-                expires_round=expires_round,
-                is_active=True,
-            )
-            session.add(treaty)
-            await session.flush()
-
-            note_suffix = f" | RP: {self.rp_note}" if self.rp_note else ""
-            base_desc = f"[TREATY_ID:{treaty.id}] {cfg['label']} ({self.proposer_tag} ↔ {self.target_tag}){note_suffix}"
-
-            rovid = cfg["label"].split(" (")[0]
-            celnev = (await session.get(Country, self.target_id)).name
-            ajanlo_nev = (await session.get(Country, self.proposer_id)).name
-            for mod_type, val in cfg["proposer_mods"]:
-                session.add(Modifier(
-                    country_id=self.proposer_id,
-                    name=f"{rovid}: {celnev}",
-                    modifier_type=mod_type,
-                    value=val,
-                    description=base_desc,
-                    applied_round=current_round,
-                    expires_round=expires_round,
-                    is_active=True,
-                ))
-
-            for mod_type, val in cfg["target_mods"]:
-                session.add(Modifier(
-                    country_id=self.target_id,
-                    name=f"{rovid}: {ajanlo_nev}",
-                    modifier_type=mod_type,
-                    value=val,
-                    description=base_desc,
-                    applied_round=current_round,
-                    expires_round=expires_round,
-                    is_active=True,
-                ))
-
+            treaty = await szerzodest_rogzit(session, self.proposer_id, self.target_id, self.treaty_type,
+                                             current_round, self.duration_rounds, self.rp_note)
             await session.commit()
             treaty_id = treaty.id
 
@@ -315,7 +299,7 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
                 return await interaction.followup.send("Saját országoddal nem köthetsz szerződést.", ephemeral=True)
 
             if not target.discord_user_id:
-                return await interaction.followup.send("A célországnak nincs játékos vezetője.", ephemeral=True)
+                return await self._ai_ajanlat(interaction, proposer.id, target.id, treaty_type, duration_rounds, megjegyzes)
 
             if treaty_type != "custom_rp":
                 existing = await get_active_treaty_between(session, proposer.id, target.id, treaty_type)
@@ -357,6 +341,34 @@ class DiplomacyCog(commands.GroupCog, group_name="diplomacia"):
         await interaction.followup.send(
             f"📨 Elküldtem az ajánlatot **{celnev}** játékosának DM-ben. Ha válaszol, DM-ben szólok.\n{szoveg}",
             ephemeral=True)
+
+    async def _ai_ajanlat(self, interaction: discord.Interaction, ajanlo_id: int, cel_id: int, treaty_type: str,
+                          idotartam: int | None, megjegyzes: str | None) -> None:
+        """Játékos nélküli ország azonnal válaszol, a simulation/ai_diplomacia.py pontozása szerint."""
+        from simulation.ai_diplomacia import KELL, ai_dontes
+        if treaty_type != "alliance":
+            return await interaction.followup.send(
+                "❌ Játékos nélküli (AI) országgal csak katonai szövetséget lehet kötni.", ephemeral=True)
+        async with _AI_ZAR, get_session() as session:
+            ajanlo, cel = await session.get(Country, ajanlo_id), await session.get(Country, cel_id)
+            if await get_active_treaty_between(session, ajanlo_id, cel_id, treaty_type):
+                return await interaction.followup.send(f"Már szövetségben vagytok: **{cel.name}**.", ephemeral=True)
+            gs = await session.scalar(select(GameState).limit(1))
+            kor = gs.current_round if gs else 0
+            d = await ai_dontes(session, ajanlo, cel, kor)
+            if not d.igen:
+                return await interaction.followup.send(
+                    f"❌ **{cel.name}** (AI) nem köt szövetséget **{ajanlo.name}** országgal.\n{d.szoveg()}\n"
+                    + (f"Összesen {d.pont} pont, {KELL} kellene. Amíg a helyzet nem változik, a válasz is ugyanez." if d.pont > 0 else ""))
+            treaty = await szerzodest_rogzit(session, ajanlo_id, cel_id, treaty_type, kor, idotartam,
+                                             megjegyzes[:250] if megjegyzes else None)
+            tid, nevek = treaty.id, (ajanlo.name, cel.name)
+            await session.commit()
+        await interaction.followup.send(
+            f"⚔️ **{nevek[1]}** (AI) szövetséget kötött **{nevek[0]}** országgal (ID: `{tid}`, "
+            f"{f'{idotartam} kör' if idotartam else 'állandó'}).\n{d.szoveg()}\n"
+            "Ha téged támadnak meg, magától melléd áll. Ha te támadsz, a GM dönt a belépéséről.")
+        await send_audit_log(self.bot, f"⚔️ AI-szövetség: {nevek[0]} ↔ {nevek[1]}", f"{d.pont} pont\n{d.szoveg()}", discord.Color.green())
 
     @app_commands.command(name="treaties", description="Aktív szerződések listázása")
     async def treaties(self, interaction: discord.Interaction):
