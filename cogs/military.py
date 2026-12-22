@@ -2681,7 +2681,7 @@ class MilitaryCog(
                 f"(szállítási díj: `{format_currency(shipping_fee, sym)}`)."
             )
 
-    @app_commands.command(name="sell", description="Fegyver eladása másik országnak: a vevő gombbal fogadja el, a pénz és a fegyver egyszerre cserél gazdát")
+    @app_commands.command(name="sell", description="Fegyver eladása másik országnak, a vevő gombbal fogadja el")
     @app_commands.autocomplete(target_tag=_military_country_ac, unit=unit_autocomplete)
     @app_commands.describe(target_tag="A vevő ország", unit="Mit adsz el", count="Hány darabot",
                            ar="A teljes vételár, pl. 5 millió")
