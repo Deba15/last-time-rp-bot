@@ -67,7 +67,7 @@ class War(Base):
     attacker_exhaustion = Column(Float, default=0.0)        # 0.0..1.0
     defender_exhaustion = Column(Float, default=0.0)        # 0.0..1.0
     started_round = Column(Integer, default=1)
-    min_turn_minutes = Column(Integer, default=60)           # 0 = korlátlanul pörgethető hadműveletek
+    min_turn_minutes = Column(Integer, default=60)           # várakozás a frissen elfoglalt régió mögött (perc), 0 = nincs
     key_battles_enabled = Column(Boolean, default=True)     # Emberi közbelépéses kulcscsaták engedélyezése
     last_battle_at = Column(DateTime, nullable=True)
 
@@ -94,6 +94,7 @@ class StateOccupation(Base):
     occupier_id = Column(Integer, ForeignKey("countries.id"), nullable=False)
     progress = Column(Float, default=0.0)                   # 0.0 .. 100.0%
     is_captured = Column(Boolean, default=False)
+    captured_at = Column(DateTime, nullable=True)           # mikor cserélt gazdát utoljára: innen továbbtámadni várni kell
     is_key_battle = Column(Boolean, default=False)          # GM + RP bírálatra váró kulcscsata
     key_battle_attacker_id = Column(Integer, nullable=True)
     key_battle_tactic = Column(String, default="standard")
@@ -101,7 +102,7 @@ class StateOccupation(Base):
     defender_rp_notes = Column(Text, default="")
 
 
-# Új háborúk alap ütemideje percben (a GM háborúnként átállíthatja: /war set_tempo).
+# Új háborúkban ennyi percet kell várni, mielőtt egy frissen elfoglalt régióból tovább lehet támadni (a GM háborúnként átállíthatja: /war set_tempo).
 # A tesztjáték 0-ra állítja, hogy egy körben több támadás is lefusson.
 WAR_MIN_TURN_MINUTES = int(os.getenv("WAR_MIN_TURN_MINUTES", "60"))
 
@@ -556,6 +557,38 @@ async def _hataros_regio(session: AsyncSession, state: "State", sajat_ids: set) 
     return bool(talalat)
 
 
+async def _tamadas_varakozas(session: AsyncSession, war: "War", state: "State", sajat_ids: set) -> int:
+    """Hány percet kell még várni a régió megtámadásával (0: azonnal lehet).
+
+    A front mellett fekvő régiókra nincs időkorlát. Ha viszont a célt csak olyan régió felől lehet elérni,
+    amelyet ebben a háborúban nemrég foglaltak el, előbb ott kell berendezkedni (war.min_turn_minutes).
+    Nem szomszédos célnál (partraszállás) a saját oldal legutóbbi foglalásától kell ugyanennyit várni."""
+    varakozas = war.min_turn_minutes or 0
+    if varakozas <= 0:
+        return 0
+    hatar = szomszedok().get(state.hoi4_state_id) or set()
+    sorok = (await session.execute(
+        select(State.hoi4_state_id, StateOccupation.captured_at)
+        .outerjoin(StateOccupation, (StateOccupation.state_id == State.id) & (StateOccupation.war_id == war.id))
+        .where(State.country_id.in_(sajat_ids)))).all()
+    szomszed = [mikor for hid, mikor in sorok if hid in hatar]
+    if szomszed:
+        if any(mikor is None for mikor in szomszed):
+            return 0
+        alap = min(szomszed)
+    else:
+        foglalt = [mikor for _, mikor in sorok if mikor is not None]
+        if not foglalt:
+            return 0
+        alap = max(foglalt)
+    eltelt = (datetime.datetime.utcnow() - alap).total_seconds() / 60.0
+    return max(0, math.ceil(varakozas - eltelt))
+
+
+# háborúnként egyszerre egy támadás fut, hogy a gyorsan egymás után kiadott parancsok ne írják felül egymást
+_TAMADAS_ZAR: Dict[int, asyncio.Lock] = {}
+
+
 def _pontot_kap(war, oldal: str, pont: float) -> None:
     """Kötélhúzás: a nyert pont előbb az ellenfél előnyét fogyasztja, csak a maradék kerül a nyerőhöz.
     Így egyszerre legfeljebb az egyik félnek van előnye, és nem állhat mindkettő 100%-on."""
@@ -721,6 +754,7 @@ async def _finalize_combat_outcome(
     capture_text = ""
     if occ.progress >= 100.0 and not occ.is_captured:
         occ.is_captured = True
+        occ.captured_at = datetime.datetime.utcnow()
         transfer_info = await transfer_state_ownership(
             session, state, actor, rnd, f"Katonai elfoglalás ({war.name})"
         )
@@ -1703,6 +1737,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             if occ_cols:
                 occ_migrations = {
                     "is_key_battle": "BOOLEAN DEFAULT 0",
+                    "captured_at": "DATETIME",
                     "key_battle_attacker_id": "INTEGER",
                     "key_battle_tactic": "VARCHAR DEFAULT 'standard'",
                     "attacker_rp_notes": "TEXT DEFAULT ''",
@@ -1968,7 +2003,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                             badge = f"⚔️ ostrom `{o.progress:.0f}%`"
                         occ_lines.append(f"  └ **{st.name}** ({occ_c.name}): {badge}")
 
-                tempo_txt = f"{w.min_turn_minutes} perc/ütem" if (w.min_turn_minutes or 0) > 0 else "Szabad ütem"
+                tempo_txt = f"frissen elfoglalt régió mögé {w.min_turn_minutes} perc várakozás" if (w.min_turn_minutes or 0) > 0 else "nincs várakozás"
                 kb_txt = "Aktív" if getattr(w, "key_battles_enabled", True) else "Kikapcsolva"
                 val = (
                     f"• **Támadók:** {', '.join(att_allies)}\n• **Védők:** {', '.join(def_allies)}\n"
@@ -2009,9 +2044,11 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
         target_state: str,
         tactic: Optional[app_commands.Choice[str]] = None,
     ):
-        tactic_key = tactic.value if tactic else "standard"
         await interaction.response.defer()
+        async with _TAMADAS_ZAR.setdefault(war_id, asyncio.Lock()):
+            await self._tamadas(interaction, war_id, target_state, tactic.value if tactic else "standard")
 
+    async def _tamadas(self, interaction: discord.Interaction, war_id: int, target_state: str, tactic_key: str):
         async with get_session() as session:
             actor = await self._get_player_country(session, interaction.user.id)
             if not actor:
@@ -2020,15 +2057,6 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             war = await session.get(War, war_id)
             if not war or war.status != "active":
                 return await interaction.followup.send("❌ Nem található ilyen aktív háború.", ephemeral=True)
-
-            if (war.min_turn_minutes or 0) > 0 and war.last_battle_at:
-                elapsed = (datetime.datetime.utcnow() - war.last_battle_at).total_seconds() / 60.0
-                if elapsed < war.min_turn_minutes:
-                    rem = math.ceil(war.min_turn_minutes - elapsed)
-                    return await interaction.followup.send(
-                        f"⏳ A hadosztályok utánpótlása még rendeződik. A következő hadműveleti ütem **{rem} perc** múlva indítható.",
-                        ephemeral=True,
-                    )
 
             parts = (
                 await session.scalars(select(WarParticipant).where(WarParticipant.war_id == war.id))
@@ -2079,14 +2107,22 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     f"❌ A **{state.name}** régió nem rendelkezik tengerparttal partraszálláshoz!", ephemeral=True
                 )
 
+            sajat_ids = {cid for cid, s in part_map.items() if s == actor_side}
             if tactic_key != "amphibious":
-                sajat_ids = {cid for cid, s in part_map.items() if s == actor_side}
                 if not await _hataros_regio(session, state, sajat_ids):
                     return await interaction.followup.send(
                         f"❌ **{state.name}** nem határos egyetlen régiótokkal sem. Szárazföldön csak szomszédos régiót "
                         f"támadhatsz meg; tengeren túlra partraszállással (`tactic: amphibious`) juthatsz el.",
                         ephemeral=True,
                     )
+
+            varni = await _tamadas_varakozas(session, war, state, sajat_ids)
+            if varni:
+                return await interaction.followup.send(
+                    f"⏳ **{state.name}** egy frissen elfoglalt régió mögött van. A csapatok még berendezkednek, "
+                    f"ide **{varni} perc** múlva támadhattok. A front többi szomszédos régióját addig is támadhatjátok.",
+                    ephemeral=True,
+                )
 
             metrics = await _evaluate_battle_metrics(
                 session, war, actor, defender, actor_side, env, tactic_key, deterministic=True
@@ -2452,7 +2488,8 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
     # -----------------------------------------------------------------
     # 7. GM PARANCSOK: Ütemezés, Régióátadás, Kényszerített béke
     # -----------------------------------------------------------------
-    @app_commands.command(name="set_tempo", description="[GM] Hadműveleti ütemidő és kulcscsaták beállítása egy háborúban")
+    @app_commands.command(name="set_tempo", description="[GM] Várakozás a frissen elfoglalt régiók mögött, és kulcscsaták beállítása")
+    @app_commands.describe(minutes_between_attacks="Hány percet kell várni, mielőtt elfoglalt régióból tovább lehet támadni (0 = nincs)")
     @app_commands.autocomplete(war_id=active_war_autocomplete)
     @gm_only()
     async def set_tempo(
@@ -2475,10 +2512,10 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 war.key_battles_enabled = key_battles_enabled
             await session.commit()
 
-            txt = f"{minutes_between_attacks} perc" if minutes_between_attacks > 0 else "szabadon pörgethető (0 perc)"
+            txt = f"{minutes_between_attacks} perc" if minutes_between_attacks > 0 else "nincs"
             kb_txt = "Engedélyezve" if getattr(war, "key_battles_enabled", True) else "Kikapcsolva"
             await interaction.response.send_message(
-                f"⏱️ A **{war.name}** beállításai frissítve: ütem = **{txt}**, Kulcscsaták = **{kb_txt}**."
+                f"⏱️ A **{war.name}** beállításai frissítve: várakozás a frissen elfoglalt régiók mögött = **{txt}**, Kulcscsaták = **{kb_txt}**."
             )
 
     @app_commands.command(name="transfer_state", description="[GM] Régió átadása másik országnak (béke, revízió, egyezmény)")
