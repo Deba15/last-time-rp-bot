@@ -945,12 +945,13 @@ async def get_or_create_unit(session: AsyncSession, country_id: int, unit_code: 
 
 
 FEGYVER_AJANLAT_ORA = 48
+SZALLITASI_DIJ = 0.10   # az előállítási ár ennyi része
 FEGYVER_EMBARGO = "❌ Népszövetségi szankció tiltja a fegyverszállítást a két ország között."
 
 
 def _szallitasi_dij(count: int, spec: Dict[str, Any], szint: Dict[str, Any], hangolas: Dict[str, Any]) -> float:
     """Az előállítási ár 10%-a."""
-    return round(count * spec["prod_cost"] * szint["cost_mult"] * hangolas["cost_mult"] * 0.10, 2)
+    return round(count * spec["prod_cost"] * szint["cost_mult"] * hangolas["cost_mult"] * SZALLITASI_DIJ, 2)
 
 
 async def _egyseg_atad(session: AsyncSession, rec: Any, alap_kod: str, cel_id: int, count: int) -> None:
@@ -996,6 +997,7 @@ class FegyverAjanlatGomb(
 
     async def _dont(self, interaction: discord.Interaction) -> bool:
         """Igazat ad, ha az ajánlat lezárult."""
+        from simulation import hadiipar as hi
         from simulation.nepszovetseg import kereskedelem_tiltva
         from utils.permissions import is_admin, is_gm
 
@@ -1027,37 +1029,33 @@ class FegyverAjanlatGomb(
             if await kereskedelem_tiltva(session, elado.id, vevo.id):
                 return await nem(FEGYVER_EMBARGO)
 
-            if self.egyseg[:1] == "v" and self.egyseg[1:].isdigit():
-                rec = await session.get(MilitaryVariant, int(self.egyseg[1:]))
-                if not rec or rec.country_id != elado.id:
-                    return await vege("❌ Az eladó közben törölte ezt a sablont, az ajánlat érvénytelen.")
-                alap, nev = rec.base_unit_code, f"⭐ {rec.custom_name}"
-                hangolas = VARIANT_TUNINGS.get(rec.tuning or "standard", VARIANT_TUNINGS["standard"])
-            else:
-                rec = await get_or_create_unit(session, elado.id, self.egyseg)
-                alap, hangolas = self.egyseg, VARIANT_TUNINGS["standard"]
-                nev = UNIT_CATALOG[alap]["name"]
-            if (rec.reserve_count or 0) + (rec.active_count or 0) < self.db:
-                return await nem("❌ Az eladónak most nincs meg ennyi egysége.")
+            if self.egyseg not in hi.TIPUSOK:
+                return await vege("❌ Ez egy régi típusú ajánlat, már nem érvényes.")
+            nev = hi.igeny_szoveg({self.egyseg: self.db})
+            e_all, v_all = await hi.allapot(session, elado), await hi.allapot(session, vevo)
+            if int(hi.keszlet(e_all)[self.egyseg]) < self.db:
+                return await nem("❌ Az eladó raktárában most nincs meg ennyi.")
             if (vevo.treasury or 0.0) < self.ar:
                 return await nem(f"❌ Nincs elég pénz a kincstárban: `{format_currency(vevo.treasury or 0.0, vevo.currency_symbol or '$')}`.")
-            profil = await get_or_create_profile(session, elado.id)
-            dij = _szallitasi_dij(self.db, UNIT_CATALOG[alap],
-                                  EQUIPMENT_TIERS.get(profil.equipment_tier or "standard", EQUIPMENT_TIERS["standard"]), hangolas)
+            dij = round(hi.hadianyag_ertek({self.egyseg: self.db}) * SZALLITASI_DIJ, 2)
             if (elado.treasury or 0.0) + self.ar < dij:
                 return await nem("❌ Az eladónak nincs fedezete a szállítási díjra.")
 
             vevo.treasury = (vevo.treasury or 0.0) - self.ar
             elado.treasury = (elado.treasury or 0.0) + self.ar - dij
-            await _egyseg_atad(session, rec, alap, vevo.id, self.db)
+            hi.levon(e_all, {self.egyseg: self.db}, 1)
+            hi.hozzaad(v_all, {self.egyseg: self.db}, 1)
             gs = await session.scalar(select(GameState).limit(1))
             sym = elado.currency_symbol or "$"
             for c in (elado, vevo):
                 session.add(RoundLog(round_number=gs.current_round if gs else 1, country_id=c.id, event_type="ARMS_TRANSFER",
-                                     description=f"Fegyvereladás, {elado.tag} → {vevo.tag}: {self.db}x {nev}, {format_currency(self.ar, sym)}"))
+                                     description=f"Fegyvereladás, {elado.tag} → {vevo.tag}: {nev}, {format_currency(self.ar, sym)}"))
             await session.commit()
-            szoveg = (f"🤝 **{vevo.name}** megvette: **{self.db}x {nev}**, ára `{format_currency(self.ar, sym)}`. "
-                      f"A fegyver a raktárába került, a pénz **{elado.name}** kincstárába.")
+            if self.ar:
+                szoveg = (f"🤝 **{vevo.name}** megvette: **{nev}**, ára `{format_currency(self.ar, sym)}`. "
+                          f"A szállítmány a hadianyag-raktárába került, a pénz **{elado.name}** kincstárába.")
+            else:
+                szoveg = f"🎁 **{vevo.name}** elfogadta **{elado.name}** ajándékát: **{nev}**. A szállítmány a hadianyag-raktárába került."
         try:
             return await vege(szoveg)
         except discord.HTTPException:   # az üzlet már megköttetett, az üzenet frissítése nem fontos
@@ -2681,22 +2679,30 @@ class MilitaryCog(
                 f"(szállítási díj: `{format_currency(shipping_fee, sym)}`)."
             )
 
-    @app_commands.command(name="sell", description="Fegyver eladása másik országnak, a vevő gombbal fogadja el")
-    @app_commands.autocomplete(target_tag=_military_country_ac, unit=unit_autocomplete)
-    @app_commands.describe(target_tag="A vevő ország", unit="Mit adsz el", count="Hány darabot",
-                           ar="A teljes vételár, pl. 5 millió")
-    async def sell(self, interaction: discord.Interaction, target_tag: str, unit: str, count: int, ar: str):
+    @app_commands.command(name="sell", description="Fegyver, löveg, harcjármű, repülő vagy hajótest eladása másik országnak a raktárból")
+    @app_commands.autocomplete(target_tag=_military_country_ac)
+    @app_commands.choices(fegyver=[
+        app_commands.Choice(name="🔫 Gyalogsági fegyver (puska, géppuska)", value="gyalogsagi"),
+        app_commands.Choice(name="💣 Löveg", value="tuzerseg"),
+        app_commands.Choice(name="🛡️ Harcjármű", value="pancelos"),
+        app_commands.Choice(name="✈️ Repülőgép", value="repulo"),
+        app_commands.Choice(name="⚓ Hajótest (tonna)", value="hajo")])
+    @app_commands.describe(target_tag="A vevő ország", fegyver="Mit adsz el a hadianyag-raktáradból", count="Hány darabot (hajótestnél tonnát)",
+                           ar="A teljes vételár, pl. 55 millió (0 = ajándék)")
+    async def sell(self, interaction: discord.Interaction, target_tag: str, fegyver: app_commands.Choice[str], count: int, ar: str):
+        from simulation import hadiipar as hi
         from simulation.nepszovetseg import kereskedelem_tiltva
         from utils.dashboard_actions import osszeg
 
         async def nem(szoveg: str):
             await interaction.response.send_message(szoveg, ephemeral=True)
 
+        kod = fegyver.value
         vetelar = osszeg(ar)
-        if not 0 < count <= 1_000_000:
+        if not 0 < count <= 100_000_000:
             return await nem("❌ Pozitív darabszámot adj meg!")
-        if vetelar is None or not 1 <= vetelar <= 1e13:
-            return await nem("❌ Nem értem az árat. Így írd: `5 millió` vagy `5000000`. Ajándékba a `/military transfer` ad fegyvert.")
+        if vetelar is None or not 0 <= vetelar <= 1e13:
+            return await nem("❌ Nem értem az árat. Így írd: `55 millió` vagy `55000000`.")
         vetelar = int(vetelar)
 
         async with get_session() as session:
@@ -2708,33 +2714,27 @@ class MilitaryCog(
                 return await nem("❌ Érvénytelen vevő ország.")
             if await kereskedelem_tiltva(session, elado.id, vevo.id):
                 return await nem(FEGYVER_EMBARGO)
-            talalat = await self._resolve_target_unit(session, elado.id, unit)
-            if not talalat:
-                return await nem("❌ Érvénytelen egység.")
-            sajat, rec, spec, hangolas = talalat
-            van = (rec.reserve_count or 0) + (rec.active_count or 0)
+            van = int(hi.keszlet(await hi.allapot(session, elado))[kod])
             if van < count:
-                return await nem(f"❌ Nincs ennyi egységed (raktár + aktív összesen: `{van}`).")
-            profil = await get_or_create_profile(session, elado.id)
-            szint = EQUIPMENT_TIERS.get(profil.equipment_tier or "standard", EQUIPMENT_TIERS["standard"])
-            dij = _szallitasi_dij(count, spec, szint, hangolas)
-            if (elado.treasury or 0.0) + vetelar < dij:
-                return await nem(f"❌ A vételárral együtt sincs fedezeted a szállítási díjra (`{format_currency(dij, elado.currency_symbol or '$')}`).")
+                return await nem(f"❌ A raktáradban csak {hi.igeny_szoveg({kod: van})} van. Gyártani a Hadiipar gombbal lehet.")
             sym = elado.currency_symbol or "$"
-            nev = f"⭐ {rec.custom_name}" if sajat else spec["name"]
+            ertek = hi.hadianyag_ertek({kod: count})
+            dij = round(ertek * SZALLITASI_DIJ, 2)
+            if (elado.treasury or 0.0) + vetelar < dij:
+                return await nem(f"❌ A vételárral együtt sincs fedezeted a szállítási díjra (`{format_currency(dij, sym)}`).")
             cimzett = f"<@{vevo.discord_user_id}>" if vevo.discord_user_id else f"**{vevo.name}** (nincs játékosa, egy másik GM dönthet)"
             embed = discord.Embed(
                 title="🚢 Fegyvereladási ajánlat", color=discord.Color.blue(),
                 description=(f"**{elado.name}** eladna **{vevo.name}** részére:\n\n"
-                             f"• **Fegyver:** {count}x {nev}"
-                             + (f" *(a vevőnél sima {spec['name']} lesz)*" if sajat else "") + "\n"
-                             f"• **Vételár:** `{format_currency(vetelar, sym)}`\n"
-                             f"• **Előállítási ára:** `{format_currency(dij * 10, sym)}`\n"
+                             f"• **Szállítmány:** {hi.igeny_szoveg({kod: count})}\n"
+                             + (f"• **Vételár:** `{format_currency(vetelar, sym)}` (az előállítási ár {vetelar / ertek * 100:.0f}%-a)\n"
+                                if vetelar else "• **Vételár:** ajándék\n")
+                             + f"• **Előállítási ára:** `{format_currency(ertek, sym)}`\n"
                              f"• **Szállítás:** `{format_currency(dij, sym)}`, az eladó fizeti"))
             embed.set_footer(text=f"{FEGYVER_AJANLAT_ORA} óráig érvényes. Az eladó a Visszautasítás gombbal visszavonhatja.")
             view = discord.ui.View(timeout=None)
             for valasz in ("i", "n"):
-                view.add_item(FegyverAjanlatGomb(elado.id, vevo.id, count, vetelar, f"v{rec.id}" if sajat else unit, valasz))
+                view.add_item(FegyverAjanlatGomb(elado.id, vevo.id, count, vetelar, kod, valasz))
             await session.commit()
         await interaction.response.send_message(content=f"{cimzett}, fegyvereladási ajánlatot kaptál.", embed=embed, view=view,
                                                 allowed_mentions=discord.AllowedMentions(users=True))

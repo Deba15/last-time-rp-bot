@@ -860,6 +860,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
     ],
     "military": [
         ("🏭 Hadiipar", hadiipar), ("🪖 Hadosztály felállítása", gyartas),
+        ("💰 Fegyver eladása", P("military sell", "Fegyvereladás")),
         ("📋 Sorozás", sorozas),
         ("📐 Doktrína", doktrina), ("🏰 Erődítés", erodites),
         ("🎽 Felszereltség", P("military outfit", "Felszereltség", kerdez=("equipment_tier", "support_focus"))),
@@ -872,7 +873,6 @@ MUVELETEK: Dict[str, List[tuple]] = {
             ("Frontról tartalékba", P("military reserve", "Tartalékba helyezés")),
             ("Eladás vagy leszerelés", P("military scrap", "Leszerelés", megerosit=True,
                                       ar="Eladás: az ár 25%-a visszajön pénzben. Leszerelés: a hadianyag fele visszakerül a raktárba.")),
-            ("Eladás más országnak", P("military sell", "Fegyvereladás")),
             ("Ajándékozás más országnak", P("military transfer", "Fegyverszállítmány", megerosit=True)),
         ])),
         ("🗺️ Hadseregcsoportok", M("Hadseregcsoportok", [
