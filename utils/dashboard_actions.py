@@ -71,12 +71,12 @@ async def futtat(interaction: discord.Interaction, utvonal: str, **kwargs: Any) 
 def osszeg(szoveg: str) -> Optional[float]:
     """„500M”, „1,5 Mrd”, „750 000 000”, „2e9” → szám. Hibás bemenetnél None."""
     s = (szoveg or "").strip().lower().replace("\u202f", "").replace(" ", "")
-    m = re.fullmatch(r"([0-9]+(?:[.,][0-9]+)?(?:e[0-9]+)?)(mrd|md|b|m|millió|millio|k|e)?", s)
+    m = re.fullmatch(r"([0-9]+(?:[.,][0-9]+)?(?:e[0-9]+)?)(milliárd|milliard|mrd|md|b|m|millió|millio|k|e)?", s)
     if not m:
         s2 = s.replace(".", "").replace(",", "")
         return float(s2) if s2.isdigit() else None
     v = float(m.group(1).replace(",", "."))
-    szorzo = {"mrd": 1e9, "md": 1e9, "b": 1e9, "m": 1e6, "millió": 1e6, "millio": 1e6, "k": 1e3, "e": 1e3}
+    szorzo = {"milliárd": 1e9, "milliard": 1e9, "mrd": 1e9, "md": 1e9, "b": 1e9, "m": 1e6, "millió": 1e6, "millio": 1e6, "k": 1e3, "e": 1e3}
     return v * szorzo.get(m.group(2) or "", 1.0)
 
 
@@ -872,7 +872,8 @@ MUVELETEK: Dict[str, List[tuple]] = {
             ("Frontról tartalékba", P("military reserve", "Tartalékba helyezés")),
             ("Eladás vagy leszerelés", P("military scrap", "Leszerelés", megerosit=True,
                                       ar="Eladás: az ár 25%-a visszajön pénzben. Leszerelés: a hadianyag fele visszakerül a raktárba.")),
-            ("Átadás más országnak", P("military transfer", "Fegyverszállítmány", megerosit=True)),
+            ("Eladás más országnak", P("military sell", "Fegyvereladás")),
+            ("Ajándékozás más országnak", P("military transfer", "Fegyverszállítmány", megerosit=True)),
         ])),
         ("🗺️ Hadseregcsoportok", M("Hadseregcsoportok", [
             ("Lista", P("hadseregcsoport lista", "Hadseregcsoportok")),
