@@ -14,14 +14,6 @@ ECON_LABELS_HU = {
     "planned": "🏭 Állami tervgazdaság",
 }
 
-BEKE_FELTETELEK = {
-    "white_peace": "fehér béke",
-    "annex_occupied": "az elfoglalt területek megtartása",
-    "reparations_and_occupied": "területátadás és jóvátétel",
-    "capitulation": "teljes kapituláció",
-    "puppet": "bábállam létrehozása",
-}
-
 NYERSANYAG = {
     "steel": "acél", "oil": "kőolaj", "rubber": "gumi", "aluminium": "alumínium",
     "aluminum": "alumínium", "tungsten": "volfrám", "chromium": "króm", "coal": "szén",

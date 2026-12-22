@@ -136,7 +136,7 @@ async def FORGATOKONYV(h, KOR, osszesito):
             return
         k = f"beke_{nev}"
         await run(ajanlo, "war offer_peace", cel="diplo", view_kulcs=k, war_id=w[0], terms=feltetel)
-        await kattint(elfogado, k, "Békeszerződés aláírása")
+        await kattint(elfogado, k, "Aláírás")
 
     async def szovetseges(nev, hivo, hivott):
         w = war_id(nev)

@@ -31,7 +31,11 @@ from database.models import Base, Country, State, Province, GameState, RoundLog
 from simulation.utils import clamp
 from simulation.kina_nev import PEKING_STATE, pekingi_nev_frissites
 from utils.permissions import gm_only
-from utils.cimkek import BEKE_FELTETELEK
+from simulation import bekekonferencia as bk
+from utils.beke_ui import (
+    FELTETEL, ZAR, BekeAjanlatGomb, KonferenciaGomb, MegadasView, ajanlat_view, bekekotes, dm, kapitulacio_utan, kihirdet,
+    konferencia_embed, panel,
+)
 from utils.formatters import format_currency
 from cogs.country import country_autocomplete
 from cogs.military import (
@@ -70,6 +74,7 @@ class War(Base):
     min_turn_minutes = Column(Integer, default=60)           # várakozás a frissen elfoglalt régió mögött (perc), 0 = nincs
     key_battles_enabled = Column(Boolean, default=True)     # Emberi közbelépéses kulcscsaták engedélyezése
     last_battle_at = Column(DateTime, nullable=True)
+    ended_round = Column(Integer, nullable=True)            # a békekötés köre: a fegyverszünet innen számít
 
 
 class WarParticipant(Base):
@@ -81,6 +86,7 @@ class WarParticipant(Base):
     country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
     side = Column(String, nullable=False)                   # "attacker" / "defender"
     is_leader = Column(Boolean, default=False)
+    hozzajarulas = Column(Float, default=0.0)               # szerzett háborús pontok: a békekonferencia ebből osztja a keretet
 
 
 class StateOccupation(Base):
@@ -600,6 +606,13 @@ def _pontot_kap(war, oldal: str, pont: float) -> None:
     setattr(war, sajat, round(clamp(float(getattr(war, sajat) or 0.0) + pont - elvesz, 0.0, 100.0), 1))
 
 
+async def _hozzajarul(session: AsyncSession, war_id: int, country_id: int, pont: float) -> None:
+    p = await session.scalar(select(WarParticipant).where(
+        WarParticipant.war_id == war_id, WarParticipant.country_id == country_id))
+    if p:
+        p.hozzajarulas = round(float(p.hozzajarulas or 0.0) + pont, 1)
+
+
 def _front_sor(front: Optional[dict]) -> str:
     """A csatajelentés sora arról, kik harcoltak (csak ha az ország hadseregcsoportokat használ)."""
     if not front:
@@ -748,6 +761,8 @@ async def _finalize_combat_outcome(
         war.defender_exhaustion = clamp((war.defender_exhaustion or 0.0) + 0.02, 0.0, 1.0)
         war.attacker_exhaustion = clamp((war.attacker_exhaustion or 0.0) + 0.025, 0.0, 1.0)
 
+    await _hozzajarul(session, war.id, actor.id if score_delta >= 0 else defender.id, abs(score_delta))
+
     gs = await session.scalar(select(GameState).limit(1))
     rnd = gs.current_round if gs else 1
 
@@ -759,6 +774,7 @@ async def _finalize_combat_outcome(
             session, state, actor, rnd, f"Katonai elfoglalás ({war.name})"
         )
         _pontot_kap(war, actor_side, 15.0)
+        await _hozzajarul(session, war.id, actor.id, 15.0)
 
         capture_text = (
             f"\n🚩 **{state.name}** elesett, mostantól **{actor.name}** kezén van.\n"
@@ -830,93 +846,6 @@ async def process_war_round(session: AsyncSession, current_round: int) -> None:
     for w in active_wars:
         w.attacker_exhaustion = clamp((w.attacker_exhaustion or 0.0) + 0.03, 0.0, 1.0)
         w.defender_exhaustion = clamp((w.defender_exhaustion or 0.0) + 0.03, 0.0, 1.0)
-
-async def execute_total_capitulation(
-    session: AsyncSession,
-    war: War,
-    victor: Country,
-    loser: Country,
-    rnd: int,
-) -> Dict[str, Any]:
-    """
-    Teljes kapituláció: átadja a vesztes összes megmaradt államát, teljes gazdaságát
-    és kincstárát a győztesnek, lezárja a háborút, és előkészíti az ellenállás/megszüntetés döntést.
-    """
-    rem_states = (
-        await session.scalars(select(State).where(State.country_id == loser.id))
-    ).all()
-
-    annexed_count = 0
-    total_gdp_moved = 0.0
-    total_booty = 0.0
-
-    for st in rem_states:
-        info = await transfer_state_ownership(
-            session, st, victor, rnd, f"Teljes kapituláció ({war.name})"
-        )
-        annexed_count += 1
-        total_gdp_moved += info["transferred_gdp"]
-        total_booty += info["booty"]
-
-    # Ha már 0 állama volt a vesztesnek, akkor is nullázzuk a maradék GDP-t/szektorokat/kincstárat
-    if (loser.gdp or 0.0) > 0:
-        extra_gdp = round(float(loser.gdp) * 0.90, 2)
-        victor.gdp = round(float(victor.gdp or 0.0) + extra_gdp, 2)
-        total_gdp_moved += extra_gdp
-        loser.gdp = 0.0
-
-    loser_sectors = (
-        await session.scalars(select(Sector).where(Sector.country_id == loser.id))
-    ).all()
-    victor_sectors = {s.name: s for s in await ensure_country_sectors(session, victor)}
-    for lsec in loser_sectors:
-        if (lsec.output or 0.0) > 0:
-            vsec = victor_sectors.get(lsec.name)
-            if vsec:
-                vsec.output = round(float(vsec.output or 0.0) + float(lsec.output) * 0.90, 2)
-            lsec.output = 0.0
-
-    if (loser.treasury or 0.0) > 0:
-        extra_booty = round(float(loser.treasury), 2)
-        victor.treasury = round(float(victor.treasury or 0.0) + extra_booty, 2)
-        total_booty += extra_booty
-        loser.treasury = 0.0
-
-    # Aktív hadsereg leszerelése / feloszlatása a vesztesnél
-    loser_units = (
-        await session.scalars(select(MilitaryUnit).where(MilitaryUnit.country_id == loser.id))
-    ).all()
-    for u in loser_units:
-        u.active_count = 0
-        u.reserve_count = 0
-        u.training_count = 0
-
-    loser.occupier_country_id = victor.id
-    war.status = "ended"
-
-    await session.execute(
-        text("DELETE FROM state_occupations WHERE war_id = :wid AND is_captured = 0"),
-        {"wid": war.id},
-    )
-
-    session.add(
-        RoundLog(
-            round_number=rnd,
-            country_id=victor.id,
-            event_type="TOTAL_CAPITULATION",
-            description=(
-                f"{loser.name} ({loser.tag}) teljes kapitulációt szenvedett {victor.name} ({victor.tag}) ellen "
-                f"({annexed_count} régió, +{format_currency(total_gdp_moved)} GDP, +{format_currency(total_booty)} hadizsákmány)."
-            ),
-        )
-    )
-
-    return {
-        "annexed_count": annexed_count,
-        "total_gdp_moved": total_gdp_moved,
-        "total_booty": total_booty,
-    }
-
 
 async def finalize_country_dissolution(session: AsyncSession, country: Country, rnd: int) -> None:
     """Végleg megszünteti az országot a DB-ben, és felszabadítja a játékost új ország igényléséhez."""
@@ -1070,6 +999,14 @@ async def active_war_autocomplete(interaction: discord.Interaction, current: str
             app_commands.Choice(name=f"#{w.id} — {w.name} (Ütem: {w.battle_turn})"[:100], value=w.id)
             for w in wars
         ]
+
+
+async def nyitott_haboru_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[int]]:
+    """Aktív és békekonferencián lévő háborúk."""
+    async with get_session() as session:
+        return [app_commands.Choice(name=f"#{w.id} — {w.name}{' (konferencia)' if w.status == 'conference' else ''}"[:100], value=w.id)
+                for w in (await session.scalars(select(War).where(
+                    War.status.in_(("active", "conference")), War.name.ilike(f"%{current}%")).limit(25))).all()]
 
 
 async def key_battle_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[str]]:
@@ -1480,223 +1417,6 @@ async def add_subjects_to_war(session: AsyncSession, war: "War", attacker: Count
     return "; ".join(reszek)
 
 
-class PeaceOfferView(discord.ui.View):
-    def __init__(self, war_id: int, proposer_id: int, target_user_id: Optional[int], terms: str):
-        super().__init__(timeout=86400)
-        self.war_id = war_id
-        self.proposer_id = proposer_id
-        self.target_user_id = target_user_id
-        self.terms = terms
-
-    async def _can_respond(self, interaction: discord.Interaction) -> bool:
-        if _has_gm_role(interaction):
-            return True
-        if self.target_user_id and interaction.user.id == self.target_user_id:
-            return True
-        await interaction.response.send_message("❌ Csak a célország vezetője fogadhatja el a békét!", ephemeral=True)
-        return False
-
-    @discord.ui.button(label="🕊️ Békeszerződés aláírása", style=discord.ButtonStyle.success)
-    async def accept_peace(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not await self._can_respond(interaction):
-            return
-        await interaction.response.defer()
-        async with get_session() as session:
-            war = await session.get(War, self.war_id)
-            if not war or war.status != "active":
-                return await interaction.followup.send("❌ Ez a háború már lezárult.", ephemeral=True)
-
-            war.status = "ended"
-            gs = await session.scalar(select(GameState).limit(1))
-            rnd = gs.current_round if gs else 1
-
-            att_sc = float(war.attacker_war_score or 0.0)
-            def_sc = float(war.defender_war_score or 0.0)
-            if att_sc > def_sc:
-                winner_id, loser_id = war.attacker_id, war.defender_id
-            elif def_sc > att_sc:
-                winner_id, loser_id = war.defender_id, war.attacker_id
-            else:
-                winner_id = war.defender_id if self.proposer_id == war.attacker_id else war.attacker_id
-                loser_id = self.proposer_id
-
-            summary_note = ""
-            from simulation.subjects import make_subject, release_subject
-            att_c = await session.get(Country, war.attacker_id)
-            def_c = await session.get(Country, war.defender_id)
-            # függetlenségi háború: ha az alattvaló nyer, szabad; ha veszít, autonómiája lenullázódik
-            for sub_c, lord_c in ((att_c, def_c), (def_c, att_c)):
-                if sub_c and lord_c and sub_c.overlord_id == lord_c.id:
-                    if winner_id == sub_c.id:
-                        release_subject(sub_c)
-                        summary_note += f"\n🏳️ **{sub_c.name}** kivívta függetlenségét {lord_c.name} fennhatósága alól!"
-                    else:
-                        sub_c.autonomy = 0.0
-                        summary_note += f"\n⛓️ **{sub_c.name}** függetlenségi kísérlete elbukott, továbbra is {lord_c.name} alattvalója."
-
-            if self.terms == "puppet":
-                proposer = await session.get(Country, self.proposer_id)
-                pup_id = war.defender_id if self.proposer_id == war.attacker_id else war.attacker_id
-                pup = await session.get(Country, pup_id)
-                if proposer and pup:
-                    # a báb visszakapja a háborúban elvesztett régióit, de az úr fennhatósága alá kerül
-                    captured_occs = (
-                        await session.scalars(
-                            select(StateOccupation).where(
-                                StateOccupation.war_id == war.id,
-                                StateOccupation.is_captured == True,
-                            )
-                        )
-                    ).all()
-                    for occ in captured_occs:
-                        st = await session.get(State, occ.state_id)
-                        if st and occ.original_owner_id == pup.id and st.country_id != pup.id:
-                            await transfer_state_ownership(session, st, pup, rnd, f"Bábállam visszakapja ({war.name})")
-                        occ.is_captured = False
-                        occ.progress = 0.0
-                    make_subject(pup, proposer, "puppet", autonomy=0.0)
-                    summary_note += (
-                        f"\n🔗 **{pup.name}** **{proposer.name}** bábállama lett: megtartja a területét, de "
-                        f"bevétele {pup.tribute_rate * 100:.0f}%-át az urának fizeti, és háborúiban vele tart."
-                    )
-
-            elif self.terms == "white_peace":
-                captured_occs = (
-                    await session.scalars(
-                        select(StateOccupation).where(
-                            StateOccupation.war_id == war.id,
-                            StateOccupation.is_captured == True,
-                        )
-                    )
-                ).all()
-                returned = 0
-                for occ in captured_occs:
-                    st = await session.get(State, occ.state_id)
-                    orig_c = await session.get(Country, occ.original_owner_id)
-                    if st and orig_c and st.country_id != orig_c.id:
-                        await transfer_state_ownership(
-                            session, st, orig_c, rnd, f"Fehér béke — státusz visszaállítása ({war.name})"
-                        )
-                        returned += 1
-                    occ.is_captured = False
-                    occ.progress = 0.0
-                if returned > 0:
-                    summary_note = f"\n🕊️ Status quo ante bellum: **{returned}** elfoglalt régió visszakerült eredeti tulajdonosához."
-
-            elif self.terms == "annex_occupied":
-                captured_count = (
-                    await session.scalar(
-                        select(func.count(StateOccupation.id)).where(
-                            StateOccupation.war_id == war.id,
-                            StateOccupation.is_captured == True,
-                        )
-                    )
-                ) or 0
-                summary_note = (
-                    f"\n🗺️ **Uti possidetis:** A háború során elfoglalt **{captured_count}** régió "
-                    f"jogerősen az új tulajdonosok fennhatósága alatt marad."
-                )
-
-            elif self.terms == "reparations_and_occupied":
-                from simulation.crisis import impose_war_reparation
-                winner = await session.get(Country, winner_id)
-                loser = await session.get(Country, loser_id)
-                if winner and loser:
-                    rep_total = round(max(50_000.0, float(loser.gdp or 100_000.0) * 0.30), 2)
-                    rep = await impose_war_reparation(
-                        session, loser.id, winner.id, rep_total, 8, f"{war.name} — Háborús jóvátétel", rnd
-                    )
-                    summary_note = (
-                        f"\n💸 **Békefeltételek:** A megszállt területek **{winner.name}** kezén maradnak, "
-                        f"**{loser.name}** pedig `{rep.remaining_rounds}` körön át körönként `{format_currency(rep.per_round_amount, loser.currency_symbol)}` jóvátételt fizet."
-                    )
-
-            elif self.terms == "capitulation":
-                from simulation.crisis import impose_war_reparation
-                proposer = await session.get(Country, self.proposer_id)
-                cap_loser_id = war.defender_id if self.proposer_id == war.attacker_id else war.attacker_id
-                loser = await session.get(Country, cap_loser_id)
-                if proposer and loser:
-                    rem_states = (
-                        await session.scalars(select(State).where(State.country_id == cap_loser_id))
-                    ).all()
-                    sorted_states = sorted(
-                        rem_states,
-                        key=lambda s: int(getattr(s, "current_population", None) or getattr(s, "base_population", None) or 0),
-                        reverse=True,
-                    )
-                    keep_count = min(2, max(1, len(sorted_states) - 1)) if len(sorted_states) > 1 else len(sorted_states)
-                    protected_ids = {s.id for s in sorted_states[:keep_count]}
-
-                    besieged_occs = (
-                        await session.scalars(
-                            select(StateOccupation).where(
-                                StateOccupation.war_id == war.id,
-                                StateOccupation.is_captured == False,
-                                StateOccupation.progress >= 25.0,
-                            )
-                        )
-                    ).all()
-                    besieged_ids = {o.state_id for o in besieged_occs}
-
-                    annex_targets = [s for s in sorted_states if s.id in besieged_ids and s.id not in protected_ids]
-                    extra_quota = max(1, min(4, len(rem_states) // 3))
-                    extra_added = 0
-                    for s in reversed(sorted_states):
-                        if extra_added >= extra_quota:
-                            break
-                        if s.id not in protected_ids and s not in annex_targets:
-                            annex_targets.append(s)
-                            extra_added += 1
-
-                    for st in annex_targets:
-                        await transfer_state_ownership(session, st, proposer, rnd, "Kapitulációs területátadás")
-
-                    rep_total = round(max(50_000.0, float(loser.gdp or 100_000.0) * 0.40), 2)
-                    rep = await impose_war_reparation(
-                        session, loser.id, proposer.id, rep_total, 8, f"{war.name} — Kapitulációs jóvátétel", rnd
-                    )
-                    summary_note = (
-                        f"\n📜 **Kapituláció:** **{len(annex_targets)}** régió került **{proposer.name}** fennhatósága alá "
-                        f"({len(protected_ids)} magterület megmaradt), továbbá **{loser.name}** `{rep.remaining_rounds}` körön át "
-                        f"`{format_currency(rep.per_round_amount)}` / kör jóvátételt fizet!"
-                    )
-
-            await session.execute(
-                text("DELETE FROM state_occupations WHERE war_id = :wid AND is_captured = 0"),
-                {"wid": war.id},
-            )
-
-            war_name = war.name
-            session.add(
-                RoundLog(
-                    round_number=rnd,
-                    country_id=self.proposer_id,
-                    event_type="PEACE_TREATY",
-                    description=f"Békekötés lezárta a háborút: {war_name} ({self.terms})",
-                )
-            )
-            await session.commit()
-
-        for child in self.children:
-            child.disabled = True
-        await interaction.edit_original_response(
-            content=f"🕊️ Békét kötöttek, véget ért a **{war_name}**. Feltételek: **{BEKE_FELTETELEK.get(self.terms, self.terms)}**.{summary_note}",
-            view=self,
-        )
-
-    @discord.ui.button(label="❌ Békeajánlat elutasítása", style=discord.ButtonStyle.danger)
-    async def reject_peace(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not await self._can_respond(interaction):
-            return
-        for child in self.children:
-            child.disabled = True
-        await interaction.response.edit_message(
-            content="⚔️ A békeajánlatot elutasították, a harc folytatódik.",
-            view=self,
-        )
-
-
 # =====================================================================
 # DISCORD COG ÉS SLASH PARANCSOK (/war + Jobbklikkes Hadi RP beküldés)
 # =====================================================================
@@ -1714,6 +1434,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
         self.bot.tree.remove_command(self.battle_rp_ctx.name, type=self.battle_rp_ctx.type)
 
     async def cog_load(self) -> None:
+        self.bot.add_dynamic_items(KonferenciaGomb, BekeAjanlatGomb)
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
@@ -1727,10 +1448,15 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     "min_turn_minutes": "INTEGER DEFAULT 0",
                     "key_battles_enabled": "BOOLEAN DEFAULT 1",
                     "last_battle_at": "DATETIME",
+                    "ended_round": "INTEGER",
                 }
                 for col_name, col_def in war_migrations.items():
                     if col_name not in war_cols:
                         await conn.execute(text(f"ALTER TABLE wars ADD COLUMN {col_name} {col_def}"))
+
+            resz_oszlopok = {row[1] for row in (await conn.execute(text("PRAGMA table_info(war_participants)"))).fetchall()}
+            if resz_oszlopok and "hozzajarulas" not in resz_oszlopok:
+                await conn.execute(text("ALTER TABLE war_participants ADD COLUMN hozzajarulas FLOAT DEFAULT 0.0"))
 
             occ_res = await conn.execute(text("PRAGMA table_info(state_occupations)"))
             occ_cols = {row[1] for row in occ_res.fetchall()}
@@ -1857,6 +1583,16 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 return await interaction.response.send_message(
                     "🕊️ Népszövetségi kölcsönt törlesztesz, addig nem üzenhetsz hadat.", ephemeral=True)
 
+            part = lambda *sts: ((War.attacker_id == attacker.id) & (War.defender_id == defender.id)
+                                 | (War.attacker_id == defender.id) & (War.defender_id == attacker.id)) & War.status.in_(sts)
+            if await session.scalar(select(War.id).where(part("conference")).limit(1)):
+                return await interaction.response.send_message("🕊️ Még tart köztetek a békekonferencia.", ephemeral=True)
+            gs = await session.scalar(select(GameState).limit(1))
+            lejar = (await session.scalar(select(func.max(War.ended_round)).where(part("ended"))))
+            if lejar is not None and gs and gs.current_round < lejar + bk.FEGYVERSZUNET_KOR:
+                return await interaction.response.send_message(
+                    f"🕊️ Fegyverszünet van köztetek, legkorábban a(z) {lejar + bk.FEGYVERSZUNET_KOR}. körben üzenhetsz hadat.", ephemeral=True)
+
             existing_war = await session.scalar(
                 select(War).where(
                     War.status == "active",
@@ -1959,12 +1695,12 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 w = await session.get(War, war_id)
                 wars = [w] if w else []
             else:
-                wars = (await session.scalars(select(War).where(War.status == "active"))).all()
+                wars = (await session.scalars(select(War).where(War.status.in_(("active", "conference"))))).all()
 
             if not wars:
                 return await interaction.response.send_message("🕊️ Jelenleg nincs aktív háború a világban.", ephemeral=True)
 
-            all_ended = all(w.status != "active" for w in wars)
+            all_ended = all(w.status == "ended" for w in wars)
             embed = discord.Embed(
                 title="📜 Lezárt háború állapota" if all_ended else "⚔️ Aktív háborúk, kulcscsaták és fronthelyzet",
                 color=discord.Color.dark_grey() if all_ended else discord.Color.red(),
@@ -2011,6 +1747,9 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     f"• **Háborús pontszám:** {att.name if att else 'támadó'} `{w.attacker_war_score:.0f}` – {defn.name if defn else 'védő'} `{w.defender_war_score:.0f}`\n"
                     f"• **Háborús fáradtság:** `{w.attacker_exhaustion * 100:.0f}%` / `{w.defender_exhaustion * 100:.0f}%`"
                 )
+                if w.status == "active" and att and defn:
+                    allas = [(c.name, *await bk.kapitulacio_allas(session, w, c)) for c in (att, defn)]
+                    val += "\n• **Kapituláció (elvesztett terület / határ):** " + ", ".join(f"{n} `{x * 100:.0f}% / {h * 100:.0f}%`" for n, x, h in allas)
                 from database.models import Hadseregcsoport
                 frontcs = (await session.scalars(select(Hadseregcsoport).where(Hadseregcsoport.war_id == w.id))).all()
                 if frontcs:
@@ -2020,6 +1759,8 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 if occ_lines:
                     val += "\n" + "\n".join(occ_lines[:10])
 
+                if w.status == "conference":
+                    val = "🕊️ **Békekonferencia zajlik:** `/war conference`\n" + val
                 embed.add_field(name=f"#{w.id} — {w.name} ({w.casus_belli})", value=val[:1024], inline=False)
 
             await interaction.response.send_message(embed=embed)
@@ -2240,8 +1981,10 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             embed = await _finalize_combat_outcome(
                 session, war, state, occ, actor, defender, actor_side, env, live_metrics
             )
+            kid = await bk.kapitulacio_ellenorzes(session, war)
             await session.commit()
             await interaction.followup.send(embed=embed)
+        await kapitulacio_utan(interaction, kid)
 
     # -----------------------------------------------------------------
     # 4. /war battle_rp — Hadi RP csatolása nyitott Kulcscsatához
@@ -2350,9 +2093,11 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     def_rp_bonus=def_bonus,
                     gm_summary=gm_summary,
                 )
+                kid = await bk.kapitulacio_ellenorzes(session, war)
                 await session.commit()
 
         await interaction.followup.send(embed=embed)
+        await kapitulacio_utan(interaction, kid)
 
     @app_commands.command(name="battle_inspect", description="[GM] Nyitott kulcscsatához beküldött támadó és védő RP-jelentések megtekintése")
     @app_commands.autocomplete(battle_id=key_battle_autocomplete)
@@ -2425,65 +2170,74 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 view=view,
             )
 
-    @app_commands.command(name="offer_peace", description="Békeszerződés ajánlása az ellenséges hadvezetésnek")
+    async def _fo_hadviselo(self, session: AsyncSession, user_id: int, war_id: int):
+        """(ország, háború, hiba): csak a két fő hadviselő köthet békét."""
+        c = await self._get_player_country(session, user_id)
+        if not c:
+            return None, None, "❌ Nincs hozzád rendelt ország."
+        war = await session.get(War, war_id)
+        if not war or war.status != "active":
+            return c, None, "❌ Nincs ilyen aktív háború."
+        if c.id not in (war.attacker_id, war.defender_id):
+            return c, war, "❌ Csak a háború két fő hadviselője köthet békét."
+        return c, war, None
+
+    @app_commands.command(name="offer_peace", description="Békeajánlat az ellenség vezetőjének (az AI azonnal válaszol)")
     @app_commands.autocomplete(war_id=active_war_autocomplete)
-    @app_commands.choices(
-        terms=[
-            app_commands.Choice(name="🕊️ Fehér béke (Status quo, elfoglalt régiók visszaadása)", value="white_peace"),
-            app_commands.Choice(name="🗺️ Elfoglalt területek megtartása (Uti possidetis)", value="annex_occupied"),
-            app_commands.Choice(name="💸 Megszállt régiók átadása + háborús jóvátétel (8 kör)", value="reparations_and_occupied"),
-            app_commands.Choice(name="🏳️ Kapituláció követelése (legalább 65% háborús pontszám)", value="capitulation"),
-            app_commands.Choice(name="🔗 Bábállam létrehozása (legalább 50% háborús pontszám)", value="puppet"),
-        ]
-    )
+    @app_commands.choices(terms=[
+        app_commands.Choice(name="🕊️ Fehér béke (az elfoglalt régiók visszakerülnek)", value="white_peace"),
+        app_commands.Choice(name="🗺️ Mindenki megtartja, amit elfoglalt", value="annex_occupied"),
+        app_commands.Choice(name="💸 Elfoglalt régiók + jóvátétel (a kevesebb pontú fél fizet)", value="reparations_and_occupied"),
+        app_commands.Choice(name="🏳️ Megadás követelése (békekonferencia)", value="surrender"),
+    ])
     async def offer_peace(self, interaction: discord.Interaction, war_id: int, terms: app_commands.Choice[str]):
+        await interaction.response.defer()
         async with get_session() as session:
-            proposer = await self._get_player_country(session, interaction.user.id)
-            if not proposer:
-                return await interaction.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+            en, war, hiba = await self._fo_hadviselo(session, interaction.user.id, war_id)
+            if hiba:
+                return await interaction.followup.send(hiba, ephemeral=True)
+            ellen = await session.get(Country, war.defender_id if en.id == war.attacker_id else war.attacker_id)
+            if ellen.discord_user_id:
+                szoveg = (f"🕊️ **{en.name}** békét ajánl **{ellen.name}** országának ({war.name}).\n**{FELTETEL[terms.value]}.**\n"
+                          "Az ajánlat 48 óráig él.")
+                uid, ajanlo_id, wid = ellen.discord_user_id, en.id, war.id
+            else:
+                igen, ok = await bk.ai_beke(session, war, ellen, terms.value)
+                if not igen:
+                    return await interaction.followup.send(f"⚔️ **{ellen.name}** (AI) elutasította a békét: {ok}.")
+                r = await bekekotes(session, war, en.id, terms.value)
+                await session.commit()
+                uid, nev = None, ellen.name
+        if uid:
+            await interaction.followup.send(f"<@{uid}> {szoveg}", view=ajanlat_view(wid, ajanlo_id, terms.value))
+            return await dm(self.bot, uid, szoveg, view=ajanlat_view(wid, ajanlo_id, terms.value))
+        if "kid" in r:
+            return await kihirdet(interaction, r["kid"], f"🏳️ **{nev}** (AI) megadta magát.")
+        await interaction.followup.send(r["szoveg"])
 
-            war = await session.get(War, war_id)
-            if not war or war.status != "active":
-                return await interaction.response.send_message("❌ Nincs ilyen aktív háború.", ephemeral=True)
-
-            if proposer.id not in (war.attacker_id, war.defender_id):
-                return await interaction.response.send_message(
-                    "❌ Csak a háború fő hadviselő felei köthetnek átfogó békét.", ephemeral=True
-                )
-
-            if terms.value == "puppet":
-                my_score = float(war.attacker_war_score or 0.0) if proposer.id == war.attacker_id else float(war.defender_war_score or 0.0)
-                if my_score < 50.0:
-                    return await interaction.response.send_message(
-                        f"❌ Bábállamot csak legalább **50%** háborús pontszámnál követelhetsz. (Jelenlegi: `{my_score:.0f}%`)",
-                        ephemeral=True,
-                    )
-                target_id = war.defender_id if proposer.id == war.attacker_id else war.attacker_id
-                target_c = await session.get(Country, target_id)
-                if target_c and proposer.overlord_id == target_c.id:
-                    return await interaction.response.send_message(
-                        "❌ A saját uradat nem teheted bábbá. Győzelem esetén bármely békével függetlenné válsz.", ephemeral=True
-                    )
-
-            if terms.value == "capitulation":
-                my_score = float(war.attacker_war_score or 0.0) if proposer.id == war.attacker_id else float(war.defender_war_score or 0.0)
-                if my_score < 65.0:
-                    return await interaction.response.send_message(
-                        f"❌ Kapitulációt csak legalább **65%** háborús pontszámnál követelhetsz. (Jelenlegi: `{my_score:.0f}%`)",
-                        ephemeral=True,
-                    )
-
-            enemy_id = war.defender_id if proposer.id == war.attacker_id else war.attacker_id
-            enemy = await session.get(Country, enemy_id)
-            enemy_label = enemy.name if enemy else "Ellenség"
-            mention = f"<@{enemy.discord_user_id}>" if enemy and enemy.discord_user_id else f"**{enemy_label}** vezetője"
-
-            view = PeaceOfferView(war.id, proposer.id, enemy.discord_user_id if enemy else None, terms.value)
+    @app_commands.command(name="surrender", description="Megadod magad: a győztesek békekonferencián döntenek a feltételekről")
+    @app_commands.autocomplete(war_id=active_war_autocomplete)
+    async def surrender(self, interaction: discord.Interaction, war_id: int):
+        async with get_session() as session:
+            en, war, hiba = await self._fo_hadviselo(session, interaction.user.id, war_id)
+            if hiba:
+                return await interaction.response.send_message(hiba, ephemeral=True)
+            pont = float((war.defender_war_score if en.id == war.attacker_id else war.attacker_war_score) or 0.0)
             await interaction.response.send_message(
-                f"🕊️ {mention}! **{proposer.name} ({proposer.tag})** békeajánlatot küldött a **{war.name}** lezárására:\n"
-                f"• **Feltételek:** **{terms.name.split(' (')[0]}**",
-                view=view,
-            )
+                f"🏳️ Biztosan megadod magad ebben a háborúban: **{war.name}**?\nA győztesek **{max(25.0, pont):.0f} pontból** követelhetnek "
+                "(1 pont az országod 1%-a). A döntésükbe nem szólhatsz bele, és nem vonható vissza. Ha a végsőkig harcolsz és "
+                "kapitulálsz, 100 pontjuk lesz.", view=MegadasView(war.id, en.id, interaction.user.id), ephemeral=True)
+
+    @app_commands.command(name="conference", description="A folyamatban lévő békekonferenciák állása és a követelések")
+    async def conference(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        async with get_session() as session:
+            lista = [(k.id, await konferencia_embed(session, k)) for k in (await session.scalars(
+                select(bk.Bekekonferencia).where(bk.Bekekonferencia.status == "nyitott").limit(5))).all()]
+        if not lista:
+            return await interaction.followup.send("🕊️ Most nem zajlik békekonferencia.", ephemeral=True)
+        for kid, e in lista:
+            await interaction.followup.send(embed=e, view=panel(kid))
 
     # -----------------------------------------------------------------
     # 7. GM PARANCSOK: Ütemezés, Régióátadás, Kényszerített béke
@@ -2552,12 +2306,49 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 return await interaction.response.send_message("❌ Nincs ilyen aktív háború.", ephemeral=True)
 
             war.status = "ended"
+            gs = await session.scalar(select(GameState).limit(1))
+            war.ended_round = gs.current_round if gs else None
             await session.execute(
                 text("DELETE FROM state_occupations WHERE war_id = :wid AND is_captured = 0"),
                 {"wid": war.id},
             )
             await session.commit()
             await interaction.response.send_message(f"🕊️ **[GM]** A **{war.name}** háború azonnali békével lezárult (a lezáratlan ostromok törölve).")
+
+    @app_commands.command(name="gm_conference", description="[GM] Békekonferencia megnyitása vagy megszakítása (utána a háború folytatódik)")
+    @app_commands.describe(muvelet="Megnyitás vagy megszakítás", vesztes_tag="A vesztes fő hadviselő (csak megnyitáskor)",
+                           pontok="A győztesek pontkerete, 5-200 (csak megnyitáskor)")
+    @app_commands.choices(muvelet=[app_commands.Choice(name="Megnyitás", value="nyit"),
+                                   app_commands.Choice(name="Megszakítás (a háború folytatódik)", value="szakit")])
+    @app_commands.autocomplete(war_id=nyitott_haboru_autocomplete, vesztes_tag=country_autocomplete)
+    @gm_only()
+    async def gm_conference(self, interaction: discord.Interaction, war_id: int, muvelet: app_commands.Choice[str],
+                            vesztes_tag: Optional[str] = None, pontok: app_commands.Range[int, 5, 200] = 100):
+        await interaction.response.defer()
+        async with ZAR:
+            async with get_session() as session:
+                war = await session.get(War, war_id)
+                if muvelet.value == "szakit":
+                    k = await session.scalar(select(bk.Bekekonferencia).where(
+                        bk.Bekekonferencia.war_id == war_id, bk.Bekekonferencia.status == "nyitott"))
+                    if not k or not war:
+                        return await interaction.followup.send("❌ Ebben a háborúban nem zajlik konferencia.", ephemeral=True)
+                    k.status, k.soros, war.status = "megszakitva", None, "active"
+                    nev = war.name
+                    await session.commit()
+                    return await interaction.followup.send(f"⚔️ **[GM]** A békekonferencia megszakadt, a **{nev}** folytatódik.")
+                if not war or war.status != "active":
+                    return await interaction.followup.send("❌ Nincs ilyen aktív háború.", ephemeral=True)
+                vesztes = await session.scalar(select(Country).where(Country.tag == (vesztes_tag or "").upper()))
+                if not vesztes or vesztes.id not in (war.attacker_id, war.defender_id):
+                    return await interaction.followup.send("❌ Add meg a vesztest: a háború egyik fő hadviselője legyen.", ephemeral=True)
+                k = await bk.megnyit(session, war, "attacker" if vesztes.id == war.defender_id else "defender", float(pontok), "GM-döntés")
+                kid = k.id if k else None
+                await session.commit()
+            if kid is None:
+                return await interaction.followup.send("⛓️ A függetlenségi háború elbukott, az alattvaló az ura kezén marad.")
+            await kihirdet(interaction, kid, "🕊️ **[GM]** Békekonferencia nyílt.")
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(WarCog(bot))

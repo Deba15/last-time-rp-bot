@@ -891,6 +891,8 @@ MUVELETEK: Dict[str, List[tuple]] = {
             ("RP-parancs a csatához", P("war battle_rp", "Hadműveleti RP")),
             ("Szövetséges behívása", P("war call_ally", "Szövetséges behívása")),
             ("Békeajánlat", P("war offer_peace", "Békeajánlat", megerosit=True)),
+            ("Békekonferencia", P("war conference", "Békekonferencia")),
+            ("Megadás", P("war surrender", "Megadás")),
             ("Hadüzenet", P("war declare", "Hadüzenet", megerosit=True)),
             ("Ellenállás (megszállt ország)", P("ellenallas", "Ellenállás", megerosit=True)),
         ])),
