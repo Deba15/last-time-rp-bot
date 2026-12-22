@@ -52,7 +52,7 @@ CATEGORY_CONFIG = [
         "label": "🌐 Szervezetek & hírszerzés",
         "title": "🌐 Nemzetközi szervezetek és hírszerzés",
         "color": discord.Color.purple(),
-        "roots": ["szervezet", "hirszerzes", "intel"],
+        "roots": ["nepszovetseg", "szervezet", "hirszerzes", "intel"],
     },
     {
         "key": "round",

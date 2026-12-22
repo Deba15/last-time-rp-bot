@@ -35,7 +35,7 @@ ESEMENY = {
     "INTERNAL_AFFAIR": "belügy", "INVESTMENT": "beruházás", "MILITARY_DESERTION": "dezertálás",
     "MILITARY_TRAINING": "kiképzés", "MILITARY_UNDERFUNDED": "alulfinanszírozott hadsereg",
     "MONEY_PRINTING": "pénznyomtatás", "ORG_RESOLUTION": "szervezeti határozat", "PEACE_TREATY": "béke",
-    "OCCUPATION": "megszállás", "PRESTIGE_PROJECT": "presztízsberuházás", "REARMAMENT": "újrafegyverkezés", "REGIME_CHANGE": "államforma-váltás",
+    "OCCUPATION": "megszállás", "LEAGUE": "Népszövetség", "PRESTIGE_PROJECT": "presztízsberuházás", "REARMAMENT": "újrafegyverkezés", "REGIME_CHANGE": "államforma-váltás",
     "REPARATION_DEFAULT": "elmaradt jóvátétel", "RESEARCH_COMPLETE": "kutatás kész",
     "RESISTANCE_FORMED": "ellenállás", "RESISTANCE_OP": "ellenállási akció", "RESISTANCE_TICK": "ellenállás",
     "RESOURCE_DEV": "nyersanyag-fejlesztés", "ROUND_SUMMARY": "körösszesítő", "SUBJECT_AUTONOMY": "alattvaló autonómiája",

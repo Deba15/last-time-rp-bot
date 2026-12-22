@@ -113,6 +113,10 @@ async def _annex_check(session, sub: Optional[Country], lord: Optional[Country])
         return "❌ Ez az ország nem a te alattvalód."
     if sub.subject_type != "puppet":
         return "❌ Csak bábállamot lehet bekebelezni, gyarmatot nem."
+    from simulation.nepszovetseg import mandatum_tiltja
+    if await mandatum_tiltja(session, sub, lord):
+        return (f"❌ **{sub.name}** népszövetségi mandátum. Bekebelezni csak a Tanács hozzájárulásával lehet: "
+                "`/nepszovetseg mandatum`.")
     if (sub.autonomy or 0) > ANNEX_MAX_AUTONOMY:
         return (f"❌ **{sub.name}** autonómiája `{sub.autonomy:.0f}/100`. Bekebelezni csak "
                 f"`{ANNEX_MAX_AUTONOMY:.0f}` alatt lehet (alacsonyabb adóval és stabil úrral lassul a növekedése).")

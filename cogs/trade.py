@@ -340,6 +340,8 @@ async def get_effective_resource_adjustments(session: AsyncSession, country_id: 
             )
         )
     ).all()
+    from simulation.nepszovetseg import elo_szerzodesek   # szankció alatt szünetelnek
+    imports = await elo_szerzodesek(session, imports)
     for imp in imports:
         if imp.resource in adj:
             adj[imp.resource] += float(imp.quantity_per_round or 0.0)
@@ -353,6 +355,7 @@ async def get_effective_resource_adjustments(session: AsyncSession, country_id: 
             )
         )
     ).all()
+    exports = await elo_szerzodesek(session, exports)
     for exp in exports:
         if exp.resource in adj:
             adj[exp.resource] -= float(exp.quantity_per_round or 0.0)
@@ -393,6 +396,8 @@ async def get_full_resource_breakdown(session: AsyncSession, country_id: int) ->
             )
         )
     ).all()
+    from simulation.nepszovetseg import elo_szerzodesek   # szankció alatt szünetelnek
+    imports, exports = await elo_szerzodesek(session, imports), await elo_szerzodesek(session, exports)
     from simulation.megszallas import nyersanyag_mozgas
     megsz = await nyersanyag_mozgas(session, country_id)
     quotas: list = []   # világpiac nincs, csak szerződéses kereskedelem
@@ -491,6 +496,8 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
         await session.scalars(select(TradeContract).where(TradeContract.is_active == True))
     ).all()
 
+    from simulation.nepszovetseg import elo_szerzodesek
+    elo = {c.id for c in await elo_szerzodesek(session, list(contracts))}
     settled_count = 0
     expired_count = 0
 
@@ -518,6 +525,9 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
                     ),
                 )
             )
+            continue
+
+        if c.id not in elo:   # népszövetségi embargó: nincs szállítás, nincs fizetés
             continue
 
         # Aktív kereskedelmi egyezmény (Treaty: 'trade') -> 50% vámkedvezmény (6% helyett 3%)
@@ -600,6 +610,9 @@ class TradeOfferView(discord.ui.View):
             buyer = await session.get(Country, self.buyer_id)
             if not seller or not buyer:
                 return await interaction.response.send_message("❌ Az egyik ország már nem található.", ephemeral=True)
+            from simulation.nepszovetseg import kereskedelem_tiltva
+            if await kereskedelem_tiltva(session, seller.id, buyer.id):
+                return await interaction.response.send_message("❌ Népszövetségi szankció tiltja a kereskedelmet a két ország között.", ephemeral=True)
 
             breakdown = await get_full_resource_breakdown(session, seller.id)
             if breakdown[self.resource]["exportable"] < self.qty:
@@ -853,6 +866,9 @@ class TradeCog(
             buyer = await session.scalar(select(Country).where(Country.tag == celorszag.upper()))
             if not buyer or buyer.id == seller.id:
                 return await interaction.response.send_message("❌ Érvénytelen vevő országkód.", ephemeral=True)
+            from simulation.nepszovetseg import kereskedelem_tiltva
+            if await kereskedelem_tiltva(session, seller.id, buyer.id):
+                return await interaction.response.send_message("❌ Népszövetségi szankció tiltja a kereskedelmet a két ország között.", ephemeral=True)
 
             breakdown = await get_full_resource_breakdown(session, seller.id)
             exportable = breakdown[res_key]["exportable"]
@@ -921,6 +937,8 @@ class TradeCog(
                 embed.description = "*Jelenleg nincs aktív kétoldalú nyersanyag-szerződésed.*"
                 return await interaction.response.send_message(embed=embed, ephemeral=True)
 
+            from simulation.nepszovetseg import elo_szerzodesek
+            elo = {c.id for c in await elo_szerzodesek(session, list(active))}
             lines = []
             for c in active:
                 seller = await session.get(Country, c.seller_id)
@@ -932,6 +950,7 @@ class TradeCog(
                 lines.append(
                     f"• **`#{c.id}`** [{role}] `{s_tag}` → `{b_tag}`: **{c.quantity_per_round:.0f} {meta['name']}/kör** "
                     f"(`{format_currency(c.price_per_round, '$')}/kör`, lejár: `{c.expires_round}. kör`)"
+                    + ("" if c.id in elo else " 🕊️ *szünetel: népszövetségi szankció*")
                 )
 
             embed.description = "\n".join(lines)[:4000]

@@ -1817,6 +1817,11 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     ephemeral=True,
                 )
 
+            from simulation.nepszovetseg import haborus_ugy, kolcson
+            if await kolcson(session, attacker.id):
+                return await interaction.response.send_message(
+                    "🕊️ Népszövetségi kölcsönt törlesztesz, addig nem üzenhetsz hadat.", ephemeral=True)
+
             existing_war = await session.scalar(
                 select(War).where(
                     War.status == "active",
@@ -1869,6 +1874,8 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     description=f"{attacker.name} ({attacker.tag}) hadat üzent {defender.name} ({defender.tag}) országának ({casus_belli.value})!",
                 )
             )
+            nsz_ugy = await haborus_ugy(session, war, attacker, defender, rnd)
+            nsz_id = nsz_ugy.id if nsz_ugy else None
             await session.commit()
 
             embed = discord.Embed(
@@ -1902,6 +1909,9 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 await interaction.followup.send(szoveg, view=CallAllyView(war_id, oldal, ally_id, uid))
             except discord.HTTPException:
                 logger.warning("A behívó nem ment ki: %s (%s)", nev, tag)
+        if nsz_id:
+            from cogs.nepszovetseg import kihirdet_ugyet
+            await kihirdet_ugyet(interaction, nsz_id)
 
     # -----------------------------------------------------------------
     # 2. /war status — Aktív háborúk, Kulcscsaták és frontvonalak állása

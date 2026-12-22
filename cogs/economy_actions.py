@@ -370,6 +370,10 @@ class EconomyActionsCog(
             if kutatas is not None:
                 policy.research_ratio = clamp(kutatas / 100.0, 0.005, 0.15)
 
+            from simulation.nepszovetseg import KOLCSON_HADUGY, kolcson
+            ellenor = policy.military_ratio > KOLCSON_HADUGY and await kolcson(session, country.id) is not None
+            if ellenor:
+                policy.military_ratio = KOLCSON_HADUGY
             country.military_budget_ratio = policy.military_ratio
             country.civil_budget_ratio = policy.welfare_ratio
             country.research_budget_ratio = policy.research_ratio
@@ -414,6 +418,9 @@ class EconomyActionsCog(
             if alatta:
                 embed.set_footer(text="A minimum alatti tételeknél (" + ", ".join(alatta) + ") az állam akkor is a "
                                       "minimumot fizeti, ha kevesebbet állítasz be.")
+            if ellenor:
+                embed.add_field(name="🕊️ Népszövetségi ellenőr", value=f"A kölcsön törlesztéséig a hadügy legfeljebb "
+                                f"`{KOLCSON_HADUGY * 100:.0f}%` lehet, ezért ennyire állt be.", inline=False)
 
             await interaction.response.send_message(embed=embed)
 

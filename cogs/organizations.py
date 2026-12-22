@@ -598,6 +598,9 @@ class OrganizationsCog(
         leiras: str = "",
     ):
         clean_tag = tag.strip().upper()
+        if clean_tag == "NSZ" or "népszövets" in nev.lower():
+            return await interaction.response.send_message(
+                "🕊️ A Népszövetséget a GM hozza létre: `/nepszovetseg gm_letrehoz`.", ephemeral=True)
         if len(clean_tag) < 2 or len(clean_tag) > 12:
             return await interaction.response.send_message("A rövidítés 2–12 karakter hosszú legyen.", ephemeral=True)
 
@@ -663,6 +666,8 @@ class OrganizationsCog(
     @app_commands.command(name="meghiv", description="Ország meghívása a szervezetbe (interaktív elfogadással)")
     @app_commands.autocomplete(country_tag=country_autocomplete)
     async def meghiv(self, interaction: discord.Interaction, org_tag: str, country_tag: str):
+        if org_tag.upper() == "NSZ":
+            return await interaction.response.send_message("🕊️ A felvételről a Közgyűlés szavaz: `/nepszovetseg felvetel`.", ephemeral=True)
         async with get_session() as session:
             inviter = await self._get_player_country(session, interaction.user.id)
             if not inviter:
@@ -707,6 +712,8 @@ class OrganizationsCog(
 
     @app_commands.command(name="kilep", description="Kilépés egy nemzetközi szervezetből")
     async def kilep(self, interaction: discord.Interaction, org_tag: str):
+        if org_tag.upper() == "NSZ":
+            return await interaction.response.send_message("🕊️ Innen a `/nepszovetseg kilep` paranccsal lehet kilépni.", ephemeral=True)
         async with get_session() as session:
             country = await self._get_player_country(session, interaction.user.id)
             if not country:
@@ -791,6 +798,9 @@ class OrganizationsCog(
         cel_orszag: str | None = None,
         osszeg: float = 0.0,
     ):
+        if org_tag.upper() == "NSZ":
+            return await interaction.response.send_message(
+                "🕊️ A Népszövetségnek saját parancsai vannak: `/nepszovetseg panasz`, `szankcio`, `hatarozat`.", ephemeral=True)
         async with get_session() as session:
             country = await self._get_player_country(session, interaction.user.id)
             if not country:

@@ -942,6 +942,18 @@ MUVELETEK: Dict[str, List[tuple]] = {
             ("Szabadon engedés", P("alattvalo felszabadit", "Szabadon engedés", megerosit=True)),
             ("Függetlenedés", P("alattvalo fuggetlenseg", "Függetlenedés", megerosit=True)),
         ])),
+        ("🕊️ Népszövetség", M("Népszövetség", [
+            ("Tagok, Tanács, szankciók", P("nepszovetseg info", "Népszövetség")),
+            ("Folyó ügyek", P("nepszovetseg ugyek", "Ügyek")),
+            ("Panasz a Tanácsnál", P("nepszovetseg panasz", "Panasz")),
+            ("Szankció javaslata", P("nepszovetseg szankcio", "Szankció")),
+            ("Kölcsön kérése", P("nepszovetseg kolcson", "Kölcsön")),
+            ("Felvétel", P("nepszovetseg felvetel", "Felvétel")),
+            ("Tanácstag választása", P("nepszovetseg tanacstag", "Tanácstag")),
+            ("Népszavazás", P("nepszovetseg nepszavazas", "Népszavazás")),
+            ("Egyéb határozat", P("nepszovetseg hatarozat", "Határozat")),
+            ("Kilépés", P("nepszovetseg kilep", "Kilépés", megerosit=True, ar="A kilépés −3% stabilitás.")),
+        ])),
         ("🏛️ Szervezetek", M("Nemzetközi szervezetek", [
             ("Lista", P("szervezet lista", "Szervezetek")),
             ("Egy szervezet adatai", P("szervezet info", "Szervezet")),

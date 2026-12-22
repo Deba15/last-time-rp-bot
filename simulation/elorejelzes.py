@@ -89,14 +89,20 @@ async def _szamol(s, country_id: int) -> Optional[Dict[str, Any]]:
     from simulation.megszallas import varhato_penz
     tetelek["megszallas"] = await varhato_penz(s, country.id, years, b["income_tax"])
 
+    from simulation.nepszovetseg import kolcson, torleszto
+    k = await kolcson(s, country.id)
+    if k and k.kezdet_kor < (gs.current_round if gs else 0):
+        tetelek["nsz_kolcson"] = -sum(torleszto(k, years))
+
     # Nyersanyag-szerződések
     try:
         from cogs.trade import TradeContract
         rnd = gs.current_round if gs else 1
         cs = (await s.scalars(select(TradeContract).where(
             TradeContract.is_active == True, TradeContract.expires_round > rnd))).all()
+        from simulation.nepszovetseg import elo_szerzodesek
         keresk = 0.0
-        for c in cs:
+        for c in await elo_szerzodesek(s, list(cs)):
             if c.seller_id == country.id:
                 keresk += float(c.price_per_round or 0.0)
             elif c.buyer_id == country.id:

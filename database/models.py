@@ -119,6 +119,53 @@ class State(Base):
         return f"<State(id={self.id}, name='{self.name}', country_id={self.country_id})>"
 
 
+class NszUgy(Base):
+    """Egy ügy a Népszövetség előtt (simulation/nepszovetseg.py)."""
+    __tablename__ = "nepszovetseg_ugyek"
+
+    id = Column(Integer, primary_key=True)
+    tipus = Column(String, nullable=False)              # TIPUSOK kulcsa
+    testulet = Column(String, nullable=False)           # tanacs / kozgyules
+    eloterjeszto_id = Column(Integer, nullable=True)
+    cel_id = Column(Integer, nullable=True, index=True)
+    state_id = Column(Integer, nullable=True)
+    war_id = Column(Integer, nullable=True)             # háborús ügy: teljesült, ha a háború véget ért
+    megszallas_id = Column(Integer, nullable=True)      # teljesült, ha a megszálló kivonult
+    ertek = Column(Float, nullable=True)                # összeg / fokozat / leváltott tanácstag / népszavazás %-a
+    cim = Column(String, nullable=False)
+    indoklas = Column(Text, default="")
+    statusz = Column(String, default="szavazas", index=True)
+    kor = Column(Integer, default=0)
+    nyitva = Column(DateTime, default=datetime.datetime.utcnow)
+    hatarido_kor = Column(Integer, nullable=True)
+    kizartak = Column(JSON, default=list)               # az érintett felek nem szavaznak
+    szavazatok = Column(JSON, default=dict)             # {country_id: "i" / "n" / "t"}
+    csatorna_id = Column(BigInteger, nullable=True)
+    uzenet_id = Column(BigInteger, nullable=True)
+    ertesites = Column(Text, nullable=True)             # körzáráskor keletkezett hír, a bot kiküldi és törli
+
+
+class NszSzankcio(Base):
+    __tablename__ = "nepszovetseg_szankciok"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, index=True, nullable=False)
+    szint = Column(Integer, default=1)                  # 1 elítélés, 2 embargó, 3 blokád
+    kezdet_kor = Column(Integer, default=0)
+    vege_kor = Column(Integer, nullable=True)           # NULL: él
+    ugy_id = Column(Integer, nullable=True)             # ha ez az ügy teljesül, a szankció megszűnik
+
+
+class NszKolcson(Base):
+    __tablename__ = "nepszovetseg_kolcsonok"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, index=True, nullable=False)
+    osszeg = Column(Float, default=0.0)
+    hatralek = Column(Float, default=0.0)
+    kezdet_kor = Column(Integer, default=0)
+
+
 class BekesMegszallas(Base):
     """Háború nélküli megszállás: a régió a tulajdonosé marad, a hasznát részben a megszálló kapja."""
     __tablename__ = "bekes_megszallasok"
