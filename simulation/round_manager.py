@@ -331,6 +331,10 @@ class RoundManager:
         await _run_optional_round_hook("simulation.subjects", "process_subjects_round", session, current_round,
                                        game_years=game_years)
 
+        # békebeli megszállások: adó a megszállónak, a csapatok költsége
+        await _run_optional_round_hook("simulation.megszallas", "process_megszallas_round", session, current_round,
+                                       game_years=game_years)
+
         # a „Kínai Köztársaság” név Peking birtokosáé
         await _run_optional_round_hook("simulation.kina_nev", "process_china_name_round", session, current_round)
 

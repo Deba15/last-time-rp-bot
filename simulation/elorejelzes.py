@@ -85,6 +85,10 @@ async def _szamol(s, country_id: int) -> Optional[Dict[str, Any]]:
         fiz = kap = 0.0
     tetelek["jovatetel"] = kap - fiz
 
+    # Békebeli megszállások: elvont adó, illetve bevétel mínusz költség
+    from simulation.megszallas import varhato_penz
+    tetelek["megszallas"] = await varhato_penz(s, country.id, years, b["income_tax"])
+
     # Nyersanyag-szerződések
     try:
         from cogs.trade import TradeContract

@@ -357,6 +357,11 @@ async def get_effective_resource_adjustments(session: AsyncSession, country_id: 
         if exp.resource in adj:
             adj[exp.resource] -= float(exp.quantity_per_round or 0.0)
 
+    # Békebeli megszállás: a régió nyersanyaga a tulajdonostól a megszállóhoz megy
+    from simulation.megszallas import nyersanyag_mozgas
+    for r, menny in (await nyersanyag_mozgas(session, country_id)).items():
+        adj[r] += menny
+
     return adj
 
 
@@ -388,6 +393,8 @@ async def get_full_resource_breakdown(session: AsyncSession, country_id: int) ->
             )
         )
     ).all()
+    from simulation.megszallas import nyersanyag_mozgas
+    megsz = await nyersanyag_mozgas(session, country_id)
     quotas: list = []   # világpiac nincs, csak szerződéses kereskedelem
 
     breakdown: Dict[str, Dict[str, float]] = {}
@@ -401,11 +408,11 @@ async def get_full_resource_breakdown(session: AsyncSession, country_id: int) ->
         exp_qty = sum(float(c.quantity_per_round) for c in exports if c.resource == r)
         mkt_net = sum(float(q.bought_qty - q.sold_qty) for q in quotas if q.resource == r)
 
-        total_avail = max(0.0, raw[r] + dev_bonus + synth_bonus + imp_qty - exp_qty + mkt_net)
+        total_avail = max(0.0, raw[r] + dev_bonus + synth_bonus + megsz[r] + imp_qty - exp_qty + mkt_net)
         # Exportálni csak valós fizikai kitermelésből lehet (virtuális szintetikus kapacitás nem dömpingelhető)
         exportable = max(
             0.0,
-            raw[r] + dev_bonus - exp_qty - sum(float(q.sold_qty) for q in quotas if q.resource == r),
+            raw[r] + dev_bonus + megsz[r] - exp_qty - sum(float(q.sold_qty) for q in quotas if q.resource == r),
         )
 
         breakdown[r] = {
@@ -413,6 +420,7 @@ async def get_full_resource_breakdown(session: AsyncSession, country_id: int) ->
             "level": float(lvl),
             "dev_bonus": dev_bonus,
             "synthetic": synth_bonus,
+            "megszallas": round(megsz[r], 1),
             "import_qty": imp_qty,
             "export_qty": exp_qty,
             "market_net": mkt_net,
@@ -693,6 +701,8 @@ class TradeCog(
                 trade_str = f" | Szerződések: `{trade_net:+.0f}`" if trade_net != 0 else ""
                 dev_str = f" (+`{b['dev_bonus']:.0f}` bánya sz.{int(b['level'])})" if b["level"] > 0 else ""
                 synth_str = f" | K+F szintetikus: `+{b['synthetic']:.0f}`" if b["synthetic"] > 0 else ""
+                if b["megszallas"]:
+                    synth_str += f" | Megszállás: `{b['megszallas']:+.0f}`"
                 own_lines.append(
                     f"• **{meta['short']}**: **{b['total']:.0f}** elérhető "
                     f"*(lelőhely: `{b['raw']:.0f}`{dev_str}{synth_str}{trade_str} | eladható: `{b['exportable']:.0f}`)*"

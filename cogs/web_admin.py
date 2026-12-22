@@ -234,6 +234,12 @@ async def _collect_states_payload(session) -> list[dict]:
                 "progress": round(float(r[2] or 0.0), 1),
                 "captured": bool(r[3]),
             }
+    # békebeli megszállás (/rp-gm megszallas); ha ugyanott háborús megszállás is van, az látszik
+    from simulation.megszallas import ervenyes_megszallasok
+    for m in await ervenyes_megszallasok(session):
+        occ_c = countries.get(m.occupier_id)
+        if occ_c and m.state_id not in occ_map:
+            occ_map[m.state_id] = {"tag": occ_c.tag, "name": occ_c.name, "progress": 100.0, "captured": True, "beke": True}
 
     payload = []
     for st in states:
@@ -1892,7 +1898,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           const playLine = !cInfo ? '' : cInfo.player ? '<div style="color:var(--red);font-weight:600;">Foglalt ország</div>'
             : st.lord && COUNTRIES[st.lord].player ? '<div style="color:var(--amber);font-weight:600;">Foglalt ország alattvalója</div>'
             : '<div style="color:var(--green);font-weight:600;">Szabad ország</div>';
-          const occLine = st.occ ? `<div style="color:var(--red);font-weight:600;">Megszálló: ${{st.occ.tag}} (${{st.occ.progress}}%)</div>` : '';
+          const occLine = st.occ ? `<div style="color:var(--red);font-weight:600;">Megszálló: ${{st.occ.beke ? escH(st.occ.name) + " (háború nélkül)" : st.occ.tag + " (" + st.occ.progress + "%)"}}</div>` : '';
           tooltip.innerHTML = `
             <div style="font-weight:700;font-size:0.95rem;">${{st.n}}</div>
             <div><strong style="color:var(--accent)">${{st.cname}}</strong></div>
@@ -1959,7 +1965,7 @@ async def handle_dashboard(request: web.Request) -> web.Response:
           const tbody = document.getElementById('statesTableBody');
           tbody.innerHTML = slice.map(st => {{
             const occBadge = st.occ
-              ? `<br><span class="badge badge-war">Megszállva: ${{st.occ.tag}} (${{st.occ.progress}}%)</span>`
+              ? `<br><span class="badge badge-war">Megszállva: ${{st.occ.tag}} ${{st.occ.beke ? "(háború nélkül)" : "(" + st.occ.progress + "%)"}}</span>`
               : '';
             const adminCell = IS_ADMIN ? `
               <td>
@@ -3294,6 +3300,7 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         if not b:
             continue
         kiterm = b["raw"] + b["dev_bonus"]
+        megsz = b.get("megszallas") or 0
         szerz = b["import_qty"] - b["export_qty"]
         ertek = b["total"] * arak.get(r, meta.get("base_price", 0))
         ny_ertek += ertek
@@ -3301,7 +3308,8 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         szint = f"+{b['synthetic']:.0f}" if b["synthetic"] else "–"
         ny_sorok += (
             f'<tr><td>{_esc(meta["short"])}</td>'
-            f'<td class="num">{kiterm:.0f}' + (f' <small class="muted">({int(b["level"])}. szintű bánya)</small>' if b["level"] else "") + '</td>'
+            f'<td class="num">{kiterm:.0f}' + (f' <small class="muted">({int(b["level"])}. szintű bánya)</small>' if b["level"] else "")
+            + (f' <small class="muted">({megsz:+.0f} megszállás)</small>' if megsz else "") + '</td>'
             f'<td class="num">{f"{szerz:+.0f}" if szerz else "–"}</td>'
             f'<td class="num">{szint}</td>'
             f'<td class="num"><strong>{b["total"]:.0f}</strong></td>'

@@ -637,6 +637,7 @@ async def varhato_embed(country_id: int) -> Optional[discord.Embed]:
         "alattvalo_ado_be": "Alattvalók adója",
         "ado_az_urnak": "Adó a hűbérúrnak",
         "jovatetel": "Jóvátétel",
+        "megszallas": "Megszállás",
         "szerzodesek": "Nyersanyag-szerződések",
         "elfolyas": "Elfolyik (a GDP 25%-a fölötti kincstárból)",
         "hadianyag": "Hadianyag-gyártás (gyártósorok)",

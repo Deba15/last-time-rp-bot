@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from database.engine import get_session
-from database.models import Country, Modifier, RoundLog, GameState
+from database.models import BekesMegszallas, Country, Modifier, RoundLog, GameState, State
 from simulation.modifiers import ModifierType
 from data.seed_data import CountryInitializer
 from utils.permissions import gm_only
@@ -128,6 +128,24 @@ async def _setup_country_discord_assets(
                     pass
 
     return role, category, created_or_existing
+
+
+async def _regio_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+    """Régiókereső. A kivonulásnál csak a most megszállt régiókat adja."""
+    async with get_session() as session:
+        q = (select(State.id, State.name, Country.tag).join(Country, Country.id == State.country_id)
+             .where(State.name.ilike(f"%{current}%")).order_by(State.name).limit(25))
+        if interaction.command and interaction.command.name == "kivonulas":
+            from simulation.megszallas import ervenyes_megszallasok
+            q = q.where(State.id.in_([m.state_id for m in await ervenyes_megszallasok(session)]))
+        return [app_commands.Choice(name=f"{n} ({t})"[:100], value=str(i)) for i, n, t in (await session.execute(q)).all()]
+
+
+async def _regio(session, ertek: str) -> State | None:
+    """A listából választott régió (azonosító), vagy kézzel beírt pontos név."""
+    if ertek.strip().isdigit():
+        return await session.get(State, int(ertek))
+    return (await session.scalars(select(State).where(State.name == ertek.strip()))).first()
 
 
 class GMCog(commands.GroupCog, group_name="rp-gm"):
@@ -385,6 +403,104 @@ class GMCog(commands.GroupCog, group_name="rp-gm"):
             felirat = klikk_felirat(klikk_info(country)) or "nem tartozik klikkhez"
             await session.commit()
             await interaction.response.send_message(f"✅ **{country.name}**: {felirat}. A térkép Klikkek nézete frissül.")
+
+    @app_commands.command(name="megszallas", description="GM: régió megszállása háború nélkül (a tulajdonosé marad), vagy a feltételek módosítása")
+    @app_commands.describe(
+        regio="Melyik régiót szállják meg", megszallo="Melyik ország csapatai",
+        ado_szazalek="A régió adójának hány százaléka megy a megszállóhoz (alap: 50)",
+        nyersanyag_szazalek="A régió nyersanyagának hány százaléka (alap: 100)",
+        ellenallas="Sztrájk, szabotázs 0–100: ennyi százalékkal kap kevesebbet a megszálló, és drágább neki (alap: 0)",
+        koltseg_millio="A csapatok évi költsége millióban (üresen: a régió GDP-jének 2%-a)")
+    @app_commands.autocomplete(regio=_regio_autocomplete, megszallo=country_autocomplete)
+    @gm_only()
+    async def megszallas(self, interaction: discord.Interaction, regio: str, megszallo: str,
+                         ado_szazalek: app_commands.Range[int, 0, 100] | None = None,
+                         nyersanyag_szazalek: app_commands.Range[int, 0, 100] | None = None,
+                         ellenallas: app_commands.Range[int, 0, 100] | None = None,
+                         koltseg_millio: app_commands.Range[float, 0, 100000] | None = None):
+        from simulation.megszallas import NYERSANYAGOK, elszamolas, nyersanyag_mozgas, regio_megszallasa
+        from utils.audit import send_audit_log
+        from utils.cimkek import NYERSANYAG
+        from utils.formatters import format_currency
+        await interaction.response.defer()
+        async with get_session() as session:
+            st = await _regio(session, regio)
+            if not st or not st.country_id:
+                return await interaction.followup.send("❌ Nincs ilyen régió, vagy nincs gazdája. Válassz a listából.")
+            occ = await session.scalar(select(Country).where(Country.tag == megszallo.upper()))
+            if not occ:
+                return await interaction.followup.send("❌ Nincs ilyen ország.")
+            if occ.id == st.country_id:
+                return await interaction.followup.send("❌ Ez a régió már a megszállóé, a sajátját nem szállhatja meg.")
+            owner = await session.get(Country, st.country_id)
+            gs = await session.scalar(select(GameState).limit(1))
+            kor = gs.current_round if gs else 0
+            m = await regio_megszallasa(session, st.id)
+            if m and m.occupier_id != occ.id:
+                m.vege_kor = kor    # másik ország veszi át
+                m = None
+            uj = m is None
+            if uj:
+                m = BekesMegszallas(state_id=st.id, owner_id=owner.id, occupier_id=occ.id, kezdet_kor=kor,
+                                    ado_arany=0.5, nyersanyag_arany=1.0, ellenallas=0.0)
+                session.add(m)
+            if ado_szazalek is not None:
+                m.ado_arany = ado_szazalek / 100
+            if nyersanyag_szazalek is not None:
+                m.nyersanyag_arany = nyersanyag_szazalek / 100
+            if ellenallas is not None:
+                m.ellenallas = ellenallas / 100
+            if koltseg_millio is not None:
+                m.koltseg = koltseg_millio * 1_000_000
+            await session.flush()
+            if uj:
+                for c, szoveg in ((owner, f"{occ.name} csapatai megszállták: {st.name}. A terület továbbra is {owner.name} része."),
+                                  (occ, f"Csapataink megszállták: {st.name} ({owner.name}).")):
+                    session.add(RoundLog(round_number=kor, country_id=c.id, event_type="OCCUPATION", description=szoveg))
+            e = await elszamolas(session, m, float(gs.game_years_per_round or 1.0) if gs else 1.0)
+            mozgas = await nyersanyag_mozgas(session, occ.id)
+            await session.commit()
+
+            nyers = ", ".join(f"{NYERSANYAG[r]} {mozgas[r]:+.0f}" for r in NYERSANYAGOK if abs(mozgas[r]) >= 0.5) or "nincs"
+            embed = discord.Embed(
+                title=f"🪖 {st.name}: " + ("megszállás" if uj else "a megszállás feltételei módosultak"),
+                description=f"**{occ.name}** csapatai állnak a régióban. A terület továbbra is **{owner.name}** része.",
+                color=discord.Color.dark_red())
+            embed.add_field(name=f"{owner.name} veszít", value=f"kb. {format_currency(e['elvont'], owner.currency_symbol)} adót körönként")
+            embed.add_field(name=f"{occ.name} kap", value=(
+                f"kb. {format_currency(e['kapott'], occ.currency_symbol)} adót\n"
+                f"mínusz {format_currency(e['koltseg'], occ.currency_symbol)} a csapatokra\n"
+                f"**{format_currency(e['netto'], occ.currency_symbol)}** körönként"))
+            embed.add_field(name=f"{occ.name} nyersanyaga a megszállásokból", value=nyers, inline=False)
+            embed.set_footer(text=f"Adó {m.ado_arany * 100:.0f}%, nyersanyag {m.nyersanyag_arany * 100:.0f}%, "
+                                  f"ellenállás {m.ellenallas * 100:.0f}%. Vége: /rp-gm kivonulas")
+            cim, leiras = f"🪖 Megszállás: {st.name}", (
+                f"GM: {interaction.user.mention}\n{owner.tag} régiója, megszálló: {occ.tag}\n{embed.footer.text}")
+        await interaction.followup.send(embed=embed)
+        await send_audit_log(self.bot, cim, leiras, discord.Color.dark_red())
+
+    @app_commands.command(name="kivonulas", description="GM: békebeli megszállás befejezése")
+    @app_commands.describe(regio="A megszállt régió")
+    @app_commands.autocomplete(regio=_regio_autocomplete)
+    @gm_only()
+    async def kivonulas(self, interaction: discord.Interaction, regio: str):
+        from simulation.megszallas import regio_megszallasa
+        from utils.audit import send_audit_log
+        await interaction.response.defer()
+        async with get_session() as session:
+            st = await _regio(session, regio)
+            m = await regio_megszallasa(session, st.id) if st else None
+            if not m:
+                return await interaction.followup.send("❌ Ez a régió most nincs békebeli megszállás alatt.")
+            gs = await session.scalar(select(GameState).limit(1))
+            m.vege_kor = gs.current_round if gs else 0
+            owner, occ = await session.get(Country, m.owner_id), await session.get(Country, m.occupier_id)
+            szoveg = f"{occ.name} csapatai kivonultak innen: {st.name} ({owner.name})."
+            for c in (owner, occ):
+                session.add(RoundLog(round_number=m.vege_kor, country_id=c.id, event_type="OCCUPATION", description=szoveg))
+            await session.commit()
+        await interaction.followup.send(f"🏳️ {szoveg}")
+        await send_audit_log(self.bot, "🏳️ Kivonulás", f"GM: {interaction.user.mention}\n{szoveg}", discord.Color.green())
 
     @app_commands.command(name="event", description="GM: esemény bejegyzése az ország naplójába")
     @app_commands.autocomplete(country_tag=country_autocomplete)

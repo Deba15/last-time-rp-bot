@@ -228,13 +228,9 @@ async def transfer_state_ownership(
             await session.scalars(select(State).where(State.country_id == old_owner.id))
         ).all()
 
-        def _state_weight(st: State) -> float:
-            p = max(10_000, int(getattr(st, "current_population", None) or getattr(st, "base_population", None) or 10_000))
-            dev = max(0.5, float(getattr(st, "development_level", 3.0) or 3.0))
-            return p * (0.6 + dev * 0.15)
-
-        total_w = sum(_state_weight(s) for s in old_states)
-        this_w = _state_weight(state)
+        from simulation.megszallas import regio_suly
+        total_w = sum(regio_suly(s) for s in old_states)
+        this_w = regio_suly(state)
         share = 1.0 if len(old_states) <= 1 else clamp(this_w / max(1.0, total_w), 0.02, 0.98)
 
         # 1. Lakosság átvitele

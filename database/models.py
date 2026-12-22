@@ -119,6 +119,22 @@ class State(Base):
         return f"<State(id={self.id}, name='{self.name}', country_id={self.country_id})>"
 
 
+class BekesMegszallas(Base):
+    """Háború nélküli megszállás: a régió a tulajdonosé marad, a hasznát részben a megszálló kapja."""
+    __tablename__ = "bekes_megszallasok"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    state_id: Mapped[int] = mapped_column(Integer, ForeignKey("states.id"), index=True)
+    owner_id: Mapped[int] = mapped_column(Integer, ForeignKey("countries.id"), index=True)
+    occupier_id: Mapped[int] = mapped_column(Integer, ForeignKey("countries.id"), index=True)
+    kezdet_kor: Mapped[int] = mapped_column(Integer, default=0)
+    vege_kor: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)     # NULL: még tart
+    ado_arany: Mapped[float] = mapped_column(Float, default=0.5)
+    nyersanyag_arany: Mapped[float] = mapped_column(Float, default=1.0)
+    ellenallas: Mapped[float] = mapped_column(Float, default=0.0)
+    koltseg: Mapped[Optional[float]] = mapped_column(Float, nullable=True)      # évente; NULL: automatikus
+
+
 class Province(Base):
     """Represents a HOI4 map province."""
     __tablename__ = "provinces"
