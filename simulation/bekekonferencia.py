@@ -162,12 +162,13 @@ async def megnyit(session: AsyncSession, war, nyertes_oldal: str, keret: float, 
     teljes = max(1.0, sum(regio_suly(s) for s in sajat)
                  + sum(regio_suly(s) for o, s in volt if o.original_owner_id == vesztes_id))
     tetelek: Dict[str, dict] = {}
-    for tart, s in sorted([(s.country_id, s) for _, s in volt] + [(None, s) for s in sajat],
-                          key=lambda x: (x[0] is None, -regio_suly(x[1]))):
+    for tart, s, sajatja in sorted([(s.country_id, s, o.original_owner_id == vesztes_id) for o, s in volt]
+                                   + [(None, s, True) for s in sajat], key=lambda x: (x[0] is None, -regio_suly(x[1]))):
         if tart is not None:
             t = await session.get(Country, tart)
             tart = t.overlord_id if t.overlord_id in suly else tart
-        tetelek[f"r:{s.id}"] = {"nev": s.name, "ar": round(max(0.5, 100.0 * regio_suly(s) / teljes), 1), "tart": tart}
+        tetelek[f"r:{s.id}"] = {"nev": s.name, "ar": round(max(0.5, 100.0 * regio_suly(s) / teljes), 1), "tart": tart, "v": sajatja}
+    tetelek["annex"] = {"nev": f"Teljes annektálás: {vesztes.name} minden szabad régiója", "ar": 0}
     if not vesztes.overlord_id:
         tetelek["bab"] = {"nev": f"{vesztes.name} bábállam lesz", "ar": AR_BAB}
         rendszer = (vezeto.government_type or "democracy").lower()
@@ -198,8 +199,19 @@ async def megnyit(session: AsyncSession, war, nyertes_oldal: str, keret: float, 
 # Követelések
 # ---------------------------------------------------------------------------
 
+def annex_regiok(k: Bekekonferencia) -> List[str]:
+    """A vesztes ország régiói, amelyeket külön még senki nem követelt."""
+    foglalt = {x["k"] for x in k.olvas("kovetelesek")}
+    return [x for x, t in k.olvas("tetelek").items() if t.get("v") and x not in foglalt]
+
+
 def ar(k: Bekekonferencia, cid: int, kulcs: str) -> float:
-    t = k.olvas("tetelek")[kulcs]
+    tetelek = k.olvas("tetelek")
+    t = tetelek[kulcs]
+    if kulcs == "annex":               # egyben felár nélkül: az egész ország legfeljebb 100 pont
+        szabadok = annex_regiok(k)
+        elvitt = sum(t["ar"] for x, t in tetelek.items() if t.get("v") and x not in szabadok)
+        return round(max(0.5, min(100.0 - elvitt, sum(tetelek[x]["ar"] for x in szabadok))), 1)
     if not kulcs.startswith("r:"):
         return t["ar"]
     szorzo = SZORZO_SAJAT if t["tart"] == cid else SZORZO_TARS if t["tart"] else SZORZO_SZABAD
@@ -209,8 +221,13 @@ def ar(k: Bekekonferencia, cid: int, kulcs: str) -> float:
 def szabad(k: Bekekonferencia) -> List[str]:
     """A még senki által nem követelt tételek; jóvátételből mindig csak a következő rész."""
     foglalt = {x["k"] for x in k.olvas("kovetelesek")}
+    orszagnak = lambda x: x in ("bab", "korm", "lesz") or x.startswith("jov:")   # csak megmaradó országtól kérhető
     ki, jov = [], False
-    for kulcs in k.olvas("tetelek"):
+    for kulcs, t in k.olvas("tetelek").items():
+        if "annex" in foglalt and (orszagnak(kulcs) or t.get("v")):
+            continue
+        if kulcs == "annex" and (any(map(orszagnak, foglalt)) or not annex_regiok(k)):
+            continue
         if kulcs in foglalt or (kulcs.startswith("jov:") and jov):
             continue
         jov = jov or kulcs.startswith("jov:")
@@ -362,6 +379,10 @@ async def vegrehajt(session: AsyncSession, k: Bekekonferencia) -> Dict[str, Any]
     lista, tetelek = k.olvas("kovetelesek"), k.olvas("tetelek")
     regiok = {int(x["k"][2:]): x["ki"] for x in lista if x["k"].startswith("r:")}
     sorok: List[str] = []
+    annektalo = next((x["ki"] for x in lista if x["k"] == "annex"), None)
+    if annektalo:
+        regiok.update({int(x[2:]): annektalo for x in annex_regiok(k)})
+        sorok.append(f"🏴 **{(await session.get(Country, annektalo)).name}** annektálta **{vesztes.name}** területét.")
 
     vissza = await visszaad(session, war, kor, frozenset(regiok))
     for sid, ki in regiok.items():
@@ -414,8 +435,12 @@ async def vegrehajt(session: AsyncSession, k: Bekekonferencia) -> Dict[str, Any]
             from utils.formatters import format_currency
             sorok.append(f"💸 Jóvátétel **{c.name}** részére: {format_currency(rep.per_round_amount)} körönként, {JOVATETEL_KOR} körig.")
     else:
-        for a in (await session.scalars(select(Country).where(Country.overlord_id == vesztes.id))).all():
+        szabadult = (await session.scalars(select(Country).where(Country.overlord_id == vesztes.id))).all()
+        for a in szabadult:
             release_subject(a)
+        if szabadult:
+            sorok.append(f"🏳️ Uruk megszűnt, ezért független lett ({len(szabadult)}): " + ", ".join(a.name for a in szabadult[:12])
+                         + (" és még mások" if len(szabadult) > 12 else "") + ".")
         for modell in (MilitaryUnit, MilitaryVariant):
             for u in (await session.scalars(select(modell).where(modell.country_id == vesztes.id))).all():
                 u.active_count = u.reserve_count = u.training_count = 0
