@@ -27,7 +27,7 @@ IDEOLOGIES = {
 
 ELECTORAL = {
     # ---------------------------------------------------------------- nagyhatalmak
-    "USA": dict(gov="democracy", regime="Szövetségi elnöki köztársaság", system="többségi", seats=435, cycle=2, next=1922,
+    "USA": dict(gov="democracy", regime="Szövetségi elnöki köztársaság", system="többségi", seats=438, cycle=2, next=1922,
                 suffrage="általános", parties=[
                     ("REP", "Republikánus Párt", "lib", 58, True),
                     ("DEM", "Demokrata Párt", "konz", 38, False),

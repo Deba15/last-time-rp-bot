@@ -16,7 +16,7 @@ with open(_TERKEP_FAJL, encoding="utf-8") as _f:
 
 # a kis keleti államok felirata a térkép mellett: (x, y)
 KINT = {"VT": (752, 64), "NH": (770, 42), "MA": (893, 146), "RI": (893, 168), "CT": (893, 190), "NJ": (893, 212),
-        "DE": (893, 234), "MD": (893, 256)}
+        "DE": (893, 234), "MD": (893, 256), "PR": (835, 545)}
 ELTOLAS = {"MI": (6, 8), "FL": (2, -8), "LA": (-4, 4), "ID": (4, 10), "MN": (-6, 8), "WV": (2, 2), "NY": (2, 6)}
 
 CSS = """
@@ -78,8 +78,11 @@ def _terkep_svg(allamok: Dict[str, dict], szinek: Dict[str, str]) -> str:
     """allamok: kód -> {elnok, szaz?, atirva?}. A szoros államok csíkozottak."""
     alak, csik, felirat, vonal = [], [], [], []
     for kod, t in TERKEP["allamok"].items():
-        a = allamok[kod]
+        a = allamok.get(kod)
         nev, ev_db = U.ALLAMOK[kod][:2]
+        if not a:  # akkor még nem volt tagállam
+            alak.append(f'<path id="uv-{kod}" d="{t["d"]}" fill="#b9ae97"><title>{_e(nev)}: ekkor még nem volt tagállam</title></path>')
+            continue
         arany = sorted((a.get("szaz") or {}).values(), reverse=True)
         szoros = len(arany) > 1 and arany[0] - arany[1] < U.BILLEGO
         leiras = f"{nev}: {ev_db} elektor"
@@ -91,7 +94,8 @@ def _terkep_svg(allamok: Dict[str, dict], szinek: Dict[str, str]) -> str:
             x, y = KINT[kod]
             felirat.append(f'<text class="kinti" x="{x}" y="{y}">{kod} {ev_db}</text>')
             vx, vy = (x + 18, y + 5) if x < 800 else (x - 28, y - 5)
-            vonal.append(f'<path class="vonal" d="M{vx} {vy}L{t["x"]} {t["y"]}"/>')
+            if kod != "PR":
+                vonal.append(f'<path class="vonal" d="M{vx} {vy}L{t["x"]} {t["y"]}"/>')
         else:
             dx, dy = ELTOLAS.get(kod, (0, 7))
             felirat.append(f'<text class="szam" x="{t["x"] + dx}" y="{t["y"] + dy}">{ev_db}</text>')
@@ -124,11 +128,11 @@ def _mutato(elektor: Dict[str, int], nep: Dict[str, float], jeloltek: Dict[str, 
         kartyak.append(f'<div class="uv-jelolt {hely}" style="--szin:{szinek.get(p, U.HARMADIK_SZIN)}"><b>{_e(nev or nevek.get(p, p))}</b>'
                        f'<small>{_e((nevek.get(p, p) + ", ") if nev else "")}{_e(iranyzat.get(p, ""))}</small>'
                        f'<strong>{elektor[p]}</strong><small>elektor · a szavazatok {_tiz(nep.get(p, 0))}%-a</small></div>')
-    sav = "".join(f'<span style="width:{elektor[p] * 100 / U.OSSZES_ELEKTOR:.2f}%;background:{szinek.get(p, U.HARMADIK_SZIN)}"></span>'
+    sav = "".join(f'<span style="width:{elektor[p] * 100 / max(1, sum(elektor.values())):.2f}%;background:{szinek.get(p, U.HARMADIK_SZIN)}"></span>'
                   for p in sor if elektor[p])
     cimke = ", ".join(f"{jeloltek.get(p) or nevek.get(p, p)} {elektor[p]}" for p in sor)
     return (f'<div class="uv-jeloltek">{"".join(kartyak)}</div><div class="uv-mutato"><div class="uv-sav" role="img" aria-label="{_e(cimke)}">{sav}</div>'
-            f'<em>{U.GYOZELEMHEZ} kell a győzelemhez</em></div>')
+            f'<em>{U.tobbseg(elektor)} kell a győzelemhez</em></div>')
 
 
 def _tenyezo_tabla(sorok: List[dict], nevek: Dict[str, str], szinek: Dict[str, str], admin: bool) -> str:
@@ -207,7 +211,7 @@ async def _gm_blokk(session, country: Country, parties: List[PoliticalParty], mo
             f'<fieldset><legend>Kihirdetés előtti eredmény, {varo.year}</legend><p style="margin:4px 0">Győztes: <b>{_e(U.jelolt_nev(e, e["gyoztes"], nevek))}</b>. '
             f'Elektorok: {_e(U.elektor_sor(e, nevek))}.</p><form method="post" action="/valasztasok/usa" class="sor">'
             '<input type="hidden" name="muvelet" value="allam"><label>Állam<select name="allam">'
-            + _opciok(sorted(((k, f'{v[0]} ({v[1]}): {varo_adat["allamok"][k]["elnok"]}') for k, v in U.ALLAMOK.items()), key=lambda x: x[1]))
+            + _opciok(sorted(((k, f'{v[0]} ({v[1]}): {varo_adat["allamok"][k]["elnok"]}') for k, v in U.ALLAMOK.items() if k in varo_adat["allamok"]), key=lambda x: x[1]))
             + f'</select></label><label>Kié legyen<select name="part">{_opciok((p, U.jelolt_nev(e, p, nevek)) for p in e["elektor"])}</select></label>'
             '<button class="btn btn-sm" type="submit">Átírás</button></form></fieldset>')
     return (f'<details class="card uv-gm"{" open" if varo_html else ""}><summary><b>Játékvezetői szerkesztés: elnökválasztás {most["ev"]}</b></summary>'
@@ -264,7 +268,8 @@ REGIO_ALLAM = {
     393: ("MI",), 394: ("WI",), 395: ("IL",), 396: ("IN",), 362: ("VA",), 816: ("WV",), 363: ("NC",), 364: ("SC",), 365: ("GA",),
     366: ("FL",), 367: ("AL",), 368: ("TN",), 369: ("KY",), 370: ("MS",), 371: ("LA",), 372: ("AR",), 373: ("MO",), 374: ("OK",),
     375: ("TX",), 376: ("NM",), 377: ("AZ",), 378: ("CA",), 379: ("NV",), 380: ("UT",), 381: ("WY",), 382: ("CO",), 383: ("KS",),
-    384: ("NE",), 385: ("OR",), 386: ("WA",), 387: ("ID",), 388: ("MT",), 389: ("ND",), 390: ("SD",), 391: ("MN",), 392: ("IA",)}
+    384: ("NE",), 385: ("OR",), 386: ("WA",), 387: ("ID",), 388: ("MT",), 389: ("ND",), 390: ("SD",), 391: ("MN",), 392: ("IA",),
+    463: ("AK",), 629: ("HI",), 686: ("PR",)}
 
 
 async def vilagterkep_adat(session) -> dict:
@@ -285,6 +290,8 @@ async def vilagterkep_adat(session) -> dict:
         for hid, kodok in REGIO_ALLAM.items():
             db: Dict[str, int] = {}
             allamok = []
+            if not all(k in n["allamok"] for k in kodok):
+                continue  # akkor még nem volt tagállam
             for k in kodok:
                 a = n["allamok"][k]
                 db[a["elnok"]] = db.get(a["elnok"], 0) + U.ALLAMOK[k][1]
@@ -296,9 +303,10 @@ async def vilagterkep_adat(session) -> dict:
             regiok[hid] = {"n": sum(db.values()), "szin": szin(rang[0]), "masik": szin(rang[1]) if len(rang) > 1 else None,
                            "szoros": len(kodok) == 1 and allamok[0]["szoros"], "allamok": allamok}
         ki.append({"k": kulcs, "cimke": n["cimke"], "bev": n["bev"], "regiok": regiok,
+                   "osszes": sum(n["elektor"].values()), "kell": U.tobbseg(n["elektor"]),
                    "jeloltek": [{"nev": n["jeloltek"].get(p) or nevek.get(p, p), "part": nevek.get(p, p), "szin": szin(p),
                                  "elektor": n["elektor"][p], "szaz": round(n["nep"].get(p, 0), 1)} for p in sor]})
-    return {"nezetek": ki, "osszes": U.OSSZES_ELEKTOR, "kell": U.GYOZELEMHEZ}
+    return {"nezetek": ki}
 
 
 async def elnok_blokk(session, country: Country, parties: List[PoliticalParty], year: int, is_admin: bool, nezet: str) -> str:

@@ -96,6 +96,30 @@ async def init_db() -> None:
         await conn.run_sync(_magyar_regionevek)
         await conn.run_sync(_penznemek_1921)
         await conn.run_sync(_usa_iranyzatok)
+        await conn.run_sync(_usa_uj_allamok)
+
+
+def _usa_uj_allamok(sync_conn) -> None:
+    """Alaszka, Hawaii és Puerto Rico tagállam: 6 új szenátusi és 3 új képviselőházi hely egy futó játékban.
+    A meglévő helyekhez nem nyúl, és másodszorra nem csinál semmit."""
+    from simulation.usa_valasztas import HAZ, UJ_ALLAMOK
+    usa = sync_conn.execute(text("SELECT id FROM countries WHERE tag = 'USA'")).scalar()
+    if usa is None:
+        return
+    van = {r[0] for r in sync_conn.execute(text("SELECT DISTINCT allam FROM usa_szenatorok"))}
+    if van:  # üres táblát a szenatus_alapallapot tölt fel
+        for allam, (part, osztalyok) in UJ_ALLAMOK.items():
+            if allam not in van:
+                for o in osztalyok:
+                    sync_conn.execute(text("INSERT INTO usa_szenatorok (allam, osztaly, part) VALUES (:a, :o, :p)"),
+                                      {"a": allam, "o": o, "p": part})
+    if sync_conn.execute(text("UPDATE electoral_systems SET seats_total = :uj WHERE country_id = :c AND seats_total = 435"),
+                         {"uj": HAZ, "c": usa}).rowcount:
+        ossz = sync_conn.execute(text("SELECT SUM(seats) FROM political_parties WHERE country_id = :c"), {"c": usa}).scalar()
+        if ossz == 435:
+            for part, n in (("REP", 2), ("DEM", 1)):
+                sync_conn.execute(text("UPDATE political_parties SET seats = seats + :n WHERE country_id = :c AND short = :p"),
+                                  {"n": n, "c": usa, "p": part})
 
 
 def _usa_iranyzatok(sync_conn) -> None:

@@ -116,7 +116,7 @@ REGIO_HU = {
     # --- Amerika ---
     "North Carolina": "Észak-Karolina", "South Carolina": "Dél-Karolina", "North Dakota": "Észak-Dakota",
     "South Dakota": "Dél-Dakota", "West Virginia": "Nyugat-Virginia", "New England": "Új-Anglia", "New Mexico": "Új-Mexikó",
-    "California": "Kalifornia", "Pennsylvania": "Pennsylvania", "British Columbia": "Brit Columbia",
+    "California": "Kalifornia", "Alaska": "Alaszka", "Pennsylvania": "Pennsylvania", "British Columbia": "Brit Columbia",
     "Northern Ontario": "Észak-Ontario", "Southern Ontario": "Dél-Ontario", "Districts of Ontario": "Ontario kerületei",
     "Northern Manitoba": "Észak-Manitoba", "N. Saskatchewan": "Észak-Saskatchewan", "N.W Territories": "Északnyugati területek",
     "Yukon Territory": "Yukon", "Nord du Quebec": "Észak-Québec", "Ouest du Quebec": "Nyugat-Québec",

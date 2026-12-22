@@ -1,8 +1,9 @@
 """Az Egyesült Államok külön választási rendszere.
 
-- Elnökválasztás 4 évente (1924, 1928, …): tagállamonként a győztes viszi az elektorokat (531, 266 kell).
-- Képviselőház kétévente: 435 hely, tagállamonként egyéni kerületekben.
-- Szenátus kétévente a helyek harmada (96 hely, tagállamonként 2, három osztály).
+- Elnökválasztás 4 évente (1924, 1928, …): tagállamonként a győztes viszi az elektorokat (540, 271 kell).
+- Képviselőház kétévente: 438 hely, tagállamonként egyéni kerületekben.
+- Szenátus kétévente a helyek harmada (102 hely, tagállamonként 2, három osztály).
+- 51 tagállam: a 48 mellett Alaszka, Hawaii és Puerto Rico is (a játékban lettek tagállamok, UJ_ALLAMOK).
 
 A tagállamok politikai beállítottsága az 1920-as elnökválasztás republikánus aránya a két nagy párt
 szavazatain belül. Ezt tolja el (modell):
@@ -45,7 +46,11 @@ ALLAMOK = {
     "SC": ("Dél-Karolina", 9, 7, 4, 7, 3.9), "DE": ("Delaware", 3, 1, 4, 8, 57.0), "OK": ("Oklahoma", 10, 8, 5, 3, 53.0),
     "LA": ("Louisiana", 10, 8, 5, 4, 30.7), "MS": ("Mississippi", 10, 8, 5, 5, 14.3), "AL": ("Alabama", 12, 10, 5, 6, 31.7),
     "GA": ("Georgia", 14, 12, 5, 7, 28.7), "TX": ("Texas", 20, 18, 6, 3, 28.4), "FL": ("Florida", 6, 4, 6, 8, 33.0),
+    # 1920-ban még nem szavaztak: a hajlásuk becslés
+    "AK": ("Alaszka", 3, 1, 0, 0, 57.0), "HI": ("Hawaii", 3, 1, 6, 0, 62.0), "PR": ("Puerto Rico", 3, 1, 6, 10, 47.0),
 }
+# a játék közben felvett államok első szenátorai: (párt, a két hely osztálya); osztályonként így 34 hely jut
+UJ_ALLAMOK = {"AK": ("REP", (1, 2)), "HI": ("REP", (2, 3)), "PR": ("DEM", (3, 1))}
 # az 1920-as választás államonként: Harding (REP), Cox (DEM), Debs (SOC) százaléka; a maradék az egyéb jelölteké
 SZAVAZAT_1920 = {
     "AL": (31.4, 67.3, 1.0), "AZ": (55.6, 44.4, 0.3), "AR": (38.7, 58.5, 2.8), "CA": (66.2, 24.3, 6.8),
@@ -72,14 +77,14 @@ HARMADIK_SZIN = "#6a8a3a"
 REGIOK = {
     "eszakkelet": ("Északkelet", "ME VT NH MA RI CT NY NJ PA DE MD".split()),
     "kozepnyugat": ("Középnyugat", "OH IN IL MI WI MN IA MO ND SD NE KS".split()),
-    "del": ("Dél", "VA WV NC SC GA FL KY TN AL MS AR LA OK TX".split()),
-    "nyugat": ("Nyugat", "MT ID WY CO NM AZ UT NV WA OR CA".split()),
+    "del": ("Dél", "VA WV NC SC GA FL KY TN AL MS AR LA OK TX PR".split()),
+    "nyugat": ("Nyugat", "MT ID WY CO NM AZ UT NV WA OR CA AK HI".split()),
 }
 SZILARD_DEL = set("VA NC SC GA FL AL MS AR LA TX".split())
 HARMADIK_BONUSZ = 5.0   # ennyi pontot ér az országos jelölt a párt támogatottságán felül
 BILLEGO = 5.0           # ennél kisebb előnynél billegő egy állam
 
-assert OSSZES_ELEKTOR == 531 and HAZ == 435
+assert OSSZES_ELEKTOR == 540 and HAZ == 438 and SZENATUS == 102
 assert sorted(k for _, a in REGIOK.values() for k in a) == sorted(ALLAMOK)
 
 
@@ -268,14 +273,19 @@ def elektorok(allamok: Dict[str, dict], harmadik: Optional[str] = None) -> Dict[
     return ki
 
 
+def tobbseg(elektor: Dict[str, int]) -> int:
+    """Ennyi elektor kell a győzelemhez; a régi, 48 államos választásoknál 266."""
+    return sum(elektor.values()) // 2 + 1
+
+
 def gyoztes(adat: dict) -> None:
-    """Kitölti az elnök részt az államok alapján. Ha senkinek sincs meg a 266 elektor, a képviselőház dönt:
+    """Kitölti az elnök részt az államok alapján. Ha senkinek sincs meg a többsége, a képviselőház dönt:
     minden tagállam küldöttsége egy szavazat (XII. alkotmánykiegészítés)."""
     e = adat["elnok"]
     e["elektor"] = elektorok(adat["allamok"], e.get("harmadik"))
     elso = max(e["elektor"], key=e["elektor"].get)
     e.pop("haz", None)
-    if e["elektor"][elso] < GYOZELEMHEZ:
+    if e["elektor"][elso] < tobbseg(e["elektor"]):
         haz = {"REP": 0, "DEM": 0}
         for kod, a in adat["allamok"].items():
             haz["REP" if a.get("haz_rep", 0) * 2 > ALLAMOK[kod][2] else "DEM"] += 1
@@ -300,7 +310,7 @@ async def allam_atir(session: AsyncSession, el: Election, kod: str, part: str) -
     sor = await session.get(UsaValasztas, el.id)
     adat = json.loads(sor.adat_json) if sor else {}
     e = adat.get("elnok")
-    if not e or kod not in ALLAMOK or part not in e["elektor"]:
+    if not e or kod not in adat["allamok"] or part not in e["elektor"]:
         raise ValueError("Ismeretlen állam vagy jelölt.")
     adat["allamok"][kod].update(elnok=part, atirva=True)
     gyoztes(adat)
@@ -331,17 +341,22 @@ def _ket_part(parties: List[PoliticalParty]):
 
 
 async def szenatus_alapallapot(session: AsyncSession) -> List[UsaSzenator]:
-    """Ha még nincs, létrehozza az 1921-es szenátust (59 republikánus, 37 demokrata)."""
+    """Ha még nincs, létrehozza az 1921-es szenátust (59 republikánus, 37 demokrata) és az új államok helyeit."""
     sorok = list((await session.scalars(select(UsaSzenator))).all())
     if sorok:
         return sorok
-    sorrend = sorted(ALLAMOK, key=lambda k: ALLAMOK[k][5])  # a legdemokratább elöl
+    sorrend = sorted((k for k in ALLAMOK if k not in UJ_ALLAMOK), key=lambda k: ALLAMOK[k][5])  # a legdemokratább elöl
     dem_hely = 37
     for i, allam in enumerate(sorrend):
         o1, o2 = i % 3 + 1, (i + 1) % 3 + 1
         for osztaly in (o1, o2):
             part = "DEM" if dem_hely > 0 else "REP"
             dem_hely -= 1 if part == "DEM" else 0
+            s = UsaSzenator(allam=allam, osztaly=osztaly, part=part)
+            session.add(s)
+            sorok.append(s)
+    for allam, (part, osztalyok) in UJ_ALLAMOK.items():
+        for osztaly in osztalyok:
             s = UsaSzenator(allam=allam, osztaly=osztaly, part=part)
             session.add(s)
             sorok.append(s)
@@ -491,11 +506,11 @@ def osszefoglalo(adat: dict, nevek: Dict[str, str]) -> List[str]:
         gy = e["gyoztes"]
         ki = jelolt_nev(e, gy, nevek)
         if e.get("haz"):
-            sorok.append(f"Elnökválasztás: egyik jelölt sem érte el a {GYOZELEMHEZ} elektort, a képviselőház "
+            sorok.append(f"Elnökválasztás: egyik jelölt sem érte el a {tobbseg(e['elektor'])} elektort, a képviselőház "
                          f"**{ki}** jelöltet választotta elnökké. Elektorok: {elektor_sor(e, nevek)}.")
         else:
             sorok.append(f"Elnökválasztás: **{ki}** nyert. Elektorok: {elektor_sor(e, nevek)} "
-                         f"({GYOZELEMHEZ} kellett, összesen {OSSZES_ELEKTOR}).")
+                         f"({tobbseg(e['elektor'])} kellett, összesen {sum(e['elektor'].values())}).")
     szv = adat.get("szenatus_valasztas") or {}
     atbillent = [h for h in szv.get("helyek", []) if h["regi"] != h["uj"]]
     if szv.get("helyek"):
@@ -506,10 +521,10 @@ def osszefoglalo(adat: dict, nevek: Dict[str, str]) -> List[str]:
 
 
 async def haz_alapallapot(session: AsyncSession, country_id: int) -> None:
-    """Ha még egy párt sem kapott képviselőházi helyet, az 1921-es összetétel (67. kongresszus)."""
+    """Ha még egy párt sem kapott képviselőházi helyet, az 1921-es összetétel (67. kongresszus) és az új államok 3 helye."""
     parties = list((await session.scalars(select(PoliticalParty).where(PoliticalParty.country_id == country_id))).all())
     if not parties or any((p.seats or 0) > 0 for p in parties):
         return
-    alap = {"REP": 302, "DEM": 132, "SOC": 1}
+    alap = {"REP": 304, "DEM": 133, "SOC": 1}
     for p in parties:
         p.seats = alap.get(p.short, 0)

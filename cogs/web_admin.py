@@ -1296,14 +1296,14 @@ async def handle_dashboard(request: web.Request) -> web.Response:
               <a href="/valasztasok?orszag=USA&amp;terkep=${{encodeURIComponent(n.k)}}#elnok">Részletek</a></div>
             <div class="val-jel">${{n.jeloltek.map(j => `<div><strong>${{escH(j.nev)}}</strong>${{j.part !== j.nev ? escH(j.part) + '<br>' : ''}}
               <b style="color:${{j.szin}}">${{j.elektor}}</b> elektor, ${{szazalek(j.szaz)}}</div>`).join('')}}</div>
-            <div class="val-sav">${{n.jeloltek.map(j => `<span style="width:${{j.elektor * 100 / VAL.osszes}}%;background:${{j.szin}}"></span>`).join('')}}</div>
-            <div class="muted">${{VAL.kell}} elektor kell a győzelemhez. Csíkos: szoros állam. ${{escH(n.bev)}}</div>`;
+            <div class="val-sav">${{n.jeloltek.map(j => `<span style="width:${{j.elektor * 100 / n.osszes}}%;background:${{j.szin}}"></span>`).join('')}}</div>
+            <div class="muted">${{n.kell}} elektor kell a győzelemhez. Csíkos: szoros állam. ${{escH(n.bev)}}</div>`;
         }}
         function valValt(i) {{ valNezet = i; valPanel(); drawMap(); const st = ALL_STATES.find(s => s.id === selectedStateId); if (st) selectState(st); }}
         function valKozelit() {{
           // az Egyesült Államok a panel és az alsó sáv közé
           if (!mapReady || !VAL.nezetek.length) return;
-          const g = Object.keys(VAL.nezetek[valNezet].regiok).map(h => GEO[h]).filter(Boolean);
+          const g = Object.keys(VAL.nezetek[valNezet].regiok).filter(h => !['463', '629', '686'].includes(h)).map(h => GEO[h]).filter(Boolean);
           const x0 = Math.min(...g.map(a => a[0] - 2 * Math.sqrt(a[3]))), x1 = Math.max(...g.map(a => a[0] + 2 * Math.sqrt(a[3])));
           const y0 = Math.min(...g.map(a => a[1] - 2 * Math.sqrt(a[4]))), y1 = Math.max(...g.map(a => a[1] + 2 * Math.sqrt(a[4])));
           const rect = document.getElementById('worldMap').getBoundingClientRect();
@@ -2860,14 +2860,14 @@ async def _usa_blokk(session, country, parties, is_admin: bool = False, nezet: s
     haz_sor = sorted([p for p in parties if (p.seats or 0) > 0], key=lambda p: 0 if p.short == "DEM" else (2 if p.short == "REP" else 1))
     elnok_part = next((p.short for p in parties if p.in_government), "")
     haz = _parlament_blokk([(szin[p.short], p.seats, p.name, p.short == elnok_part) for p in haz_sor],
-                           "Képviselőház", "435 hely, kétévente") if haz_sor else \
+                           "Képviselőház", f"{U.HAZ} hely, kétévente") if haz_sor else \
         '<p class="muted">A képviselőház összetétele az első játékbeli választás után jelenik meg.</p>'
     szen = {}
     for s in szenatorok:
         szen[s.part] = szen.get(s.part, 0) + 1
     szen_blokk = _parlament_blokk([(szin.get(k, "#888"), szen[k], nevek.get(k, k), k == elnok_part)
                                    for k in sorted(szen, key=lambda k: 0 if k == "DEM" else 2)],
-                                  "Szenátus", "96 hely, kétévente a harmada")
+                                  "Szenátus", f"{U.SZENATUS} hely, kétévente a harmada")
     kov_osztaly = U.szenatusi_osztaly(year if year % 2 == 0 else year + 1)
     valt = ""
     if utolso_adat and utolso_adat.get("szenatus_valasztas", {}).get("helyek"):
