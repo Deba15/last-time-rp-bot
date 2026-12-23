@@ -193,10 +193,18 @@ class SubjectCog(commands.GroupCog, group_name="alattvalo",
                     dep = dependency_score(s, c, bonus)
                     delta = autonomy_growth(s, c, c.id in at_war, 1.0, bonus)
                     lines.append(_subject_line(s, dep, delta))
-                text = "\n".join(lines)
-                if len(text) > 1000:
-                    text = "\n".join(lines[:12]) + f"\n… és még {len(lines) - 12}"
-                embed.add_field(name=f"Alattvalók ({len(subs)})", value=text, inline=False)
+                # egy mezőbe legfeljebb 1024, az egész embedbe 6000 karakter fér
+                mezok, hossz = [""], 0
+                for n, sor in enumerate(lines):
+                    if hossz + len(sor) > 5000:
+                        mezok[-1] += f"\n… és még {len(lines) - n}"
+                        break
+                    if len(mezok[-1]) + len(sor) > 980:
+                        mezok.append("")
+                    mezok[-1] += ("\n" if mezok[-1] else "") + sor
+                    hossz += len(sor) + 1
+                for n, text in enumerate(mezok):
+                    embed.add_field(name=f"Alattvalók ({len(subs)})" if n == 0 else "\u200b", value=text, inline=False)
             if not c.overlord_id and not subs:
                 embed.description = "Független ország, nincsenek alattvalói."
             await interaction.response.send_message(embed=embed)
