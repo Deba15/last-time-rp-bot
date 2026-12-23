@@ -169,7 +169,7 @@ class KovetelesView(discord.ui.View):
         szabad = bk.szabad(k)
         regiok = [x for x in szabad if x.startswith("r:")]
         egyeb = [x for x in szabad if not x.startswith("r:")]
-        self.lapok = max(1, -(-len(regiok) // LAP))
+        self.lapok = max(1, -(-max(len(regiok), len(egyeb)) // LAP))
         self.lap = min(lap, self.lapok - 1)
 
         def opcio(x: str) -> discord.SelectOption:
@@ -179,7 +179,7 @@ class KovetelesView(discord.ui.View):
 
         if maradek > 0:
             for cim, lista in ((f"Régiók ({self.lap + 1}/{self.lapok}. lap)", regiok[self.lap * LAP:(self.lap + 1) * LAP]),
-                               ("Bábállam, jóvátétel és más feltételek", egyeb[:LAP])):
+                               ("Bábállam, jóvátétel és más feltételek", egyeb[self.lap * LAP:(self.lap + 1) * LAP])):
                 if lista:
                     s = discord.ui.Select(placeholder=cim, options=[opcio(x) for x in lista], min_values=1, max_values=min(maradek, len(lista)))
                     s.callback = self._valaszt(s)

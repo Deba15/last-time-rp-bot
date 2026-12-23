@@ -153,7 +153,7 @@ class CsomagView(discord.ui.View):
         t = self.tetelek
         szabad = [x for x in bk.kozos_szabad(t, self.csomag) if (t[x]["ad"] != self.cid) == self.kerek]
         regiok, egyeb = [x for x in szabad if x.startswith("r:")], [x for x in szabad if not x.startswith("r:")]
-        lapok = max(1, -(-len(regiok) // LAP))
+        lapok = max(1, -(-max(len(regiok), len(egyeb)) // LAP))
         self.lap = max(0, min(self.lap, lapok - 1))
         mit = "KÉREK" if self.kerek else "ADOK"
 
@@ -162,7 +162,7 @@ class CsomagView(discord.ui.View):
             return discord.SelectOption(label=t[x]["nev"][:100], value=x, description=leir)
 
         for cim, lista, fn in ((f"{mit}: régiók ({self.lap + 1}/{lapok}. lap)", regiok[self.lap * LAP:(self.lap + 1) * LAP], self._hozzaad),
-                               (f"{mit}: jóvátétel, bábállam és más", egyeb[:LAP], self._hozzaad),
+                               (f"{mit}: jóvátétel, bábállam és más", egyeb[self.lap * LAP:(self.lap + 1) * LAP], self._hozzaad),
                                ("Kivétel a csomagból", self.csomag[-LAP:], self._kivesz)):
             if lista:
                 s = discord.ui.Select(placeholder=cim, options=[opcio(x) for x in lista], min_values=1, max_values=len(lista))
