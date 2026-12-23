@@ -78,11 +78,27 @@ class SzavazoGomb(discord.ui.DynamicItem[discord.ui.Button], template=r"nsz:(?P<
             embed = await ugy_embed(session, ugy)
             await session.commit()
             tipus, cel_id, fut = ugy.tipus, ugy.cel_id, ugy.statusz == "szavazas"
+            statusz = ugy.statusz
         await interaction.response.edit_message(embed=embed, view=_gombok(self.ugy_id) if fut else None)
         if szoveg:
             await interaction.followup.send(f"🕊️ {szoveg}")
+            await dekretum(interaction.client, self.ugy_id, statusz, szoveg)
             await send_audit_log(interaction.client, "🕊️ Népszövetség", szoveg, discord.Color.blue())
             await _tagsag_rang(interaction.guild, tipus, cel_id)
+
+
+async def dekretum(bot, ugy_id: int, statusz: str, szoveg: str) -> None:
+    """Az elfogadott határozat és a mulasztás miatti szankció a dekrétumok csatornájába is kikerül."""
+    if statusz not in ("elfogadva", "felszolitva", "nem_teljesult"):
+        return
+    csatorna = bot.get_channel(N.DEKRETUM_ID)
+    if not csatorna:
+        return logger.warning("A dekrétumok csatornája nem érhető el (%s)", N.DEKRETUM_ID)
+    try:
+        await csatorna.send(embed=discord.Embed(title=f"📜 Népszövetségi határozat #{ugy_id}", description=szoveg[:4000],
+                                                color=discord.Color.gold()))
+    except discord.HTTPException:
+        logger.warning("A dekrétum nem ment ki (#%s)", ugy_id)
 
 
 def _gombok(ugy_id: int) -> discord.ui.View:
@@ -210,12 +226,13 @@ class NepszovetsegCog(commands.GroupCog, group_name="nepszovetseg", description=
         """A körzáráskor lezárult ügyek híre oda megy, ahol a szavazás volt."""
         async with get_session() as session:
             ugyek = (await session.scalars(select(NszUgy).where(NszUgy.ertesites.isnot(None)))).all()
-            kuldendo = [(u.csatorna_id, u.uzenet_id, u.ertesites, u.tipus, u.cel_id, await ugy_embed(session, u)) for u in ugyek]
+            kuldendo = [(u.csatorna_id, u.uzenet_id, u.ertesites, u.tipus, u.cel_id, await ugy_embed(session, u), u.id, u.statusz) for u in ugyek]
             for u in ugyek:
                 u.ertesites = None
             if ugyek:
                 await session.commit()
-        for csat, uz, szoveg, tipus, cel_id, embed in kuldendo:
+        for csat, uz, szoveg, tipus, cel_id, embed, uid, statusz in kuldendo:
+            await dekretum(self.bot, uid, statusz, szoveg)
             csatorna = self.bot.get_channel(csat) if csat else None
             if not csatorna:
                 continue
@@ -544,9 +561,10 @@ class NepszovetsegCog(commands.GroupCog, group_name="nepszovetseg", description=
             if not u or u.statusz not in ("szavazas", "gm"):
                 return await interaction.followup.send("❌ Ebben az ügyben most nincs mit eldönteni.")
             szoveg = await N.lezar(session, u, elfogadva, "GM-döntés", await _kor(session))
-            tipus, cel_id = u.tipus, u.cel_id
+            tipus, cel_id, statusz = u.tipus, u.cel_id, u.statusz
             await session.commit()
         await interaction.followup.send(f"🕊️ {szoveg}")
+        await dekretum(self.bot, ugy, statusz, szoveg)
         await send_audit_log(self.bot, "🕊️ Népszövetség: GM-döntés", f"GM: {interaction.user.mention}\n{szoveg}", discord.Color.blue())
         await _tagsag_rang(interaction.guild, tipus, cel_id)
 
@@ -577,6 +595,7 @@ class NepszovetsegCog(commands.GroupCog, group_name="nepszovetseg", description=
                 szoveg = f"🗳️ **{st.name}** marad **{regi.name}** része: {uj.name} csak {u.ertek:.1f}%-ot kapott."
             await session.commit()
         await interaction.followup.send(szoveg)
+        await dekretum(self.bot, ugy, "elfogadva", szoveg)
         await send_audit_log(self.bot, "🕊️ Népszavazás", f"GM: {interaction.user.mention}\n{szoveg}", discord.Color.blue())
 
 
