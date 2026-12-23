@@ -141,6 +141,10 @@ TERRAIN_LABELS_HU: Dict[str, str] = {
     "mountain": "Magashegység",
 }
 
+# Minden csataveszteség ennyivel szorzódik. Teljes értékkel (1.0) a szovjet–fengtieni háborúban a győztes
+# frontseregének 95%-a is odaveszett 37 támadás alatt.
+VESZTESEG_SZORZO = 0.4
+
 TACTIC_CONFIG: Dict[str, Dict[str, Any]] = {
     "standard": {
         "name": "⚔️ Általános frontális offenzíva",
@@ -718,8 +722,8 @@ async def _finalize_combat_outcome(
         base_progress = 0.0
         score_delta = -10.0 if is_key_battle_resolution else -6.0
 
-    att_loss_rate = clamp(base_att_loss * tactic_cfg["att_loss_mult"], 0.01, 0.65)
-    def_loss_rate = clamp(base_def_loss * tactic_cfg["def_loss_mult"], 0.01, 0.65)
+    att_loss_rate = clamp(base_att_loss * tactic_cfg["att_loss_mult"] * VESZTESEG_SZORZO, 0.01, 0.65)
+    def_loss_rate = clamp(base_def_loss * tactic_cfg["def_loss_mult"] * VESZTESEG_SZORZO, 0.01, 0.65)
     gained_progress = round(base_progress * (1.0 if is_key_battle_resolution else tactic_cfg["progress_mult"]), 1)
 
     att_lost_units = await _apply_battle_losses(
