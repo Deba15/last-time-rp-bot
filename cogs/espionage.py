@@ -28,6 +28,31 @@ def _modosito_nevek(nevek):
             ki.append(n)
     return ki
 
+
+async def _hadsereg_jelentes(session, target: Country, fuzz) -> list[tuple[str, str]]:
+    """A célország haderejének becslése embed-mezőkként: (cím, szöveg)."""
+    from cogs.military import DOCTRINE_LABELS, calculate_military_summary
+    from simulation.hadseregcsoport import _keszlet
+    db = lambda n: f"{max(1, round(fuzz(n))):,}" if n else "0"
+    o = await calculate_military_summary(session, target)
+    p = o["profile"]
+    osszes = (f"Aktív: `~{db(o['active_total'])}` | Tartalék: `~{db(o['reserve_total'])}` | Kiképzés alatt: `~{db(o['training_total'])}`\n"
+              f"Harcérték: szárazföld `~{fuzz(o['land_power']):,.0f}`, légierő `~{fuzz(o['air_power']):,.0f}`, "
+              f"flotta `~{fuzz(o['naval_power']):,.0f}`\n"
+              f"Doktrína: {DOCTRINE_LABELS.get(p.doctrine, p.doctrine or '?').split(' (')[0]} | Erődítés: `{p.fortification_level or 0}/10`")
+    keszlet = [k for k in (await _keszlet(session, target.id)).values() if k["aktiv"] or k["tartalek"]]
+    keszlet.sort(key=lambda k: -(k["aktiv"] + k["tartalek"]))
+    sorok, hossz = [], 0
+    for n, k in enumerate(keszlet):
+        sor = f"• {k['nev']}: `~{db(k['aktiv'])}`" + (f" (+`~{db(k['tartalek'])}` tartalék)" if k["tartalek"] else "")
+        if hossz + len(sor) > 980:
+            sorok.append(f"… és még {len(keszlet) - n} fajta")
+            break
+        sorok.append(sor)
+        hossz += len(sor) + 1
+    return [("🪖 Becsült haderő", osszes), ("Alakulatok", "\n".join(sorok) or "Nincs bevethető alakulata.")]
+
+
 class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
     """Quality-based intelligence and counter-intelligence commands."""
 
@@ -173,9 +198,10 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
                 active_mods = (await session.execute(
                     select(Modifier.name).where(Modifier.country_id == target.id, Modifier.is_active == True)
                 )).scalars().all()
+                fuzz = lambda v: v * random.uniform(0.92, 1.08)
+                hadsereg = await _hadsereg_jelentes(session, target, fuzz)
                 await session.commit()
 
-                fuzz = lambda v: v * random.uniform(0.92, 1.08)
                 est_gdp = fuzz(target.gdp or 0.0)
                 est_treasury = fuzz(target.treasury or 0.0)
                 est_stab = clamp(fuzz(nz(target.stability, 0.5)), 0.0, 1.0)
@@ -190,6 +216,8 @@ class EspionageCog(commands.GroupCog, group_name="hirszerzes"):
                 embed.add_field(name="Becsült kassza", value=format_currency(est_treasury, target.currency_symbol), inline=True)
                 embed.add_field(name="Becsült stabilitás", value=f"{est_stab*100:.0f}%", inline=True)
                 embed.add_field(name="Becsült technológia", value=f"{est_tech:.1f}/10", inline=True)
+                for cim, szoveg in hadsereg:
+                    embed.add_field(name=cim, value=szoveg, inline=False)
                 mod_names = ", ".join(_modosito_nevek(active_mods)) or "Nem észleltünk aktív módosítót."
                 embed.add_field(name="Észlelt módosítók", value=mod_names[:1024], inline=False)
 
