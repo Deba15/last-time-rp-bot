@@ -32,6 +32,7 @@ from simulation.utils import clamp
 from simulation.kina_nev import PEKING_STATE, pekingi_nev_frissites
 from utils.permissions import gm_only
 from simulation import bekekonferencia as bk
+from utils.targyalas_ui import TargyalasGomb, targyalas_embed, targyalas_kihirdet, targyalas_panel
 from utils.beke_ui import (
     FELTETEL, ZAR, BekeAjanlatGomb, KonferenciaGomb, MegadasView, ajanlat_view, bekekotes, dm, kapitulacio_utan, kihirdet,
     konferencia_embed, panel,
@@ -1434,7 +1435,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
         self.bot.tree.remove_command(self.battle_rp_ctx.name, type=self.battle_rp_ctx.type)
 
     async def cog_load(self) -> None:
-        self.bot.add_dynamic_items(KonferenciaGomb, BekeAjanlatGomb)
+        self.bot.add_dynamic_items(KonferenciaGomb, BekeAjanlatGomb, TargyalasGomb)
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
@@ -2182,13 +2183,11 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             return c, war, "❌ Csak a háború két fő hadviselője köthet békét."
         return c, war, None
 
-    @app_commands.command(name="offer_peace", description="Békeajánlat az ellenség vezetőjének (az AI azonnal válaszol)")
+    @app_commands.command(name="offer_peace", description="Békekonferencia kérése vagy megadás követelése (az AI azonnal válaszol)")
     @app_commands.autocomplete(war_id=active_war_autocomplete)
     @app_commands.choices(terms=[
-        app_commands.Choice(name="🕊️ Fehér béke (az elfoglalt régiók visszakerülnek)", value="white_peace"),
-        app_commands.Choice(name="🗺️ Mindenki megtartja, amit elfoglalt", value="annex_occupied"),
-        app_commands.Choice(name="💸 Elfoglalt régiók + jóvátétel (a kevesebb pontú fél fizet)", value="reparations_and_occupied"),
-        app_commands.Choice(name="🏳️ Megadás követelése (békekonferencia)", value="surrender"),
+        app_commands.Choice(name="🕊️ Békekonferencia (közösen egyeztek meg a feltételekről)", value="conference"),
+        app_commands.Choice(name="🏳️ Megadás követelése (a győztesek pontokból követelnek)", value="surrender"),
     ])
     async def offer_peace(self, interaction: discord.Interaction, war_id: int, terms: app_commands.Choice[str]):
         await interaction.response.defer()
@@ -2202,15 +2201,18 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                           "Az ajánlat 48 óráig él.")
                 uid, ajanlo_id, wid = ellen.discord_user_id, en.id, war.id
             else:
-                igen, ok = await bk.ai_beke(session, war, ellen, terms.value)
-                if not igen:
-                    return await interaction.followup.send(f"⚔️ **{ellen.name}** (AI) elutasította a békét: {ok}.")
+                if terms.value == "surrender":
+                    igen, ok = await bk.ai_megadas(session, war, ellen)
+                    if not igen:
+                        return await interaction.followup.send(f"⚔️ **{ellen.name}** (AI) elutasította: {ok}.")
                 r = await bekekotes(session, war, en.id, terms.value)
                 await session.commit()
                 uid, nev = None, ellen.name
         if uid:
             await interaction.followup.send(f"<@{uid}> {szoveg}", view=ajanlat_view(wid, ajanlo_id, terms.value))
             return await dm(self.bot, uid, szoveg, view=ajanlat_view(wid, ajanlo_id, terms.value))
+        if terms.value == "conference":
+            return await targyalas_kihirdet(interaction, r["kid"], f"🕊️ **{nev}** (AI) asztalhoz ült.")
         if "kid" in r:
             return await kihirdet(interaction, r["kid"], f"🏳️ **{nev}** (AI) megadta magát.")
         await interaction.followup.send(r["szoveg"])
@@ -2232,12 +2234,13 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
     async def conference(self, interaction: discord.Interaction):
         await interaction.response.defer()
         async with get_session() as session:
-            lista = [(k.id, await konferencia_embed(session, k)) for k in (await session.scalars(
+            lista = [(await targyalas_embed(session, k), targyalas_panel(k)) if k.nyertes_oldal == "kozos"
+                     else (await konferencia_embed(session, k), panel(k.id)) for k in (await session.scalars(
                 select(bk.Bekekonferencia).where(bk.Bekekonferencia.status == "nyitott").limit(5))).all()]
         if not lista:
             return await interaction.followup.send("🕊️ Most nem zajlik békekonferencia.", ephemeral=True)
-        for kid, e in lista:
-            await interaction.followup.send(embed=e, view=panel(kid))
+        for e, v in lista:
+            await interaction.followup.send(embed=e, view=v)
 
     # -----------------------------------------------------------------
     # 7. GM PARANCSOK: Ütemezés, Régióátadás, Kényszerített béke

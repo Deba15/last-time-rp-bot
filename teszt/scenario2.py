@@ -130,13 +130,12 @@ async def FORGATOKONYV(h, KOR, osszesito):
         await run(tamado, "war declare", cel="diplo", target_tag=vedo, casus_belli=cb, war_name=nev)
         haboruk[nev] = Haboru(nev, tamado, vedo, KOR["n"])
 
-    async def beke(nev, ajanlo, elfogado, feltetel):
+    async def beke(nev, ajanlo, elfogado):
         w = war_id(nev)
         if not w or w[1] != "active":
             return
-        k = f"beke_{nev}"
-        await run(ajanlo, "war offer_peace", cel="diplo", view_kulcs=k, war_id=w[0], terms=feltetel)
-        await kattint(elfogado, k, "Aláírás")
+        # a rögzített történethez a GM zárja le: mindenki megtartja, amit elfoglalt
+        await run("GM", "war force_peace", war_id=w[0])
 
     async def szovetseges(nev, hivo, hivott):
         w = war_id(nev)
@@ -235,7 +234,7 @@ async def FORGATOKONYV(h, KOR, osszesito):
             await run("GER", "economy monetary", muvelet="print", osszeg=50_000_000_000, megj="A hiperinfláció csúcsa")
             await run("GER", "economy crisis")
             await szerzodes("GER", "SOV", "economic_aid", "Rapallói szerződés")
-            await beke("Görög–török háború", "TUR", "GRE", "annex_occupied")
+            await beke("Görög–török háború", "TUR", "GRE")
         if kor == 3:
             await run("GM", "rp-gm event", country_tag="GER", description="A francia–belga csapatok megszállják a Ruhr-vidéket")
             await run("GM", "economy impose_reparations", payer_tag="GER", receiver_tag="FRA", total_amount=30_000_000_000, rounds=10, war_name="Versailles-i jóvátétel")
@@ -258,7 +257,7 @@ async def FORGATOKONYV(h, KOR, osszesito):
         if kor == 11:
             await hadüzenet("JAP", "CHI", "Határincidens", "Mandzsúriai incidens")
         if kor == 12:
-            await beke("Mandzsúriai incidens", "JAP", "CHI", "annex_occupied")
+            await beke("Mandzsúriai incidens", "JAP", "CHI")
         if kor == 13:
             await run("GER", "szervezet kilep", org_tag="NSZ")
             await run("JAP", "szervezet kilep", org_tag="NSZ")
@@ -292,15 +291,15 @@ async def FORGATOKONYV(h, KOR, osszesito):
             await hadüzenet("SOV", "POL", "Területi revízió", "Szovjet bevonulás Lengyelországba")
             await run("GM", "war status")
         if kor == 20:
-            await beke("Lengyel hadjárat", "GER", "POL", "annex_occupied")
-            await beke("Szovjet bevonulás Lengyelországba", "SOV", "POL", "annex_occupied")
+            await beke("Lengyel hadjárat", "GER", "POL")
+            await beke("Szovjet bevonulás Lengyelországba", "SOV", "POL")
             await hadüzenet("GER", "FRA", "Megelőző csapás", "Nyugati hadjárat")
             await run("GER", "szervezet alapit", cel="diplo", tag="TENG", nev="Tengelyhatalmak", tipus="military_alliance", tagdij_szazalek=1)
             await szervezet_meghiv("GER", "TENG", ["ITA", "JAP", "HUN"])
             await hadüzenet("ITA", "GRE", "Területi revízió", "Görög–olasz háború")
             await szovetseges("Görög–olasz háború", "GRE", "ENG")
         if kor == 21:
-            await beke("Nyugati hadjárat", "GER", "FRA", "annex_occupied")
+            await beke("Nyugati hadjárat", "GER", "FRA")
             await hadüzenet("ENG", "GER", "Ideológiai háború", "Brit–német háború")
             await hadüzenet("GER", "SOV", "Ideológiai háború", "Barbarossa")
             await szovetseges("Barbarossa", "GER", "HUN")
@@ -314,12 +313,12 @@ async def FORGATOKONYV(h, KOR, osszesito):
             await run("USA", "economy budget_set", hadugy=20)
             await run("USA", "economy debt", muvelet="borrow", osszeg=50_000_000_000, megj="Hadikötvények")
         if kor == 23:
-            await beke("Görög–olasz háború", "ITA", "GRE", "white_peace")
+            await beke("Görög–olasz háború", "ITA", "GRE")
         if kor == 25:
-            await beke("Barbarossa", "SOV", "GER", "annex_occupied")
-            await beke("Brit–német háború", "ENG", "GER", "white_peace")
-            await beke("Csendes-óceáni háború", "USA", "JAP", "annex_occupied")
-            await beke("Második kínai–japán háború", "CHI", "JAP", "white_peace")
+            await beke("Barbarossa", "SOV", "GER")
+            await beke("Brit–német háború", "ENG", "GER")
+            await beke("Csendes-óceáni háború", "USA", "JAP")
+            await beke("Második kínai–japán háború", "CHI", "JAP")
             await run("GM", "economy impose_reparations", payer_tag="GER", receiver_tag="SOV", total_amount=10_000_000_000, rounds=5, war_name="Potsdami jóvátétel")
             await run("GM", "economy impose_reparations", payer_tag="HUN", receiver_tag="SOV", total_amount=300_000_000, rounds=6, war_name="Párizsi béke")
             await run("HUN", "economy monetary", muvelet="print", osszeg=5_000_000_000, megj="Pengő-hiperinfláció")
@@ -347,7 +346,7 @@ async def FORGATOKONYV(h, KOR, osszesito):
             await kattint("SOV", "komi_kick", "Szavazás lezárása")
             await hadüzenet("SYR", "PAL", "Területi revízió", "Arab–izraeli háború")
         if kor == 29:
-            await beke("Arab–izraeli háború", "SYR", "PAL", "white_peace")
+            await beke("Arab–izraeli háború", "SYR", "PAL")
             await run("USA", "szervezet alapit", cel="diplo", tag="NATO", nev="Észak-atlanti Szerződés Szervezete", tipus="military_alliance", tagdij_szazalek=1)
             await szervezet_meghiv("USA", "NATO", ["ENG", "FRA", "ITA"])
             await run("SOV", "military produce", unit="bomber", count=5, megj="Az első szovjet atombomba-hordozók")

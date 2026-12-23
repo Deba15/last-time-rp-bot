@@ -363,12 +363,47 @@ async def lezar(session: AsyncSession, war, kor: int, leiras: str) -> None:
                          description=f"Békekötés ({war.name}): {leiras}"))
 
 
+async def _kotelezettsegek(session: AsyncSession, war, kor: int, c: Country, lista: List[Tuple[str, int]],
+                            rendszer: Optional[str]) -> List[str]:
+    """Az ország vállalásai: [(fajta, a másik fél)], ahol a fajta bab / korm / lesz / jov."""
+    from cogs.internal_affairs import sync_ideology_modifiers
+    from cogs.military import get_or_create_profile
+    from simulation.crisis import impose_war_reparation
+    from simulation.subjects import make_subject
+    from utils.formatters import format_currency
+    sorok: List[str] = []
+    jov: Dict[int, int] = {}
+    for fajta, ki_id in lista:
+        ki = await session.get(Country, ki_id)
+        if fajta == "jov":
+            jov[ki.id] = jov.get(ki.id, 0) + 1
+        elif fajta == "bab":
+            for a in (await session.scalars(select(Country).where(Country.overlord_id == c.id))).all():
+                make_subject(a, ki, a.subject_type or "colony", float(a.autonomy or 0.0), a.tribute_rate)
+            make_subject(c, ki, "puppet", autonomy=0.0)
+            sorok.append(f"🔗 **{c.name}** **{ki.name}** bábállama lett.")
+        elif fajta == "korm":
+            c.government_type = rendszer
+            c.ideology = None
+            await sync_ideology_modifiers(session, c, kor)
+            sorok.append(f"🏛️ **{c.name}** új államrendje: {RENDSZER.get(rendszer, rendszer)}.")
+        elif fajta == "lesz":
+            prof = await get_or_create_profile(session, c.id)
+            prof.treaty_restricted = True
+            prof.conscription_rate = min(float(prof.conscription_rate or 0.015), 0.015)
+            sorok.append(f"📜 **{c.name}** hadserege békeszerződéses korlátozás alá került.")
+    for cid, n in jov.items():
+        ki = await session.get(Country, cid)
+        rep = await impose_war_reparation(session, c.id, cid, float(c.gdp or 0.0) * JOVATETEL_LEPES * n,
+                                          JOVATETEL_KOR, f"{war.name}, jóvátétel", kor)
+        sorok.append(f"💸 **{c.name}** jóvátételt fizet **{ki.name}** részére: {format_currency(rep.per_round_amount)} körönként, {JOVATETEL_KOR} körig.")
+    return sorok
+
+
 async def vegrehajt(session: AsyncSession, k: Bekekonferencia) -> Dict[str, Any]:
     """Életbe lépteti a békeszerződést."""
-    from cogs.internal_affairs import sync_ideology_modifiers
-    from cogs.military import MilitaryUnit, MilitaryVariant, get_or_create_profile
+    from cogs.military import MilitaryUnit, MilitaryVariant
     from cogs.war import War, finalize_country_dissolution, transfer_state_ownership
-    from simulation.crisis import impose_war_reparation
     from simulation.subjects import make_subject, release_subject
 
     war = await session.get(War, k.war_id)
@@ -408,32 +443,8 @@ async def vegrehajt(session: AsyncSession, k: Bekekonferencia) -> Dict[str, Any]
     maradt = (await session.scalars(select(State.id).where(State.country_id == vesztes.id).limit(1))).first() is not None
     megszunt = not maradt
     if maradt:
-        jov: Dict[int, int] = {}
-        for x in lista:
-            ki = await session.get(Country, x["ki"])
-            if x["k"].startswith("jov:"):
-                jov[ki.id] = jov.get(ki.id, 0) + 1
-            elif x["k"] == "bab":
-                for a in (await session.scalars(select(Country).where(Country.overlord_id == vesztes.id))).all():
-                    make_subject(a, ki, a.subject_type or "colony", float(a.autonomy or 0.0), a.tribute_rate)
-                make_subject(vesztes, ki, "puppet", autonomy=0.0)
-                sorok.append(f"🔗 **{vesztes.name}** **{ki.name}** bábállama lett.")
-            elif x["k"] == "korm":
-                vesztes.government_type = tetelek["korm"]["uj"]
-                vesztes.ideology = None
-                await sync_ideology_modifiers(session, vesztes, kor)
-                sorok.append(f"🏛️ **{vesztes.name}** új államrendje: {RENDSZER.get(tetelek['korm']['uj'], tetelek['korm']['uj'])}.")
-            elif x["k"] == "lesz":
-                prof = await get_or_create_profile(session, vesztes.id)
-                prof.treaty_restricted = True
-                prof.conscription_rate = min(float(prof.conscription_rate or 0.015), 0.015)
-                sorok.append(f"📜 **{vesztes.name}** hadserege békeszerződéses korlátozás alá került.")
-        for cid, n in jov.items():
-            c = await session.get(Country, cid)
-            rep = await impose_war_reparation(session, vesztes.id, cid, float(vesztes.gdp or 0.0) * JOVATETEL_LEPES * n,
-                                              JOVATETEL_KOR, f"{war.name}, jóvátétel", kor)
-            from utils.formatters import format_currency
-            sorok.append(f"💸 Jóvátétel **{c.name}** részére: {format_currency(rep.per_round_amount)} körönként, {JOVATETEL_KOR} körig.")
+        sorok += await _kotelezettsegek(session, war, kor, vesztes, [(x["k"].split(":")[0], x["ki"]) for x in lista],
+                                        (tetelek.get("korm") or {}).get("uj"))
     else:
         szabadult = (await session.scalars(select(Country).where(Country.overlord_id == vesztes.id))).all()
         for a in szabadult:
@@ -457,22 +468,155 @@ async def vegrehajt(session: AsyncSession, k: Bekekonferencia) -> Dict[str, Any]
 
 
 # ---------------------------------------------------------------------------
-# Tárgyalásos béke: az AI válasza
+# Közös megegyezéses konferencia: nincs vesztes és nincs pont, a két fél csomagokat küld egymásnak.
+# A tétel "ad" mezője mondja meg, ki vállalja; a "kovetelesek" itt a csomagban lévő kulcsok listája.
 # ---------------------------------------------------------------------------
 
-async def ai_beke(session: AsyncSession, war, ai: Country, feltetel: str) -> Tuple[bool, str]:
-    """Az AI vezette fél válasza egy ajánlatra."""
+async def megnyit_kozos(session: AsyncSession, war, kezdo_id: int) -> Bekekonferencia:
+    from simulation.megszallas import regio_suly
+    oldal = await _oldalak(session, war)
+    a, b = await session.get(Country, war.attacker_id), await session.get(Country, war.defender_id)
+    elfoglalt = await _elfoglalt(session, war)
+    cserelt = {s.id for _, s in elfoglalt}
+    tetelek: Dict[str, dict] = {}
+    for x, y, ellen in ((a, b, "defender"), (b, a, "attacker")):      # x vállalja, y kapja
+        sajat = [s for s in (await session.scalars(select(State).where(State.country_id == x.id))).all() if s.id not in cserelt]
+        volt = [(o, s) for o, s in elfoglalt if oldal.get(o.original_owner_id) not in (ellen, None) and oldal[s.country_id] == ellen]
+        teljes = max(1.0, sum(map(regio_suly, sajat)) + sum(regio_suly(s) for o, s in volt if o.original_owner_id == x.id))
+        for tart, s in sorted([(s.country_id, s) for _, s in volt] + [(None, s) for s in sajat],
+                              key=lambda t: (t[0] is None, -regio_suly(t[1]))):
+            kap = y.id
+            if tart:                       # amit szövetséges foglalt el, az övé marad; az alattvalóé az uráé
+                t = await session.get(Country, tart)
+                kap = t.overlord_id if t.overlord_id and oldal.get(t.overlord_id) == ellen else t.id
+            tetelek[f"r:{s.id}"] = {"nev": s.name, "ar": round(max(0.1, 100.0 * regio_suly(s) / teljes), 1), "tart": tart, "ad": x.id, "kap": kap}
+        if y.overlord_id == x.id:
+            tetelek[f"fug:{x.id}"] = {"nev": f"{y.name} független lesz", "ar": 20.0, "ad": x.id, "kap": y.id}
+        if not x.overlord_id and y.overlord_id != x.id:
+            tetelek[f"bab:{x.id}"] = {"nev": f"{x.name} bábállam lesz", "ar": AR_BAB, "ad": x.id, "kap": y.id}
+        rendszer = (y.government_type or "democracy").lower()
+        if rendszer != (x.government_type or "").lower():
+            tetelek[f"korm:{x.id}"] = {"nev": f"Kormányváltás ({x.name}): {RENDSZER.get(rendszer, rendszer)}", "ar": AR_KORMANY,
+                                       "ad": x.id, "kap": y.id, "uj": rendszer}
+        for n in range(1, JOVATETEL_MAX + 1):
+            tetelek[f"jov:{x.id}:{n}"] = {"nev": f"{x.name} jóvátétele: a GDP-je 10%-a, {JOVATETEL_KOR} kör alatt ({n}. rész)", "ar": AR_JOVATETEL,
+                                          "ad": x.id, "kap": y.id}
+        tetelek[f"lesz:{x.id}"] = {"nev": f"Leszerelés ({x.name}): fegyverkorlátozás", "ar": AR_LESZERELES, "ad": x.id, "kap": y.id}
+        for c in (await session.scalars(select(Country).where(Country.overlord_id == x.id, Country.status == "active"))).all():
+            if c.id != y.id and oldal.get(c.id) != ellen:
+                ar_ = clamp(60.0 * float(c.gdp or 0.0) / max(1.0, float(x.gdp or 0.0)), 2.0, 25.0)
+                tetelek[f"a:{c.id}"] = {"nev": f"Alattvaló átadása: {c.name}", "ar": round(ar_, 1), "ad": x.id, "kap": y.id}
+    war.status = "conference"
+    k = Bekekonferencia(war_id=war.id, vesztes_id=war.defender_id, nyertes_oldal="kozos", ok="közös megegyezés", keret=0.0,
+                        soros=kezdo_id, lepes=1, lepes_kezdet=datetime.datetime.utcnow(), status="nyitott")
+    for mezo, ertek in (("pontok", {}), ("sorrend", [a.id, b.id]), ("kesz", []), ("tetelek", tetelek), ("kovetelesek", [])):
+        k.ir(mezo, ertek)
+    session.add(k)
+    session.add(RoundLog(round_number=await _kor(session), country_id=kezdo_id, event_type="PEACE_TREATY",
+                         description=f"Béketárgyalás kezdődött ({war.name})"))
+    await session.flush()
+    return k
+
+
+def kozos_szabad(tetelek: Dict[str, dict], csomag: List[str]) -> List[str]:
+    """Ami még a csomagba tehető. Jóvátételből országonként csak a következő rész."""
+    ki, jov = [], set()
+    for x, t in tetelek.items():
+        if x in csomag or (x.startswith("jov:") and t["ad"] in jov):
+            continue
+        if x.startswith("jov:"):
+            jov.add(t["ad"])
+        ki.append(x)
+    return ki
+
+
+def kozos_hiba(tetelek: Dict[str, dict], csomag: List[str]) -> Optional[str]:
+    if sum(x.startswith("bab:") for x in csomag) > 1:
+        return "A két ország nem lehet egymás bábállama."
+    for cid in {t["ad"] for t in tetelek.values()}:
+        ove = [x for x, t in tetelek.items() if x.startswith("r:") and t["ad"] == cid]
+        if ove and all(x in csomag for x in ove):
+            return "Legalább egy régiónak mindkét országnál maradnia kell. Teljes annektáláshoz megadás vagy kapituláció kell."
+    return None
+
+
+def kozos_kuld(k: Bekekonferencia, csomag: List[str], kinek: int) -> None:
+    k.ir("kovetelesek", csomag)
+    k.soros = kinek
+    k.lepes += 1
+    k.lepes_kezdet = datetime.datetime.utcnow()
+
+
+async def ai_csomag(session: AsyncSession, k: Bekekonferencia, ai: Country) -> Tuple[bool, str]:
+    """Az AI annyit enged, amennyire rosszul áll a háborúban; ha nyerésre áll, ő vár cserébe valamit."""
+    from cogs.war import War
+    war = await session.get(War, k.war_id)
+    tetelek, csomag = k.olvas("tetelek"), k.olvas("kovetelesek")
+    masik = await session.get(Country, next(c for c in k.olvas("sorrend") if c != ai.id))
+    meret = clamp(float(masik.gdp or 1.0) / max(1.0, float(ai.gdp or 1.0)), 0.1, 3.0)
+    ad = sum(tetelek[x]["ar"] for x in csomag if tetelek[x]["ad"] == ai.id)
+    # csak a valódi ellenérték számít: a másik fél leszerelése vagy kormányváltása nem fizetség
+    kap = sum(tetelek[x]["ar"] for x in csomag if tetelek[x]["ad"] != ai.id and x.split(":")[0] in ("r", "a", "jov")) * meret
     tamado = ai.id == war.attacker_id
     en, o = float(war.attacker_war_score or 0), float(war.defender_war_score or 0)
     en, o = (en, o) if tamado else (o, en)
     faradt = float((war.attacker_exhaustion if tamado else war.defender_exhaustion) or 0.0)
     arany, hatar = await kapitulacio_allas(session, war, ai)
-    baj = arany / hatar
-    vesztett = arany > 0
-    if feltetel == "white_peace":
-        return (en - o < 20 or faradt >= 0.4), "jól áll a háborúban, nem ad vissza semmit"
-    if feltetel == "annex_occupied":
-        return (not vesztett or o >= 40 or baj >= 0.5), "nem mond le az elveszett régióiról, amíg nem áll rosszabbul"
-    if feltetel == "reparations_and_occupied":
-        return (en > o or o >= 60 or baj >= 0.7), "ekkora veszteség mellett még nem fizet"
-    return (o >= 75 or baj >= 0.8), "még nem adja meg magát"
+    enged = 6.0 + 0.3 * (o - en) + 50.0 * arany / hatar + 10.0 * faradt
+    if ad - kap <= enged:
+        return True, ""
+    if enged < 0:
+        return False, "nyerésre áll, ezért cserébe többet vár"
+    return False, "túl sokat kérsz tőle" if ad - kap > 2 * enged + 5 else "ez még kicsit sok neki"
+
+
+async def vegrehajt_kozos(session: AsyncSession, k: Bekekonferencia) -> Dict[str, Any]:
+    """Életbe lépteti az aláírt csomagot."""
+    from cogs.war import War, transfer_state_ownership
+    from simulation.subjects import make_subject, release_subject
+    war = await session.get(War, k.war_id)
+    kor, oldal = await _kor(session), await _oldalak(session, war)
+    tetelek, csomag = k.olvas("tetelek"), k.olvas("kovetelesek")
+    regiok = {int(x[2:]): tetelek[x]["kap"] for x in csomag if x.startswith("r:")}
+    sorok: List[str] = []
+    vissza = await visszaad(session, war, kor, frozenset(regiok))
+    kapott: Dict[int, List[str]] = {}
+    for sid, ki in regiok.items():
+        s = await session.get(State, sid)
+        if s.country_id not in oldal:      # közben harmadik félhez került
+            continue
+        if s.country_id != ki:
+            await transfer_state_ownership(session, s, await session.get(Country, ki), kor, f"Békekonferencia ({war.name})")
+        kapott.setdefault(ki, []).append(s.name)
+    await session.flush()
+    for ki, nevek in kapott.items():
+        sorok.append(f"🗺️ **{(await session.get(Country, ki)).name}** megkapja ({len(nevek)}): " + ", ".join(nevek[:12])
+                     + (" és még más régiók" if len(nevek) > 12 else ""))
+    if vissza:
+        sorok.append(f"↩️ {vissza} elfoglalt régió visszakerült az eredeti tulajdonosához.")
+    for x in csomag:
+        t = tetelek[x]
+        if x.startswith("fug:"):
+            c = await session.get(Country, t["kap"])
+            if c.overlord_id == t["ad"]:
+                release_subject(c)
+                sorok.append(f"🏳️ **{c.name}** független lett.")
+        elif x.startswith("a:"):
+            c, ur = await session.get(Country, int(x[2:])), await session.get(Country, t["kap"])
+            if c and c.overlord_id == t["ad"]:
+                make_subject(c, ur, c.subject_type or "colony", float(c.autonomy or 0.0), c.tribute_rate)
+                sorok.append(f"🔗 **{c.name}** mostantól **{ur.name}** alattvalója.")
+    for cid in k.olvas("sorrend"):
+        c = await session.get(Country, cid)
+        lista = [(x.split(":")[0], tetelek[x]["kap"]) for x in csomag if tetelek[x]["ad"] == cid]
+        sorok += await _kotelezettsegek(session, war, kor, c, lista, (tetelek.get(f"korm:{cid}") or {}).get("uj"))
+    k.status, k.soros = "lezart", None
+    await lezar(session, war, kor, f"közös megegyezés, {len(csomag)} feltétel")
+    return {"sorok": sorok or ["Minden a háború előtti állapotba került."], "war": war.name}
+
+
+async def ai_megadas(session: AsyncSession, war, ai: Country) -> Tuple[bool, str]:
+    """Az AI vezette fél válasza, ha megadást követelnek tőle."""
+    o = float((war.defender_war_score if ai.id == war.attacker_id else war.attacker_war_score) or 0)
+    arany, hatar = await kapitulacio_allas(session, war, ai)
+    return (o >= 75 or arany / hatar >= 0.8), "még nem adja meg magát. Tárgyalni a békekonferencia feltétellel lehet vele"

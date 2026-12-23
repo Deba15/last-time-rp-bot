@@ -11,15 +11,14 @@ import discord
 from database.engine import get_session
 from database.models import Country
 from simulation import bekekonferencia as bk
+from utils.targyalas_ui import targyalas_kihirdet
 
 logger = logging.getLogger(__name__)
 ZAR = asyncio.Lock()          # egyszerre egy művelet, hogy ugyanazt a régiót ne kapja meg két ország
 LAP = 25
 AJANLAT_ORA = 48
 FELTETEL = {
-    "white_peace": "Fehér béke: minden elfoglalt régió visszakerül",
-    "annex_occupied": "Mindenki megtartja, amit elfoglalt",
-    "reparations_and_occupied": "Mindenki megtartja, amit elfoglalt, és a vesztes jóvátételt fizet (a GDP 30%-a, 8 kör alatt)",
+    "conference": "Békekonferencia: a harc szünetel, és a két fél közösen egyezik meg a feltételekről",
     "surrender": "Megadás: békekonferencia nyílik, ahol a győztesek a háborús pontszámukból követelhetnek",
 }
 
@@ -269,35 +268,19 @@ def ajanlat_view(war_id: int, ajanlo: int, feltetel: str) -> discord.ui.View:
 
 
 async def bekekotes(session, war, ajanlo_id: int, feltetel: str) -> dict:
-    """Az elfogadott ajánlat életbe lép. {'szoveg'} vagy megadásnál {'kid'}. A hívó commitol."""
-    from simulation.crisis import impose_war_reparation
-    from utils.formatters import format_currency
-    kor = await bk._kor(session)
-    ap, vp = float(war.attacker_war_score or 0), float(war.defender_war_score or 0)
-    if feltetel == "surrender":          # az ajánló a győztes
-        oldal = "attacker" if ajanlo_id == war.attacker_id else "defender"
-        k = await bk.megnyit(session, war, oldal, max(25.0, ap if oldal == "attacker" else vp), "megadta magát")
-        return {"kid": k.id} if k else {"szoveg": "⛓️ A függetlenségi háború elbukott, az alattvaló az ura kezén marad."}
-    if ap != vp:
-        nyertes_id, vesztes_id = (war.attacker_id, war.defender_id) if ap > vp else (war.defender_id, war.attacker_id)
-    else:
-        vesztes_id, nyertes_id = ajanlo_id, war.defender_id if ajanlo_id == war.attacker_id else war.attacker_id
-    nyertes, vesztes = await session.get(Country, nyertes_id), await session.get(Country, vesztes_id)
-    szoveg = await bk.fuggetlensegi(session, war, nyertes, vesztes)
-    if feltetel == "white_peace":
-        szoveg += f"\n↩️ {await bk.visszaad(session, war, kor)} elfoglalt régió visszakerült."
-    elif feltetel == "reparations_and_occupied":
-        rep = await impose_war_reparation(session, vesztes_id, nyertes_id, max(50_000.0, float(vesztes.gdp or 0) * 0.30), 8,
-                                          f"{war.name}, jóvátétel", kor)
-        szoveg += f"\n💸 **{vesztes.name}** {rep.remaining_rounds} körön át körönként {format_currency(rep.per_round_amount)} jóvátételt fizet **{nyertes.name}** részére."
-    await bk.lezar(session, war, kor, FELTETEL[feltetel].split(":")[0])
-    return {"szoveg": f"🕊️ Békét kötöttek, a **{war.name}** véget ért.\n**{FELTETEL[feltetel]}.**{szoveg}"}
+    """Az elfogadott ajánlat életbe lép: {'kid'} a megnyílt konferencia, vagy {'szoveg'}. A hívó commitol."""
+    if feltetel == "conference":
+        return {"kid": (await bk.megnyit_kozos(session, war, ajanlo_id)).id}
+    oldal = "attacker" if ajanlo_id == war.attacker_id else "defender"          # az ajánló a győztes
+    pont = float((war.attacker_war_score if oldal == "attacker" else war.defender_war_score) or 0)
+    k = await bk.megnyit(session, war, oldal, max(25.0, pont), "megadta magát")
+    return {"kid": k.id} if k else {"szoveg": "⛓️ A függetlenségi háború elbukott, az alattvaló az ura kezén marad."}
 
 
 class BekeAjanlatGomb(discord.ui.DynamicItem[discord.ui.Button], template=r"bekea:(?P<w>\d+):(?P<a>\d+):(?P<f>[a-z_]+):(?P<d>[in])"):
     def __init__(self, war_id: int, ajanlo: int, feltetel: str, d: str):
         super().__init__(discord.ui.Button(
-            label="Aláírás" if d == "i" else "Elutasítás", emoji="🕊️" if d == "i" else "❌",
+            label="Elfogadom" if d == "i" else "Elutasítás", emoji="🕊️" if d == "i" else "❌",
             style=discord.ButtonStyle.success if d == "i" else discord.ButtonStyle.danger, custom_id=f"bekea:{war_id}:{ajanlo}:{feltetel}:{d}"))
         self.war_id, self.ajanlo, self.feltetel, self.d = war_id, ajanlo, feltetel, d
 
@@ -324,9 +307,15 @@ class BekeAjanlatGomb(discord.ui.DynamicItem[discord.ui.Button], template=r"beke
                     return await dm(interaction.client, ajanlo.discord_user_id, f"⚔️ **{masik.name}** elutasította a békeajánlatodat.")
                 if (discord.utils.utcnow() - interaction.message.created_at).total_seconds() > AJANLAT_ORA * 3600:
                     return await interaction.response.edit_message(content="⌛ Ez a békeajánlat lejárt.", view=None)
+                if self.feltetel not in FELTETEL:          # a megszűnt feltételek régi gombjai
+                    return await interaction.response.edit_message(
+                        content="Ilyen békefeltétel már nincs. Kérjetek békekonferenciát: `/war offer_peace`.", view=None)
                 r = await bekekotes(session, war, self.ajanlo, self.feltetel)
                 uid, nev = ajanlo.discord_user_id, masik.name
                 await session.commit()
+            if self.feltetel == "conference":
+                await interaction.response.edit_message(content=f"🕊️ **{nev}** asztalhoz ült.", view=None)
+                return await targyalas_kihirdet(interaction, r["kid"], f"🕊️ **{nev}** elfogadta a tárgyalást.")
             if "kid" in r:
                 await interaction.response.edit_message(content=f"🏳️ **{nev}** megadta magát.", view=None)
                 return await kihirdet(interaction, r["kid"], f"🏳️ **{nev}** megadta magát.")

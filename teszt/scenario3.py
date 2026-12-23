@@ -318,20 +318,13 @@ async def FORGATOKONYV(h, KOR, osszesito):
         if nyero not in ORSZAGOK or veszto not in ORSZAGOK:
             await run("GM", "war force_peace", war_id=wid)
             return
-        if pont >= 65 and RND.random() < 0.5:
-            feltetel = "surrender"
-        elif pont >= 50:
-            feltetel = RND.choice(["surrender", "reparations_and_occupied"])
-        elif pont >= 25:
-            feltetel = RND.choice(["reparations_and_occupied", "annex_occupied"])
-        elif pont >= 8:
-            feltetel = "annex_occupied"
-        else:
-            feltetel = "white_peace"
+        if pont < 50 or RND.random() < 0.3:
+            await run("GM", "war force_peace", war_id=wid)
+            return
         k = f"beke_{nev}_{KOR['n']}"
-        await run(nyero, "war offer_peace", cel="diplo", view_kulcs=k, war_id=wid, terms=feltetel,
+        await run(nyero, "war offer_peace", cel="diplo", view_kulcs=k, war_id=wid, terms="surrender",
                   megj=f"Háborús pontszám: {pont:.0f}")
-        await kattint(veszto, k, "Aláírás")
+        await kattint(veszto, k, "Elfogadom")
 
     # =================== INDULÁS ===================
     KOR["n"] = 1
