@@ -8,9 +8,9 @@ from discord.ext import commands
 from sqlalchemy import select
 
 from database.engine import get_session
-from database.models import Country, Election, PoliticalParty, RoundLog
-from simulation.elections import (ANNOUNCED, NO_ELECTION_GOVS, PENDING, announce, campaign_gain, elections_possible,
-                                  game_year, get_parties, get_system, ideology_name, normalize, shift_support)
+from database.models import Country, Election, GameState, PoliticalParty, RoundLog
+from simulation.elections import (ANNOUNCED, NO_ELECTION_GOVS, PENDING, announce, campaign_gain, egypart,
+                                  egypartrendszer, elections_possible, game_year, get_parties, get_system, ideology_name, normalize, shift_support)
 from simulation.politika_1921 import IDEOLOGIES
 from simulation.utils import clamp
 from utils.permissions import gm_only
@@ -141,7 +141,15 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
                     e.add_field(name="Következő elnökválasztás", value=str(kov))
             else:
                 e.add_field(name="Választás", value="Ebben az országban nincs versengő választás.", inline=False)
-                e.add_field(name="Kormányzó erő", value=prof.ruling_party or "—", inline=False)
+                allampart = egypart(c, system, parties)
+                if allampart:
+                    tiltott = ", ".join(p.name for p in parties if p.is_banned)
+                    e.add_field(name="Állampárt", value=f"{allampart.name} ({ideology_name(allampart.ideology)})"
+                                + (f", {allampart.seats} hely" if allampart.seats else ""), inline=False)
+                    if tiltott:
+                        e.add_field(name="Betiltott pártok", value=tiltott[:1024], inline=False)
+                else:
+                    e.add_field(name="Kormányzó erő", value=prof.ruling_party or "—", inline=False)
             from utils.arculat import arculat, diszit
             fajlok = diszit(e, await arculat(session, c))
             await interaction.response.send_message(embed=e, files=fajlok)
@@ -423,6 +431,39 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             normalize(parties)
             await session.commit()
             await interaction.response.send_message(f"✅ {target.name}: " + ("betiltva." if target.is_banned else "újra engedélyezve."))
+
+    @app_commands.command(name="gm_egypart", description="[GM] Egypártrendszer: egy párt kap minden helyet, a többit betiltja")
+    @app_commands.describe(part="Az állampárt neve (ha még nincs ilyen, létrejön)", rovidites="Az állampárt rövidítése",
+                           letszam="Hány fős a tanács vagy parlament", rendszer="A rendszer leírása a weboldalon",
+                           ideologia="Új párt irányzata (üresen: kommunista)")
+    @app_commands.choices(ideologia=IDEO_CHOICES)
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    @gm_only()
+    async def gm_egypart(self, interaction: discord.Interaction, orszag: str, part: app_commands.Range[str, 2, 80],
+                         rovidites: app_commands.Range[str, 1, 12], letszam: app_commands.Range[int, 1, 5000] = 100,
+                         rendszer: app_commands.Range[str, 1, 200] = "Egypártrendszer",
+                         ideologia: Optional[app_commands.Choice[str]] = None):
+        async with get_session() as session:
+            c = await _country_by_tag(session, orszag)
+            if not c:
+                return await interaction.response.send_message("❌ Nincs ilyen ország.", ephemeral=True)
+            if (c.government_type or "").lower() == "democracy":
+                return await interaction.response.send_message(
+                    f"❌ {c.name} államformája demokrácia. Előbb azt kell átállítani, különben a körzárás újra választást ír ki.",
+                    ephemeral=True)
+            if await session.scalar(select(Election.id).where(Election.country_id == c.id, Election.status == PENDING)):
+                return await interaction.response.send_message(
+                    "❌ Van jóváhagyásra váró választás. Előbb azt hirdesd ki: `/valasztas gm_jovahagy`.", ephemeral=True)
+            p = await egypartrendszer(session, c, part.strip(), rovidites.strip().upper(),
+                                      ideologia.value if ideologia else "komm", letszam, rendszer.strip())
+            gs_kor = await session.scalar(select(GameState.current_round).limit(1))
+            session.add(RoundLog(round_number=gs_kor or 0, country_id=c.id, event_type="REGIME_CHANGE",
+                                 description=f"Egypártrendszer: {p.name}, {letszam} hely"))
+            tiltott = [x.name for x in await get_parties(session, c.id) if x.is_banned]
+            await session.commit()
+            await interaction.response.send_message(
+                f"✅ {c.name}: egypártrendszer. Állampárt: **{p.name}** ({p.short}), {letszam} hely."
+                + (f"\nBetiltva: {', '.join(tiltott)}."[:1500] if tiltott else ""))
 
 
 async def setup(bot: commands.Bot):

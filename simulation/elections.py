@@ -64,6 +64,39 @@ def elections_possible(country: Country, system: Optional[ElectoralSystem]) -> b
     return bool(system and system.has_elections and (country.government_type or "").lower() not in NO_ELECTION_GOVS)
 
 
+def egypart(country: Country, system: Optional[ElectoralSystem], parties: List[PoliticalParty]) -> Optional[PoliticalParty]:
+    """Az állampárt, ha az országban nincs versengő választás, és csak egy engedélyezett párt maradt."""
+    live = [p for p in parties if not p.is_banned]
+    return live[0] if len(live) == 1 and not elections_possible(country, system) else None
+
+
+async def egypartrendszer(session: AsyncSession, country: Country, nev: str, rovidites: str, ideologia: str,
+                          letszam: int, rendszer: str) -> PoliticalParty:
+    """Egypártrendszer: a megadott párt (ha nincs, létrejön) kap minden helyet, a többit betiltja."""
+    from cogs.internal_affairs import get_or_create_political_profile
+    system = await get_system(session, country.id)
+    if not system:
+        system = ElectoralSystem(country_id=country.id)
+        session.add(system)
+    parties = await get_parties(session, country.id)
+    part = next((p for p in parties if nev.lower() in ((p.name or "").lower(), (p.short or "").lower())), None)
+    if not part:
+        gs = await session.scalar(select(GameState).limit(1))
+        part = PoliticalParty(country_id=country.id, short=rovidites, name=nev, ideology=ideologia,
+                              founded_round=(gs.current_round if gs else 0) or 0)
+        session.add(part)
+    for p in parties:
+        if p is not part:  # a támogatottságuk megmarad, demokráciában ezzel térhetnek vissza
+            p.is_banned, p.in_government, p.seats = True, False, 0
+    part.is_banned, part.in_government, part.support, part.seats = False, True, 100.0, letszam
+    system.has_elections, system.next_election_year, system.early_kind = False, None, None
+    system.regime, system.seats_total, system.rigging = rendszer, letszam, 0.0
+    prof = await get_or_create_political_profile(session, country.id)
+    prof.ruling_party = (part.short or part.name)[:80]
+    await session.flush()
+    return part
+
+
 def normalize(parties: List[PoliticalParty]) -> None:
     """A nem betiltott pártok támogatottsága összesen 100%."""
     live = [p for p in parties if not p.is_banned]
@@ -324,7 +357,14 @@ async def process_elections_round(session: AsyncSession, current_round: int) -> 
             system.has_elections = True
             system.next_election_year = year + 1
             system.cycle_years = system.cycle_years or 4
-            if not await get_parties(session, country.id):
+            regi = await get_parties(session, country.id)
+            if len(regi) > 1 and sum(not p.is_banned for p in regi) == 1:
+                # az egypártrendszer vége: a betiltott pártok újra indulhatnak
+                for p in regi:
+                    p.is_banned = False
+                normalize(regi)
+                system.regime = "Demokratikus átmenet, többpártrendszer"
+            if not regi:
                 for short, name, ideo, sup in GENERIC_PARTIES:
                     session.add(PoliticalParty(country_id=country.id, short=short, name=name, ideology=ideo,
                                                support=sup, founded_round=current_round))

@@ -2888,7 +2888,7 @@ async def _game_year_now(session) -> int:
 async def handle_elections(request: web.Request) -> web.Response:
     import json as _json
     from database.models import Election, ElectoralSystem, PoliticalParty
-    from simulation.elections import ANNOUNCED, PENDING, elections_possible, game_year, ideology_color, ideology_name
+    from simulation.elections import ANNOUNCED, PENDING, egypart, elections_possible, game_year, ideology_color, ideology_name
 
     is_admin = _is_authenticated(request)
     tag = (request.query.get("orszag") or "").upper()
@@ -2971,6 +2971,17 @@ async def handle_elections(request: web.Request) -> web.Response:
                 f'<h4 style="margin:0">Mostani támogatottság</h4><div class="el-bar">{bar}</div>'
                 f'<table class="el-table"><thead><tr><th>Párt</th><th>Irányzat</th><th class="num">Támogatottság</th>'
                 f'<th class="num">Mandátum</th></tr></thead><tbody>{trs}</tbody></table></div></div>')
+    elif egypart(country, system, parties):
+        ap = egypart(country, system, parties)
+        meta.append(tény("Rendszer", "egypártrendszer"))
+        if ap.seats:
+            main = _parlament_blokk([(ideology_color(ap.ideology), ap.seats, ap.name, True)],
+                                    "Tanács" if ap.ideology == "komm" else "Parlament", "egypártrendszer")
+        main += (f'<p><strong>{_esc(ap.name)}</strong> <small class="muted">{_esc(ap.short)}</small>'
+                 f'<span class="el-gov">állampárt</span></p>')
+        tiltott = ", ".join(_esc(p.name) for p in parties if p.is_banned)
+        if tiltott:
+            main += f'<p class="muted">Betiltott pártok: {tiltott}.</p>'
     else:
         main = '<p class="muted">Ebben az országban nincs versengő választás. Ha államformát vált demokráciára, a következő évben választást tart.</p>'
 
