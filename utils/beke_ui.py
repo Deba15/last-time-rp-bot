@@ -297,6 +297,9 @@ class BekeAjanlatGomb(discord.ui.DynamicItem[discord.ui.Button], template=r"beke
                     return await interaction.response.edit_message(content="Ez a háború már lezárult.", view=None)
                 ajanlo = await session.get(Country, self.ajanlo)
                 masik = await session.get(Country, war.defender_id if self.ajanlo == war.attacker_id else war.attacker_id)
+                if self.ajanlo not in (war.attacker_id, war.defender_id):
+                    return await interaction.response.edit_message(
+                        content=f"Ez az ajánlat már nem érvényes: **{ajanlo.name}** nem vezeti tovább az oldalát.", view=None)
                 en = interaction.user.id
                 if self.d == "n" and en == ajanlo.discord_user_id:
                     return await interaction.response.edit_message(content=f"🚫 **{ajanlo.name}** visszavonta a békeajánlatát.", view=None)

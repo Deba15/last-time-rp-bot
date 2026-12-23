@@ -1002,6 +1002,16 @@ async def active_war_autocomplete(interaction: discord.Interaction, current: str
         ]
 
 
+async def resztvevo_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[str]]:
+    """A kiválasztott háború résztvevői."""
+    async with get_session() as session:
+        sorok = (await session.execute(
+            select(Country, WarParticipant.side).join(WarParticipant, WarParticipant.country_id == Country.id)
+            .where(WarParticipant.war_id == getattr(interaction.namespace, "war_id", None)))).all()
+        return [app_commands.Choice(name=f"{c.name} ({'támadó' if oldal == 'attacker' else 'védő'})"[:100], value=c.tag)
+                for c, oldal in sorok if current.lower() in f"{c.name} {c.tag}".lower()][:25]
+
+
 async def nyitott_haboru_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[int]]:
     """Aktív és békekonferencián lévő háborúk."""
     async with get_session() as session:
@@ -2317,6 +2327,45 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
             )
             await session.commit()
             await interaction.response.send_message(f"🕊️ **[GM]** A **{war.name}** háború azonnali békével lezárult (a lezáratlan ostromok törölve).")
+
+    @app_commands.command(name="gm_leader", description="[GM] Egy oldal vezetőjének cseréje: ő köt békét, és az ő területén múlik a kapituláció")
+    @app_commands.describe(war_id="Melyik háború", uj_vezeto="A háború egyik résztvevője, ő vezeti ezután az oldalát",
+                           uj_nev="A háború új neve (elhagyható)")
+    @app_commands.autocomplete(war_id=active_war_autocomplete, uj_vezeto=resztvevo_autocomplete)
+    @gm_only()
+    async def gm_leader(self, interaction: discord.Interaction, war_id: int, uj_vezeto: str,
+                        uj_nev: Optional[app_commands.Range[str, 1, 100]] = None):
+        await interaction.response.defer()
+        async with ZAR:
+            async with get_session() as session:
+                war = await session.get(War, war_id)
+                if not war or war.status != "active":
+                    return await interaction.followup.send("❌ Nincs ilyen aktív háború (békekonferencia alatt nem cserélhető vezető).", ephemeral=True)
+                uj = await session.scalar(select(Country).where(Country.tag == uj_vezeto.strip().upper()))
+                resztvevok = (await session.scalars(select(WarParticipant).where(WarParticipant.war_id == war.id))).all()
+                resz = next((p for p in resztvevok if uj and p.country_id == uj.id), None)
+                if not resz:
+                    return await interaction.followup.send("❌ Ez az ország nem vesz részt ebben a háborúban.", ephemeral=True)
+                mezo = "attacker_id" if resz.side == "attacker" else "defender_id"
+                regi = await session.get(Country, getattr(war, mezo))
+                if regi.id == uj.id and not uj_nev:
+                    return await interaction.followup.send(f"ℹ️ Ezt az oldalt már **{uj.name}** vezeti.", ephemeral=True)
+                setattr(war, mezo, uj.id)
+                for p in resztvevok:
+                    if p.side == resz.side:
+                        p.is_leader = p.country_id == uj.id
+                if uj_nev:
+                    war.name = uj_nev.strip() or war.name
+                gs = await session.scalar(select(GameState).limit(1))
+                session.add(RoundLog(round_number=gs.current_round if gs else 1, country_id=uj.id, event_type="WAR",
+                                     description=f"{war.name}: a {'támadók' if resz.side == 'attacker' else 'védők'} vezetője {uj.name} (eddig {regi.name})"))
+                veszett, hatar = await bk.kapitulacio_allas(session, war, uj)
+                nev = war.name
+                await session.commit()
+        await interaction.followup.send(
+            f"👑 **[GM]** A **{nev}** {'támadóit' if resz.side == 'attacker' else 'védőit'} mostantól **{uj.name}** vezeti"
+            + (f" **{regi.name}** helyett" if regi.id != uj.id else "") + ". Ő tárgyal a békéről, és ezen az oldalon az ő kapitulációja zárja le a háborút "
+            f"(most a területe {veszett * 100:.0f}%-a veszett el, a határ {hatar * 100:.0f}%).")
 
     @app_commands.command(name="gm_conference", description="[GM] Békekonferencia megnyitása vagy megszakítása (utána a háború folytatódik)")
     @app_commands.describe(muvelet="Megnyitás vagy megszakítás", vesztes_tag="A vesztes fő hadviselő (csak megnyitáskor)",
