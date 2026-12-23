@@ -56,6 +56,11 @@ def _migrate_sqlite_columns(sync_conn) -> None:
     if prov_cols and "coal" not in prov_cols:
         sync_conn.execute(text("ALTER TABLE provinces ADD COLUMN coal FLOAT DEFAULT 0.0"))
 
+    cs_cols = {row[1] for row in sync_conn.execute(text("PRAGMA table_info(hadseregcsoportok)")).fetchall()}
+    for nev, tipus in (("kikuldve_ido", "DATETIME"), ("kikuldve_haboru", "INTEGER")):
+        if cs_cols and nev not in cs_cols:
+            sync_conn.execute(text(f"ALTER TABLE hadseregcsoportok ADD COLUMN {nev} {tipus}"))
+
     sec_tbl = sync_conn.execute(
         text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sectors'")
     ).first()

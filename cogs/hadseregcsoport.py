@@ -1,4 +1,5 @@
 """/hadseregcsoport parancsok: csoport létrehozása, alakulatok beosztása, kiküldés a frontra."""
+import datetime
 from typing import List, Optional
 
 import discord
@@ -242,14 +243,17 @@ class HadseregcsoportCog(commands.GroupCog, group_name="hadseregcsoport",
             if cs.war_id == haboru:
                 return await interaction.followup.send(f"ℹ️ A(z) **{csoport}** már ezen a fronton van.", ephemeral=True)
             kor = await self._kor(session)
-            if cs.kikuldve_kor == kor and not _gm(interaction):
+            perc = await hcs.masik_front_varakozas(session, cs, haboru)
+            if perc and not _gm(interaction):
+                ido = f"{perc // 60} óra {perc % 60} perc" if perc >= 60 else f"{perc} perc"
                 return await interaction.followup.send(
-                    "⏳ Ezt a csoportot ebben a körben már átcsoportosítottad. A következő körben küldheted tovább.", ephemeral=True)
+                    f"⏳ A(z) **{csoport}** nemrég ment ki egy másik frontra. Ide még **{ido}** múlva küldheted. "
+                    "Addig küldhetsz másik csoportot.", ephemeral=True)
             _, eg, kesz = await hcs.igazit(session, c.id)
             if not eg.get(cs.id):
                 return await interaction.followup.send("❌ A csoport üres. Előbb ossz be alakulatokat (`/hadseregcsoport beoszt`).", ephemeral=True)
             cs.war_id = haboru
-            cs.kikuldve_kor = kor
+            cs.kikuldve_kor, cs.kikuldve_ido, cs.kikuldve_haboru = kor, datetime.datetime.utcnow(), haboru
             ossz = sum(e.darab for e in eg[cs.id])
         await interaction.followup.send(
             f"🚂 A(z) **{csoport}** ({ossz} alakulat) kiérkezett a(z) **{w.name}** frontjára. Innen indíthatsz támadást (`/war attack`).",
@@ -266,12 +270,7 @@ class HadseregcsoportCog(commands.GroupCog, group_name="hadseregcsoport",
                 return await interaction.followup.send("❌ Nincs ilyen hadseregcsoportod.", ephemeral=True)
             if cs.war_id is None:
                 return await interaction.followup.send(f"ℹ️ A(z) **{csoport}** már otthon van.", ephemeral=True)
-            kor = await self._kor(session)
-            if cs.kikuldve_kor == kor and not _gm(interaction):
-                return await interaction.followup.send(
-                    "⏳ Ezt a csoportot ebben a körben már átcsoportosítottad. A következő körben hívhatod haza.", ephemeral=True)
             cs.war_id = None
-            cs.kikuldve_kor = kor
         await interaction.followup.send(f"🏠 A(z) **{csoport}** hazatért, mostantól az otthoni védelmet erősíti.", ephemeral=True)
 
     # ------------------------------------------------------------------ áttekintés
@@ -291,7 +290,7 @@ class HadseregcsoportCog(commands.GroupCog, group_name="hadseregcsoport",
                 emb.description = ("Még nincs hadseregcsoportod, ezért a teljes haderőd harcol minden háborúban.\n"
                                    "Hozz létre egyet: `/hadseregcsoport letrehoz`.")
                 return await interaction.followup.send(embed=emb, ephemeral=True)
-            haboruk = {w.id: w.name for w in (await session.scalars(select(War).where(War.status == "active"))).all()}
+            haboruk = {w.id: w.name for w in (await session.scalars(select(War).where(War.status.in_(("active", "conference"))))).all()}
             for x in cs:
                 sorok = eg.get(x.id, [])
                 kiv = {e.kulcs: e.darab for e in sorok}
@@ -303,7 +302,7 @@ class HadseregcsoportCog(commands.GroupCog, group_name="hadseregcsoport",
             foglalt = hcs.beosztva(eg)
             szabad = [f"{v['aktiv'] - foglalt.get(k, 0)}× {v['nev']}" for k, v in kesz.items() if v["aktiv"] - foglalt.get(k, 0) > 0]
             emb.add_field(name="Be nem osztott aktív alakulatok (otthon)", value=("\n".join(szabad) or "nincs")[:1024], inline=False)
-            emb.set_footer(text="Egy csoport körönként egyszer küldhető ki vagy hívható haza.")
+            emb.set_footer(text=f"Kiküldeni és hazahívni bármikor lehet. Két különböző front között {hcs.MASIK_FRONT_ORA} óra kell.")
         await interaction.followup.send(embed=emb, ephemeral=True)
 
 

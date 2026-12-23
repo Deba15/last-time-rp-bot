@@ -7,8 +7,10 @@ Szabályok:
 - A saját régió védelmében a frontra küldött csoportok mellett az otthon maradt erő
   (csoportba nem osztott alakulatok, otthon álló csoportok, tartalék, kiképzés alatt állók)
   is harcol, de csak fél erővel, mert minden front védelmét egyszerre adja.
-- Egy csoport körönként egyszer csoportosítható át (kiküldés vagy hazahívás).
+- Otthonról bármikor kiküldhető, hazahívni is bármikor lehet. Egyik frontról a másikra viszont csak
+  MASIK_FRONT_ORA órával az előző kiküldés után mehet, hogy egy sereg ne harcoljon egyszerre mindenhol.
 """
+import datetime
 import math
 import random
 from typing import Dict, List, Optional, Tuple
@@ -20,6 +22,7 @@ from database.models import Country, Hadseregcsoport, HadseregcsoportEgyseg
 
 HELYORSEG_SZORZO = 0.5   # az otthoni erő ennyivel számít bele a védekezésbe
 MAX_CSOPORT = 12
+MASIK_FRONT_ORA = 3      # ennyi óra kell két különböző frontra küldés között
 
 
 async def _keszlet(session: AsyncSession, country_id: int) -> Dict[str, dict]:
@@ -56,8 +59,18 @@ async def egysegek(session: AsyncSession, csoport_ids: List[int]) -> Dict[int, L
 
 
 async def _aktiv_haboruk(session: AsyncSession) -> set:
+    """A békekonferencia alatt a seregek a fronton maradnak, mert a háború még folytatódhat."""
     from cogs.war import War
-    return set((await session.scalars(select(War.id).where(War.status == "active"))).all())
+    return set((await session.scalars(select(War.id).where(War.status.in_(("active", "conference"))))).all())
+
+
+async def masik_front_varakozas(session: AsyncSession, cs: Hadseregcsoport, haboru: int) -> int:
+    """Hány perc múlva küldhető a csoport ebbe a háborúba. 0, ha most is: első kiküldés, ugyanaz a front,
+    vagy az előző háborúja már véget ért."""
+    if not cs.kikuldve_ido or cs.kikuldve_haboru == haboru or cs.kikuldve_haboru not in await _aktiv_haboruk(session):
+        return 0
+    eltelt = (datetime.datetime.utcnow() - cs.kikuldve_ido).total_seconds() / 60
+    return max(0, math.ceil(MASIK_FRONT_ORA * 60 - eltelt))
 
 
 async def igazit(session: AsyncSession, country_id: int) -> Tuple[List[Hadseregcsoport], Dict[int, List[HadseregcsoportEgyseg]], Dict[str, dict]]:

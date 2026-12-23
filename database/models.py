@@ -521,7 +521,9 @@ class Hadseregcsoport(Base):
     country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
     nev = Column(String, nullable=False)
     war_id = Column(Integer, nullable=True, index=True)
-    kikuldve_kor = Column(Integer, nullable=True)  # utolsó átcsoportosítás köre (körönként egy)
+    kikuldve_kor = Column(Integer, nullable=True)  # utolsó kiküldés köre
+    kikuldve_ido = Column(DateTime, nullable=True)  # utolsó kiküldés ideje (UTC), a másik frontra menetel várakozásához
+    kikuldve_haboru = Column(Integer, nullable=True)  # melyik háborúba küldték ki utoljára
 
 
 class HadseregcsoportEgyseg(Base):
