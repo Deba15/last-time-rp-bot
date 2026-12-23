@@ -432,6 +432,49 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             await session.commit()
             await interaction.response.send_message(f"✅ {target.name}: " + ("betiltva." if target.is_banned else "újra engedélyezve."))
 
+    @app_commands.command(name="gm_rendszer", description="[GM] Választási rendszer átírása: leírás, választójog, mandátumok, csalás, kormánypárt")
+    @app_commands.describe(leiras="A rendszer leírása", valasztojog="Kik szavazhatnak", mandatum="Mandátumok száma",
+                           modszer="Hogyan osztják el a mandátumokat", ciklus="Hány évente van választás",
+                           csalas="A kormánypártok előnye százalékpontban (0 = tiszta választás)",
+                           kormanypart="Ez a párt kormányoz a következő választásig")
+    @app_commands.choices(modszer=[app_commands.Choice(name="arányos", value="arányos"),
+                                   app_commands.Choice(name="többségi (egyéni kerületek)", value="többségi")])
+    @app_commands.autocomplete(orszag=country_autocomplete, kormanypart=party_autocomplete)
+    @gm_only()
+    async def gm_rendszer(self, interaction: discord.Interaction, orszag: str,
+                          leiras: Optional[app_commands.Range[str, 1, 200]] = None,
+                          valasztojog: Optional[app_commands.Range[str, 1, 200]] = None,
+                          mandatum: Optional[app_commands.Range[int, 1, 5000]] = None,
+                          modszer: Optional[app_commands.Choice[str]] = None,
+                          ciklus: Optional[app_commands.Range[int, 1, 10]] = None,
+                          csalas: Optional[app_commands.Range[float, 0.0, 40.0]] = None,
+                          kormanypart: Optional[str] = None):
+        async with get_session() as session:
+            c = await _country_by_tag(session, orszag)
+            system = c and await get_system(session, c.id)
+            if not system:
+                return await interaction.response.send_message("❌ Nincs ilyen ország, vagy nincs választási rendszere.", ephemeral=True)
+            valtozas = []
+            for mezo, cimke, ertek in (("regime", "Rendszer", leiras), ("suffrage", "Választójog", valasztojog),
+                                       ("seats_total", "Mandátum", mandatum), ("system", "Mandátumelosztás", modszer and modszer.value),
+                                       ("cycle_years", "Ciklus (év)", ciklus), ("rigging", "Kormánypárti előny (pont)", csalas)):
+                if ertek is not None:
+                    setattr(system, mezo, ertek)
+                    valtozas.append(f"{cimke}: {ertek}")
+            if kormanypart:
+                parties = await get_parties(session, c.id)
+                uj = next((p for p in parties if _party_match(p, kormanypart) and not p.is_banned), None)
+                if not uj:
+                    return await interaction.response.send_message("❌ Válassz engedélyezett pártot a listából.", ephemeral=True)
+                for p in parties:
+                    p.in_government = p is uj
+                (await _profile(session, c.id)).ruling_party = (uj.short or uj.name)[:80]
+                valtozas.append(f"Kormánypárt: {uj.name}")
+            if not valtozas:
+                return await interaction.response.send_message("❌ Adj meg legalább egy változtatást.", ephemeral=True)
+            await session.commit()
+            await interaction.response.send_message(f"✅ {c.name}:\n" + "\n".join(f"• {v}" for v in valtozas))
+
     @app_commands.command(name="gm_egypart", description="[GM] Egypártrendszer: egy párt kap minden helyet, a többit betiltja")
     @app_commands.describe(part="Az állampárt neve (ha még nincs ilyen, létrejön)", rovidites="Az állampárt rövidítése",
                            letszam="Hány fős a tanács vagy parlament", rendszer="A rendszer leírása a weboldalon",
