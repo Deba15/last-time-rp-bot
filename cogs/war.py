@@ -38,6 +38,7 @@ from utils.beke_ui import (
     konferencia_embed, panel,
 )
 from utils.formatters import format_currency
+from utils.szobak import orszagnak_kuld
 from cogs.country import country_autocomplete
 from cogs.military import (
     MilitaryProfile,
@@ -1164,6 +1165,15 @@ async def state_autocomplete(interaction: discord.Interaction, current: str) -> 
 # INTERAKTÍV DISCORD GOMBOK (Kulcscsata gyorsbírálat, Szövetséges & Béke)
 # =====================================================================
 _KEY_BATTLE_LOCK = asyncio.Lock()
+
+
+async def kulcscsata_vege(interaction: discord.Interaction, state: State, embed: discord.Embed, *orszagok: Country) -> None:
+    """Az eredmény a támadó és a védő szobájába is megy."""
+    for c in orszagok:
+        await orszagnak_kuld(interaction.client, c, f"⚔️ Eldőlt a kulcscsata: **{state.name}**.",
+                             kiveve=interaction.channel_id, embed=embed)
+
+
 class KeyBattleQuickView(discord.ui.View):
     """GM gyorsgombok egy nyitott Kulcscsata azonnali lezárásához."""
 
@@ -1235,12 +1245,15 @@ class KeyBattleQuickView(discord.ui.View):
                     def_rp_bonus=def_bonus,
                     gm_summary=note,
                 )
+                kid = await bk.kapitulacio_ellenorzes(session, war)
                 await session.commit()
 
         for child in self.children:
             child.disabled = True
         await interaction.edit_original_response(view=self)
         await interaction.followup.send(embed=embed)
+        await kulcscsata_vege(interaction, state, embed, actor, defender)
+        await kapitulacio_utan(interaction, kid)
 
     @discord.ui.button(label="⚔️ Támadó RP fölény (+20%)", style=discord.ButtonStyle.danger)
     async def att_edge(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1962,11 +1975,17 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                     ),
                     color=discord.Color.gold(),
                 )
-                return await interaction.followup.send(
+                await interaction.followup.send(
                     content=f"{att_mention} {def_mention}",
                     embed=embed,
                     view=KeyBattleQuickView(occ.id),
                 )
+                await orszagnak_kuld(
+                    interaction.client, defender,
+                    f"🔥 **{actor.name}** megtámadta a(z) **{state.name}** régiódat, és kulcscsata kezdődött! "
+                    "Írd meg ide a védelmi terved: `/war battle_rp`.",
+                    kiveve=interaction.channel_id, embed=embed)
+                return
 
             live_metrics = await _evaluate_battle_metrics(
                 session, war, actor, defender, actor_side, env, tactic_key, deterministic=False
@@ -2108,6 +2127,7 @@ class WarCog(commands.GroupCog, group_name="war", description="Háború: RP-kulc
                 await session.commit()
 
         await interaction.followup.send(embed=embed)
+        await kulcscsata_vege(interaction, state, embed, actor, defender)
         await kapitulacio_utan(interaction, kid)
 
     @app_commands.command(name="battle_inspect", description="[GM] Nyitott kulcscsatához beküldött támadó és védő RP-jelentések megtekintése")
