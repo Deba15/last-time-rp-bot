@@ -940,6 +940,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ])),
         ("🔗 Alattvalók", M("Alattvalók", [
             ("Alattvalók és úr", P("alattvalo lista", "Alattvalók")),
+            ("Befolyás / autonómia", P("alattvalo befolyas", "Alattvalói befolyás", megerosit=True)),
             ("Adó beállítása", P("alattvalo ado", "Alattvalói adó")),
             ("Bekebelezés", P("alattvalo annektal", "Bekebelezés")),
             ("Szabadon engedés", P("alattvalo felszabadit", "Szabadon engedés", megerosit=True)),

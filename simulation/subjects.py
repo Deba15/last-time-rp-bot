@@ -5,20 +5,23 @@ Egy ország akkor alattvaló, ha overlord_id ki van töltve. A típus ('colony' 
 autonómiája. 100-as autonómiánál az alattvaló béke útján kiválhat, előtte csak
 függetlenségi háborúval.
 """
-from simulation.utils import nz
-from typing import Any, Dict, List, Optional
+from simulation.utils import clamp, nz
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import Country, RoundLog
-from simulation.utils import clamp
 
 SUBJECT_LABEL = {"colony": "gyarmat", "puppet": "báb"}
 DEFAULT_TRIBUTE = {"colony": 0.15, "puppet": 0.10}
 MAX_TRIBUTE = 0.50
 # autonómia-növekedés körönként (év/kör szorzóval)
 BASE_GROWTH = {"colony": 1.0, "puppet": 2.0}
+CONTROL_EVENT = "SUBJECT_CONTROL"
+CONTROL_DURATION = 5
+CONTROL_DEP_CAP = 40.0
+BASE_DEPENDENCY = {"colony": 30.0, "puppet": 10.0}
 
 
 def subject_label(country: Country) -> str:
@@ -53,15 +56,56 @@ def tribute_for_round(subject: Country, game_years: float) -> float:
     return max(0.0, min(due, float(subject.treasury or 0.0)))
 
 
-def autonomy_growth(subject: Country, overlord: Country, overlord_at_war: bool, game_years: float) -> float:
-    """Körönkénti autonómia-változás. Nagy adó, gyenge úr, erős alattvaló gyorsítja."""
+async def active_control_bonus(session: AsyncSession, subject_id: int, overlord_id: int,
+                                 current_round: int) -> float:
+    """Aktív befolyásolási függőségi bónusz egy adott alattvaló-úr párra."""
+    rows = (await session.scalars(
+        select(RoundLog).where(RoundLog.event_type == CONTROL_EVENT, RoundLog.country_id == subject_id)
+    )).all()
+    total = 0.0
+    for r in rows:
+        d = r.data
+        if isinstance(d, dict) and d.get("overlord_id") == overlord_id and d.get("expires_round", 0) > current_round:
+            total += float(nz(d.get("dep_bonus"), 0.0))
+    return clamp(total, 0.0, CONTROL_DEP_CAP)
+
+
+async def active_control_bonuses_map(session: AsyncSession, current_round: int) -> Dict[Tuple[int, int], float]:
+    """Egyetlen DB-lekérdezés a körszimulációhoz: {(subject_id, overlord_id): clamped_bonus}."""
+    rows = (await session.scalars(
+        select(RoundLog).where(RoundLog.event_type == CONTROL_EVENT)
+    )).all()
+    totals: Dict[Tuple[int, int], float] = {}
+    for r in rows:
+        d = r.data
+        if isinstance(d, dict) and d.get("expires_round", 0) > current_round and d.get("overlord_id") is not None:
+            key = (r.country_id, int(d["overlord_id"]))
+            totals[key] = totals.get(key, 0.0) + float(nz(d.get("dep_bonus"), 0.0))
+    return {k: clamp(v, 0.0, CONTROL_DEP_CAP) for k, v in totals.items()}
+
+
+def dependency_score(subject: Country, overlord: Country, control_bonus: float = 0.0) -> float:
+    """Az alattvaló függősége az úrtól (0–100)."""
+    base = BASE_DEPENDENCY.get(subject.subject_type or "", 20.0)
+    ratio = float(nz(subject.gdp, 0.0)) / max(float(nz(overlord.gdp, 1.0)), 1.0)
+    size_dep = 25.0 * (1.0 - min(1.0, ratio * 3.0))  # kis alattvaló erősen függ
+    tax = float(nz(subject.tribute_rate, 0.0))
+    tax_dep = 5.0 if tax <= 0.10 else (-10.0 if tax >= 0.25 else 0.0)
+    return clamp(base + size_dep + tax_dep + float(nz(control_bonus, 0.0)), 0.0, 100.0)
+
+
+def autonomy_growth(subject: Country, overlord: Country, overlord_at_war: bool, game_years: float,
+                    control_bonus: float = 0.0) -> float:
+    """Körönkénti autonómia-változás. Nagy adó, gyenge úr, erős alattvaló gyorsítja; a függőség visszahúzza."""
     g = BASE_GROWTH.get(subject.subject_type or "", 1.5)
-    g += float(subject.tribute_rate or 0.0) * 6.0          # 15% adó: +0.9
+    g += float(nz(subject.tribute_rate, 0.0)) * 6.0          # 15% adó: +0.9
     g += (0.5 - float(nz(overlord.stability, 0.5))) * 4.0     # instabil úr gyorsít
     if overlord_at_war:
         g += 1.0
-    ratio = float(subject.gdp or 0.0) / max(float(overlord.gdp or 1.0), 1.0)
+    ratio = float(nz(subject.gdp, 0.0)) / max(float(nz(overlord.gdp, 1.0)), 1.0)
     g += min(3.0, ratio * 6.0)                              # az úrhoz mérten nagy gazdaság
+    dep_pull = (dependency_score(subject, overlord, control_bonus) / 100.0) * 2.8
+    g -= dep_pull
     return g * game_years
 
 
@@ -73,6 +117,7 @@ async def process_subjects_round(session: AsyncSession, current_round: int, game
     at_war = set((await session.scalars(
         select(WarParticipant.country_id).join(War, War.id == WarParticipant.war_id).where(War.status == "active")
     )).all())
+    bonuses = await active_control_bonuses_map(session, current_round)
     report: Dict[str, Any] = {}
     for sub in subs:
         lord = await session.get(Country, sub.overlord_id)
@@ -82,13 +127,20 @@ async def process_subjects_round(session: AsyncSession, current_round: int, game
                                  description=f"{sub.name} függetlenné vált, mert a hűbérura megszűnt."))
             continue
         paid = tribute_for_round(sub, game_years)
-        sub.treasury = float(sub.treasury or 0.0) - paid
-        lord.treasury = float(lord.treasury or 0.0) + paid
-        before = float(sub.autonomy or 0.0)
-        sub.autonomy = clamp(before + autonomy_growth(sub, lord, lord.id in at_war, game_years), 0.0, 100.0)
+        sub.treasury = float(nz(sub.treasury, 0.0)) - paid
+        lord.treasury = float(nz(lord.treasury, 0.0)) + paid
+        bonus = bonuses.get((sub.id, lord.id), 0.0)
+        before = float(nz(sub.autonomy, 0.0))
+        sub.autonomy = clamp(before + autonomy_growth(sub, lord, lord.id in at_war, game_years, bonus), 0.0, 100.0)
+        dep = dependency_score(sub, lord, bonus)
         if before < 100.0 <= sub.autonomy:
             session.add(RoundLog(round_number=current_round, country_id=sub.id, event_type="SUBJECT_AUTONOMY",
                                  description=f"{sub.name} autonómiája elérte a 100-at: béke útján is kiválhat "
                                              f"{lord.name} fennhatósága alól (/alattvalo fuggetlenseg)."))
-        report[sub.tag] = {"tribute": round(paid, 2), "autonomy": round(sub.autonomy, 1), "overlord": lord.tag}
+        report[sub.tag] = {
+            "tribute": round(paid, 2),
+            "autonomy": round(sub.autonomy, 1),
+            "dependency": round(dep, 1),
+            "overlord": lord.tag,
+        }
     return report

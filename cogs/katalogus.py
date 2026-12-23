@@ -47,7 +47,7 @@ def build_catalog_embeds() -> List[discord.Embed]:
     from cogs.trade import RESOURCE_META
     from cogs.economy_actions import PRESTIGE_SPECS
     from cogs.subjects import ANNEX_MAX_AUTONOMY, ANNEX_PP_COST, ANNEX_STABILITY_COST
-    from simulation.subjects import DEFAULT_TRIBUTE, MAX_TRIBUTE
+    from simulation.subjects import CONTROL_DEP_CAP, CONTROL_DURATION, DEFAULT_TRIBUTE, MAX_TRIBUTE
 
     E: List[discord.Embed] = []
 
@@ -217,7 +217,10 @@ def build_catalog_embeds() -> List[discord.Embed]:
         "Az autonómiája évente nő. Gyorsabban nő, ha magas az adó, ha te instabil vagy vagy háborúzol, és ha "
         "a gazdasága a tiédhez képest nagy. 100-nál békésen kiválhat, előtte csak háborúval.\n"
         f"Bábállamot bekebelezhetsz (`/alattvalo annektal`), ha az autonómiája legfeljebb {ANNEX_MAX_AUTONOMY:.0f}. "
-        f"Ára {ANNEX_PP_COST:.0f} PP és −{_pct(ANNEX_STABILITY_COST * 100, 0)} stabilitás."))
+        f"Ára {ANNEX_PP_COST:.0f} PP és −{_pct(ANNEX_STABILITY_COST * 100, 0)} stabilitás.\n"
+        f"A függőség (0–100) visszahúzza az autonómia növekedését; a `/alattvalo befolyas` paranccsal "
+        f"befektetéssel vagy szorosítással csökkentheted az autonómiát és {CONTROL_DURATION} körre növelheted a függőséget "
+        f"(legfeljebb +{CONTROL_DEP_CAP:.0f} bónuszig)."))
     E.append(e)
 
     # 12. Ha elhanyagolod
