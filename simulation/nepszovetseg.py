@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 TAG = "NSZ"
 RANG_ID = 1583296315700416533     # a tagállamok vezetőinek Discord-rangja
+CSATORNA_ID = 1583295174518247465  # a Közgyűlés csatornája: ide kerül minden szavazás
 TAGDIJ = 0.0005                   # a GDP ennyi része körönként
 VALASZTOTT_HELYEK = 4
 ALLANDO = ("ENG", "FRA", "ITA", "JAP")

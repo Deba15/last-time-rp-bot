@@ -128,8 +128,20 @@ async def ugy_embed(session, ugy: NszUgy) -> discord.Embed:
     return e
 
 
+async def _kozgyules_csatorna(interaction: discord.Interaction):
+    """A Közgyűlés csatornája. None, ha nincs meg vagy a bot nem írhat bele: akkor az ügy a parancs helyén jelenik meg."""
+    if interaction.channel_id == N.CSATORNA_ID or not interaction.guild:
+        return None
+    csatorna = interaction.guild.get_channel(N.CSATORNA_ID)
+    jog = csatorna.permissions_for(interaction.guild.me) if csatorna else None
+    if jog and jog.view_channel and jog.send_messages and jog.embed_links:
+        return csatorna
+    logger.warning("A Közgyűlés csatornája nem érhető el (%s)", N.CSATORNA_ID)
+    return None
+
+
 async def kihirdet_ugyet(interaction: discord.Interaction, ugy_id: int) -> None:
-    """Kiteszi az ügyet a csatornába, és megemlíti azokat, akiknek szavazniuk kell."""
+    """Kiteszi az ügyet a Közgyűlés csatornájába, és megemlíti azokat, akiknek szavazniuk kell."""
     async with get_session() as session:
         ugy = await session.get(NszUgy, ugy_id)
         embed = await ugy_embed(session, ugy)
@@ -144,14 +156,20 @@ async def kihirdet_ugyet(interaction: discord.Interaction, ugy_id: int) -> None:
     parok = dict(content=szoveg, embed=embed, allowed_mentions=discord.AllowedMentions(users=True, roles=True))
     if fut:
         parok["view"] = _gombok(ugy_id)
-    if interaction.response.is_done():
+    csatorna = await _kozgyules_csatorna(interaction)
+    if csatorna:
+        if not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+        uzenet = await csatorna.send(**parok)
+        await interaction.followup.send(f"🕊️ Az ügy a Népszövetség elé került: {uzenet.jump_url}")
+    elif interaction.response.is_done():
         uzenet = await interaction.followup.send(**parok, wait=True)
     else:
         await interaction.response.send_message(**parok)
         uzenet = await interaction.original_response()
     async with get_session() as session:
         ugy = await session.get(NszUgy, ugy_id)
-        ugy.csatorna_id, ugy.uzenet_id = interaction.channel_id, getattr(uzenet, "id", None)
+        ugy.csatorna_id, ugy.uzenet_id = csatorna.id if csatorna else interaction.channel_id, getattr(uzenet, "id", None)
         await session.commit()
 
 
