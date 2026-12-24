@@ -10,7 +10,7 @@ import math
 import random
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.models import (Country, Election, ElectoralSystem, GameState, PoliticalParty, RoundLog)
@@ -174,33 +174,17 @@ def form_government(rows: List[dict], seats_total: int, previous: List[int]) -> 
 
 # ------------------------------------------------------------------ körönkénti változás
 
-async def _countries_at_war(session: AsyncSession) -> set:
-    try:
-        rows = await session.execute(text(
-            "SELECT wp.country_id FROM war_participants wp JOIN wars w ON w.id = wp.war_id WHERE w.status = 'active'"))
-        return {r[0] for r in rows}
-    except Exception:
-        return set()
-
-
-async def drift_support(session: AsyncSession, country: Country, parties: List[PoliticalParty], at_war: bool) -> None:
-    """A kormánypártok lassan kopnak; jó kormányzással (stabilitás, alacsony korrupció) tarthatják magukat,
-    háborúban és válságban gyorsabban veszítenek."""
-    gov = [p for p in parties if p.in_government and not p.is_banned]
-    opp = [p for p in parties if not p.in_government and not p.is_banned]
-    if not gov or not opp:
-        return
-    stab = float(nz(country.stability, 0.5))
-    corr = float(nz(country.corruption, 0.3))
-    delta = (stab - 0.60) * 3.0 - (corr - 0.30) * 3.0 - (0.8 if at_war else 0.0) - 0.4
-    delta = clamp(delta + random.gauss(0, 0.4), -3.0, 1.5)
-    gsum = sum(p.support for p in gov) or 1.0
-    osum = sum(p.support for p in opp) or 1.0
-    for p in gov:
-        p.support = max(0.3, p.support + delta * p.support / gsum)
-    for p in opp:
-        p.support = max(0.3, p.support - delta * p.support / osum + random.gauss(0, 0.25))
+async def drift_support(session: AsyncSession, country: Country, parties: List[PoliticalParty], v, valasztas: bool = False) -> list:
+    """Egy kör támogatottság-változása a belső és külső tényezőkből (simulation/valasztasi_tenyezok.py), kis véletlennel.
+    A ható tényezőket adja vissza."""
+    from simulation.valasztasi_tenyezok import helyzet
+    hatasok, valt = await helyzet(session, country, parties, v.kor, valasztas, v)
+    for p in parties:
+        if p.id in valt:
+            sup = float(p.support or 0)
+            p.support = max(0.3, sup + valt[p.id] + random.gauss(0, min(0.35, 0.05 + sup * 0.02)))
     normalize(parties)
+    return hatasok
 
 
 # ------------------------------------------------------------------ választás
@@ -225,7 +209,10 @@ async def run_election(session: AsyncSession, country: Country, system: Electora
     rows.sort(key=lambda r: (r["seats"], r["share"]), reverse=True)
     gov = form_government(rows, int(system.seats_total or 100), [p.id for p in parties if p.in_government])
     lit = float(country.literacy_rate or 0.5)
-    turnout = clamp(0.40 + 0.35 * lit + 0.15 * float(nz(country.stability, 0.5)) + random.uniform(-0.04, 0.04), 0.25, 0.95)
+    # szoros versenyben többen mennek el szavazni
+    top = sorted(true.values(), reverse=True)
+    szoros = clamp(1.0 - (top[0] - top[1]) / 15.0, 0.0, 1.0) * 0.06 if len(top) > 1 else 0.0
+    turnout = clamp(0.38 + 0.35 * lit + 0.15 * float(nz(country.stability, 0.5)) + szoros + random.uniform(-0.04, 0.04), 0.25, 0.95)
     el = Election(country_id=country.id, round_number=round_number, year=year,
                   kind=system.early_kind or "rendes", status=PENDING, turnout=round(turnout, 3),
                   results_json=json.dumps(rows, ensure_ascii=False), government_json=json.dumps(gov))
@@ -345,7 +332,8 @@ async def process_elections_round(session: AsyncSession, current_round: int) -> 
     for el in (await session.scalars(select(Election).where(Election.status == PENDING))).all():
         await announce(session, el, "automatikus (a GM nem bírálta el)")
 
-    at_war = await _countries_at_war(session)
+    from simulation.valasztasi_tenyezok import leiras, vilag
+    v = await vilag(session, current_round)
     new: List[Election] = []
     for system in (await session.scalars(select(ElectoralSystem))).all():
         country = await session.get(Country, system.country_id)
@@ -372,8 +360,13 @@ async def process_elections_round(session: AsyncSession, current_round: int) -> 
         if not elections_possible(country, system):
             continue
         parties = await get_parties(session, country.id)
-        await drift_support(session, country, parties, country.id in at_war)
-        if system.next_election_year and system.next_election_year <= year:
+        most = bool(system.next_election_year and system.next_election_year <= year)
+        hatasok = await drift_support(session, country, parties, v, most)
+        if most:
+            okok = [x for x in (leiras(h, parties) for h in hatasok) if x][:6]
+            if okok:  # az eredmény mellett ezt mutatja a bot
+                session.add(RoundLog(round_number=current_round, country_id=country.id, event_type="ELECTION_FACTORS",
+                                     description="; ".join(okok)[:900], data={"okok": okok}))
             if country.tag == "USA":
                 from simulation.usa_valasztas import lebonyolit
                 new.append(await lebonyolit(session, country, system, year, current_round))

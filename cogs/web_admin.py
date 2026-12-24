@@ -2885,6 +2885,23 @@ async def _game_year_now(session) -> int:
     return await game_year(session)
 
 
+async def _valasztasi_tenyezok(session, country, system, parties, year: int) -> str:
+    """Mi mozgatja most a választókat, és mennyit változnának a pártok, ha zárulna a kör."""
+    from simulation.valasztasi_tenyezok import BELSO, KULSO, _pont, helyzet, leiras
+    elo = [p for p in parties if not p.is_banned]
+    gs = await session.scalar(select(GameState).limit(1))
+    most = bool(system.next_election_year and system.next_election_year <= year)
+    hatasok, valt = await helyzet(session, country, elo, gs.current_round if gs else 0, most)
+    oszlopok = ""
+    for oldal, cim in ((BELSO, "Belső tényezők"), (KULSO, "Külső tényezők")):
+        sorok = [x for x in (leiras(h, elo) for h in hatasok if h.oldal == oldal) if x]
+        oszlopok += (f'<div><h4 style="margin:0 0 6px">{cim}</h4><ul style="margin:0;padding-left:18px;line-height:1.6">'
+                     + ("".join(f"<li>{_esc(x)}</li>" for x in sorok) or "<li>nincs</li>") + "</ul></div>")
+    varhato = ", ".join(f"{_esc(p.short or p.name)} {_pont(valt[p.id])}" for p in sorted(elo, key=lambda p: -valt[p.id]))
+    return (f'<h3 style="margin:22px 0 10px">Mi mozgatja a választókat</h3><div class="el-grid">{oszlopok}</div>'
+            f'<p class="muted" style="font-size:.86rem">Ha most zárulna a kör, ennyit változnának (százalékpont): {varhato}.</p>')
+
+
 async def handle_elections(request: web.Request) -> web.Response:
     import json as _json
     from database.models import Election, ElectoralSystem, PoliticalParty
@@ -2916,6 +2933,7 @@ async def handle_elections(request: web.Request) -> web.Response:
         from utils.arculat import arculat
         arc = await arculat(session, country)
         usa_html = await _usa_blokk(session, country, parties, is_admin, request.query.get("terkep", "")) if country.tag == "USA" else ""
+        tenyezo_html = await _valasztasi_tenyezok(session, country, system, parties, year) if elections_possible(country, system) else ""
 
     opts = ('<optgroup label="Választásos országok">' + "".join(
         f'<option value="{_esc(c.tag)}"{" selected" if c.id == country.id else ""}>{_esc(c.name)}</option>' for c in electoral)
@@ -3024,7 +3042,7 @@ async def handle_elections(request: web.Request) -> web.Response:
             f'{vez}'
             '<form method="get" action="/valasztasok" class="el-valaszto"><label for="orszag">Másik ország</label>'
             f'<select id="orszag" name="orszag" onchange="this.form.submit()">{opts}</select></form></div>'
-            f'<dl class="el-meta">{"".join(meta)}</dl>{main}</div>{usa_html}'
+            f'<dl class="el-meta">{"".join(meta)}</dl>{main}{tenyezo_html}</div>{usa_html}'
             f'<div class="card"><h3 style="margin-top:0">Közelgő választások <span class="count">{year}–{year + 2}</span></h3>'
             f'<div class="el-list">{up_html or "<span class=muted>Nincs kiírt választás.</span>"}</div>'
             '<p class="muted" style="font-size:.86rem;margin-bottom:0">A választás a kör végén zajlik. Discordon: '

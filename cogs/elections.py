@@ -48,7 +48,7 @@ async def _profile(session, country_id: int):
 
 
 def _result_embed(country: Country, el: Election, title: str, color: discord.Color,
-                  usa_adat: Optional[dict] = None) -> discord.Embed:
+                  usa_adat: Optional[dict] = None, okok: Optional[List[str]] = None) -> discord.Embed:
     rows = json.loads(el.results_json or "[]")
     gov = set(json.loads(el.government_json or "[]"))
     egyseg = "képviselőházi hely" if usa_adat is not None else "mandátum"
@@ -67,8 +67,18 @@ def _result_embed(country: Country, el: Election, title: str, color: discord.Col
         e.add_field(name="Az elnök pártja", value=" – ".join(govn) or "—", inline=False)
     else:
         e.add_field(name="Kormány", value=" – ".join(govn) or "nincs többség", inline=False)
+    if okok:
+        e.add_field(name="Mi befolyásolta", value="\n".join(f"• {o}" for o in okok)[:1024], inline=False)
     e.set_footer(text=f"{country.name} ({country.tag})")
     return e
+
+
+async def _okok(session, el: Election) -> List[str]:
+    """A választás körében rögzített tényezők; a régi választásokhoz nincs ilyen."""
+    d = await session.scalar(select(RoundLog.data).where(
+        RoundLog.country_id == el.country_id, RoundLog.round_number == el.round_number,
+        RoundLog.event_type == "ELECTION_FACTORS").order_by(RoundLog.id.desc()).limit(1))
+    return (d or {}).get("okok", [])
 
 
 async def _usa_adat(session, country: Country, el: Election) -> Optional[dict]:
@@ -166,7 +176,36 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             if not el:
                 return await interaction.response.send_message(f"{c.name}: még nem volt választás a játékban.", ephemeral=True)
             await interaction.response.send_message(embed=_result_embed(c, el, f"Választás {el.year}: {c.name}", discord.Color.blue(),
-                                                                        await _usa_adat(session, c, el)))
+                                                                        await _usa_adat(session, c, el), await _okok(session, el)))
+
+    @app_commands.command(name="tenyezok", description="Mi erősíti és gyengíti most a pártokat: belső és külső tényezők")
+    @app_commands.describe(orszag="Ország (üresen: a sajátod)")
+    @app_commands.autocomplete(orszag=country_autocomplete)
+    async def tenyezok(self, interaction: discord.Interaction, orszag: Optional[str] = None):
+        from simulation.valasztasi_tenyezok import BELSO, KULSO, _pont, helyzet, leiras
+        await interaction.response.defer()
+        async with get_session() as session:
+            c = await _country_by_tag(session, orszag) if orszag else await _own_country(session, interaction.user.id)
+            system = c and await get_system(session, c.id)
+            if not c or not elections_possible(c, system):
+                return await interaction.followup.send("❌ Nincs ilyen ország, vagy nincs benne versengő választás.")
+            gs = await session.scalar(select(GameState).limit(1))
+            most = bool(system.next_election_year and system.next_election_year <= await game_year(session))
+            parties = await get_parties(session, c.id, include_banned=False)
+            hatasok, valt = await helyzet(session, c, parties, gs.current_round if gs else 0, most)
+            e = discord.Embed(title=f"🗳️ {c.name}: mi mozgatja a választókat", color=discord.Color.dark_gold(),
+                              description="Ha most zárulna a kör. A számok százalékpontok.")
+            for oldal, cim in ((BELSO, "🏠 Belső tényezők"), (KULSO, "🌍 Külső tényezők")):
+                sorok = [x for x in (leiras(h, parties) for h in hatasok if h.oldal == oldal) if x]
+                e.add_field(name=cim, value="\n".join(f"• {x}" for x in sorok)[:1024] or "nincs", inline=False)
+            e.add_field(name="Várható változás", inline=False, value="\n".join(
+                f"**{_pont(valt[p.id])}** · {p.name} ({p.support:.1f}%)" + (" — kormány" if p.in_government else "")
+                for p in sorted(parties, key=lambda p: -valt[p.id]))[:1024] or "nincs párt")
+            alja = "Ennek a körnek a végén választás lesz, ezért minden erősebben hat. " if most else ""
+            if c.tag == "USA":
+                alja += "A gazdaság, a stabilitás és a belügyek az elnökválasztásnál számítanak: /valasztas elnok_allas. "
+            e.set_footer(text=alja + "A kampány és kis véletlen ezen felül mozdít.")
+            await interaction.followup.send(embed=e)
 
     # ---------------------------------------------------------------- játékos
     @app_commands.command(name="kampany", description="Kampányt finanszírozol egy pártnak a saját országodban (körönként pártonként egyszer)")
@@ -336,7 +375,8 @@ class ElectionsCog(commands.GroupCog, group_name="valasztas", description="Párt
             except ValueError as exc:
                 return await interaction.response.send_message(f"❌ {exc}", ephemeral=True)
             await session.commit()
-            e = _result_embed(c, el, f"🗳️ Választás {el.year}: {c.name}", discord.Color.gold(), await _usa_adat(session, c, el))
+            e = _result_embed(c, el, f"🗳️ Választás {el.year}: {c.name}", discord.Color.gold(), await _usa_adat(session, c, el),
+                              await _okok(session, el))
             from utils.arculat import arculat, diszit
             fajlok = diszit(e, await arculat(session, c))
             await interaction.response.send_message(embed=e, files=fajlok)

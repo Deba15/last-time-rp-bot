@@ -22,7 +22,7 @@ NYERSANYAG = {
 ESEMENY = {
     "ARMS_TRANSFER": "fegyverszállítás", "CAMPAIGN": "kampány", "COUNTRY_DISSOLVED": "megszűnt ország",
     "COUP_RISK": "puccsveszély", "CURRENCY_REFORM": "valutareform", "ECONOMIC_REFORM": "gazdasági reform",
-    "ELECTION": "választás", "EMERGENCY_DECREE": "vészrendelet", "FOREIGN_AID": "külföldi segély",
+    "ELECTION": "választás", "ELECTION_FACTORS": "választási tényezők", "EMERGENCY_DECREE": "vészrendelet", "FOREIGN_AID": "külföldi segély",
     "GLOBAL_CRISIS": "világválság", "GOLD_RESERVE": "aranytartalék", "HYPERINFLATION_ALERT": "hiperinfláció",
     "INTERNAL_AFFAIR": "belügy", "INVESTMENT": "beruházás", "MILITARY_DESERTION": "dezertálás",
     "MILITARY_TRAINING": "kiképzés", "MILITARY_UNDERFUNDED": "alulfinanszírozott hadsereg",

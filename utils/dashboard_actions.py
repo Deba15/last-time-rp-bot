@@ -914,6 +914,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ("🔁 Államforma-váltás", P("belpolitika reform", "Államforma-váltás", megerosit=True, ar="Ára 80 PP és −8% stabilitás.")),
         ("🗳️ Választás", M("Választás", [
             ("Pártok és parlament", P("valasztas info", "Pártok")),
+            ("Mi mozgatja a választókat", P("valasztas tenyezok", "Tényezők")),
             ("Eredmények", P("valasztas eredmenyek", "Eredmények")),
             ("Kampány finanszírozása", P("valasztas kampany", "Kampány")),
             ("Új párt alapítása", P("valasztas part_alapitas", "Pártalapítás", megerosit=True)),
