@@ -136,7 +136,11 @@ def build_catalog_embeds() -> List[discord.Embed]:
         + ". A hadsereg a felszerelése szerint kér még.\n"
         "Hiánynál lassul a GDP-növekedés. Teljes hiánynál évente ennyi ponttal: "
         + ", ".join(f"{RESOURCE_META[r]['short'].lower()} {v * 100:.2f}".replace(".", ",") for r, v in szk.NOVEKEDES.items())
-        + ". Az első hiányos körzárás csak figyelmeztetés, a másodiknál a fele, utána a teljes levonás él."))
+        + ". Az első hiányos körzárás csak figyelmeztetés, a másodiknál a fele, utána a teljes levonás él.\n"
+        "Gumi, volfrám és króm hiányánál azok az alakulatok is gyengülnek, amelyeknek a felszerelésében benne "
+        f"van: nyersanyagonként legfeljebb {_pct(szk.HARCERTEK['rubber'] * 100, 0)}-kal, ugyanígy fokozatosan. "
+        "A gumi a gépesített, páncélos és repülős alakulatoknak kell, a volfrám a közepes és nehéz páncélosoknak, "
+        "a nehéztüzérségnek és a páncéltörőknek, a króm a nehéz páncélosoknak, a bombázóknak és a nagyobb hajóknak."))
     sorok = ", ".join(f"{m['short'].lower()} +{m['yield_per_level']:g}" for m in RESOURCE_META.values())
     e.add_field(name="Honnan szerezhetsz", inline=False, value=(
         "A piacról (`/trade piac`): válassz egy hirdetést, vagy adj fel sajátot (`/trade hirdet`). Egy "

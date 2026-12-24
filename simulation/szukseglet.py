@@ -22,6 +22,9 @@ HADSEREG = {"steel": 0.25, "oil": 0.4, "aluminium": 0.5, "rubber": 0.5, "tungste
 # teljes hiánynál ennyivel lassul az éves GDP-növekedés
 NOVEKEDES = {"steel": 0.0025, "oil": 0.0025, "rubber": 0.0012, "aluminium": 0.0008,
              "tungsten": 0.0005, "chromium": 0.0005}
+# teljes hiánynál ennyivel gyengébb minden olyan alakulat, amelynek a felszerelésében ez a nyersanyag benne van
+# (az olaj hatása a cogs/military.py-ban van, az acélé és az alumíniumé a fegyvergyártásban)
+HARCERTEK = {"rubber": 0.10, "tungsten": 0.10, "chromium": 0.10}
 TURES = 0.95        # e fölötti ellátottság nem számít hiánynak
 MAX_KOROK = 3.0
 
@@ -47,7 +50,7 @@ async def _hadsereg(session: AsyncSession, country_id: int) -> Dict[str, float]:
 
 
 async def igeny(session: AsyncSession, country: Country) -> Dict[str, Dict[str, int]]:
-    """nyersanyag -> {"ipar", "hadsereg", "kell"} egység körönként."""
+    """nyersanyag -> {"ipar", "hadsereg", "kell"} egység körönként; "alakulat": használja-e bármelyik alakulat."""
     termeles = float(await session.scalar(select(func.coalesce(func.sum(Sector.output), 0.0)).where(
         Sector.country_id == country.id, Sector.name.in_(["industry", "military_industry"]))) or 0.0)
     had = await _hadsereg(session, country.id)
@@ -56,7 +59,7 @@ async def igeny(session: AsyncSession, country: Country) -> Dict[str, Dict[str, 
         ipar = termeles / 1e9 * IPAR[r]
         kell = int(round(ipar + had[r]))
         i = min(kell, int(round(ipar)))
-        ki[r] = {"ipar": i, "hadsereg": kell - i, "kell": kell}
+        ki[r] = {"ipar": i, "hadsereg": kell - i, "kell": kell, "alakulat": had[r] > 0}
     return ki
 
 
@@ -82,6 +85,16 @@ async def helyzet(session: AsyncSession, country: Country,
     return ki
 
 
+def harcertek_szorzo(h: Dict[str, Dict[str, Any]], spec: Dict[str, Any], teljes: bool = False) -> float:
+    """Az alakulat harcértékének szorzója a felszereléséhez hiányzó nyersanyagok miatt (teljes: fokozatosság nélkül)."""
+    ki = 1.0
+    for r, max_levonas in HARCERTEK.items():
+        x = h[r]
+        if x["hianyos"] and spec.get("resources", {}).get(r):
+            ki *= 1.0 - max_levonas * (1.0 - x["fedezet"]) * (1.0 if teljes else fokozat(x["korok"]))
+    return ki
+
+
 async def novekedes_hatas(session: AsyncSession, country: Country) -> float:
     """A nyersanyaghiány miatti éves növekedés-levonás (0 vagy negatív)."""
     return sum(x["novekedes"] for x in (await helyzet(session, country)).values())
@@ -103,6 +116,9 @@ def osszegzes(h: Dict[str, Dict[str, Any]]) -> str:
         kov = f"Emiatt a GDP-növekedés {pont(most)} ponttal lassabb."
     else:
         kov = f"Emiatt a GDP-növekedés {pont(most)} ponttal lassabb, és ha marad a hiány, {pont(teljes)} pontig romlik."
+    gyengit = [NYERSANYAG[r] for r, x in hianyok if x["alakulat"] and (r in HARCERTEK or r == "oil")]
+    if gyengit:
+        kov += f" A hadseregben azok az alakulatok is gyengülnek tőle, amelyeknek kell ({', '.join(gyengit)})."
     return f"Hiányzik: {lista}. {kov}"
 
 

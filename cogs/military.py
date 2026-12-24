@@ -1411,6 +1411,9 @@ async def calculate_military_summary(
     training_total = 0
     categories_present = set()
 
+    from simulation.szukseglet import helyzet as nyersanyag_helyzet, harcertek_szorzo
+    nyersanyag = await nyersanyag_helyzet(session, country)
+
     def _accumulate_entry(
         spec: Dict[str, Any],
         code: str,
@@ -1434,7 +1437,9 @@ async def calculate_military_summary(
 
         eff_count = act + (trn * 0.45) + (res * 0.15)
         focus_mult = _unit_focus_multiplier(profile.support_focus or "balanced", code, spec["category"])
-        branch_res_mult = _unit_research_multiplier(res_bonuses, code, spec["category"])
+        # kutatási szorzó, és levonás, ha a felszereléséhez hiányzik gumi, volfrám vagy króm
+        branch_res_mult = (_unit_research_multiplier(res_bonuses, code, spec["category"])
+                           * harcertek_szorzo(nyersanyag, spec))
 
         unit_upkeep = spec["upkeep"] * tier_cfg["upkeep_mult"] * tuning_cfg["upkeep_mult"]
         if profile.doctrine == "mass_assault" and code in ("infantry", "militia"):
@@ -1552,8 +1557,7 @@ async def calculate_military_summary(
     oil_pwr_mult = 1.0
     shortage_ratio = 0.0
     if oil_needed > 0.0:   # az ipar is ugyanebből az olajból él
-        from simulation.szukseglet import helyzet as nyersanyag_helyzet
-        olaj = (await nyersanyag_helyzet(session, country))["oil"]
+        olaj = nyersanyag["oil"]
         shortage_ratio = 1.0 - olaj["fedezet"] if olaj["hianyos"] else 0.0
     if shortage_ratio > 0.0:
         mot_total *= (1.0 + 0.30 * shortage_ratio)
