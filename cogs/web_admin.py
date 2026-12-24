@@ -3208,10 +3208,16 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         # gazdaság: szektorok termelése és a nyersanyagok körönként
         szektorok = (await session.scalars(select(Sector).where(Sector.country_id == country.id))).all()
         nyers, arak, ciklus, hadi_hasznal = {}, {}, "", {}
+        ny_helyzet, ny_szoveg, piac_sorok = {}, "", []
         try:
             from cogs.trade import get_full_resource_breakdown, becsult_arak, RESOURCE_META
             nyers = await get_full_resource_breakdown(session, country.id)
             arak, ciklus = await becsult_arak(session)
+            from simulation import piac, szukseglet
+            ny_helyzet = await szukseglet.helyzet(session, country, nyers)
+            ny_szoveg = szukseglet.osszegzes(ny_helyzet)
+            piac_sorok = [(a, mind[a.country_id]) for a in await piac.nyitottak(session, cur_round)
+                          if a.country_id in mind]
         except Exception as exc:
             logger.warning("Nyersanyag-bontás nem sikerült (%s): %s", country.tag, exc)
             RESOURCE_META = {}
@@ -3334,26 +3340,63 @@ async def handle_orszagom(request: web.Request) -> web.Response:
         ertek = b["total"] * arak.get(r, meta.get("base_price", 0))
         ny_ertek += ertek
         hasznal = hadi_hasznal.get(r)
-        szint = f"+{b['synthetic']:.0f}" if b["synthetic"] else "–"
+        x = ny_helyzet.get(r)
+        kell = "–" if not x else f'{x["kell"]}' + (
+            f' <small class="muted">({x["ipar"]} ipar, {x["hadsereg"]} hadsereg)</small>' if x["hadsereg"] else "")
+        allas = "–" if not x else (f'<span class="neg">hiányzik {x["hiany"]}</span>' if x["hianyos"]
+                                   else f'<span class="pos">{x["felesleg"]} eladható</span>' if x["felesleg"] else "elég")
         ny_sorok += (
             f'<tr><td>{_esc(meta["short"])}</td>'
             f'<td class="num">{kiterm:.0f}' + (f' <small class="muted">({int(b["level"])}. szintű bánya)</small>' if b["level"] else "")
-            + (f' <small class="muted">({megsz:+.0f} megszállás)</small>' if megsz else "") + '</td>'
+            + (f' <small class="muted">({megsz:+.0f} megszállás)</small>' if megsz else "")
+            + (f' <small class="muted">(+{b["synthetic"]:.0f} szintetikus)</small>' if b["synthetic"] else "") + '</td>'
             f'<td class="num">{f"{szerz:+.0f}" if szerz else "–"}</td>'
-            f'<td class="num">{szint}</td>'
             f'<td class="num"><strong>{b["total"]:.0f}</strong></td>'
+            f'<td class="num">{kell}</td><td class="num">{allas}</td>'
             f'<td class="num">{f"{hasznal:.0f}" if hasznal is not None else "–"}</td>'
             f'<td class="num">{_esc(format_currency(ertek, sym))}</td></tr>')
     nyers_html = (
-        '<table><thead><tr><th>Nyersanyag</th><th class="num">Kitermelés</th><th class="num">Szerződések</th>'
-        '<th class="num">Szintetikus</th><th class="num">Elérhető</th><th class="num">Hadiipar használja</th>'
+        (f'<p style="margin:0 0 10px">{_esc(ny_szoveg)}</p>' if ny_szoveg else "") + '<table><thead><tr><th>Nyersanyag</th><th class="num">Kitermelés</th><th class="num">Szerződések</th>'
+        '<th class="num">Elérhető</th><th class="num">Kell</th><th class="num">Állás</th>'
+        '<th class="num">Fegyvergyártás</th>'
         '<th class="num">Becsült érték</th></tr></thead>'
-        f'<tbody>{ny_sorok}</tbody><tfoot><tr><td colspan="6"><strong>Összesen</strong></td>'
+        f'<tbody>{ny_sorok}</tbody><tfoot><tr><td colspan="7"><strong>Összesen</strong></td>'
         f'<td class="num"><strong>{_esc(format_currency(ny_ertek, sym))}</strong></td></tr></tfoot></table>'
         f'<p class="muted" style="font-size:.82rem;margin:6px 0 0">Minden szám körönkénti (évi) mennyiség. A nyersanyag '
         f'nem fogy el és nem halmozódik: ennyit használhatsz fel egy körben. A becsült érték a mostani '
         f'világgazdasági helyzetben ({_esc(ciklus)}) számolt ár, csak támpont a szállítási szerződésekhez.</p>'
     ) if ny_sorok else '<div class="log-item">Nincs nyersanyagadat.</div>'
+
+    def _hasznos(a):
+        x = ny_helyzet.get(a.resource)
+        return 0 if not x or a.country_id == country.id else min(
+            a.mennyiseg, x["hiany"] if a.irany == "elad" else x["felesleg"])
+
+    def _piac_tabla(irany, cim):
+        lista = sorted((p for p in piac_sorok if p[0].irany == irany), key=lambda p: (
+            -_hasznos(p[0]), p[0].egysegar if irany == "elad" else -p[0].egysegar, -p[0].mennyiseg))
+        if not lista:
+            return f'<h4 style="margin:14px 0 6px">{cim}</h4><div class="log-item">Nincs hirdetés.</div>'
+        hany: dict = {}
+        rovid = []
+        for a, o in lista:   # nyersanyagonként a három legjobb, hogy mindegyik beférjen
+            hany[a.resource] = hany.get(a.resource, 0) + 1
+            if hany[a.resource] <= 3:
+                rovid.append((a, o))
+        tr = "".join(
+            f'<tr><td>{_esc(RESOURCE_META[a.resource]["short"])}{" <small class=pos>neked való</small>" if _hasznos(a) else ""}</td>'
+            f'<td>{_esc(o.name)}</td><td class="num">{a.mennyiseg}</td>'
+            f'<td class="num">{_esc(format_currency(a.egysegar, "$"))}</td><td class="num">{a.futamido} kör</td></tr>'
+            for a, o in rovid)
+        tobb = (f'<p class="muted" style="font-size:.82rem;margin:6px 0 0">Még {len(lista) - len(rovid)} hirdetés a Discordon.</p>'
+                if len(lista) > len(rovid) else "")
+        return (f'<h4 style="margin:14px 0 6px">{cim} ({len(lista)})</h4><div style="overflow-x:auto;"><table><thead><tr>'
+                '<th>Nyersanyag</th><th>Ország</th><th class="num">Körönként</th><th class="num">Egységár</th>'
+                f'<th class="num">Futamidő</th></tr></thead><tbody>{tr}</tbody></table></div>{tobb}')
+
+    piac_html = (_piac_tabla("elad", "Eladó") + _piac_tabla("keres", "Keresik")
+                 + '<p class="muted" style="font-size:.82rem;margin:8px 0 0">Elfogadni és hirdetni Discordon lehet: '
+                   '<code>/trade piac</code>, <code>/trade hirdet</code>.</p>')
 
     udv = f'Belépve: {_esc(jatekos["nev"])}' if jatekos else "Játékvezetői nézet"
     body = f"""
@@ -3371,6 +3414,7 @@ async def handle_orszagom(request: web.Request) -> web.Response:
     </div>
     <div class="card"><h3>Gazdasági szektorok</h3><div style="overflow-x:auto;">{szektor_html}</div></div>
     <div class="card"><h3>Nyersanyagok körönként</h3><div style="overflow-x:auto;">{nyers_html}</div></div>
+    <div class="card"><h3>Nyersanyagpiac</h3>{piac_html}</div>
     <div class="card"><h3>Haderő</h3><div style="overflow-x:auto;">{haderő}{csoportok_html}</div></div>
     <div class="two-col">
       <div class="card"><h3>Külpolitika</h3>{kulpol}</div>

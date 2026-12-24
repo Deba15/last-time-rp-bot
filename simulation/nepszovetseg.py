@@ -260,9 +260,12 @@ async def szankcio_beallit(session: AsyncSession, c: Country, szint: int, kor: i
 
 
 async def elo_szerzodesek(session: AsyncSession, szerzodesek: list) -> list:
-    """Kiszűri a szankció miatt szünetelő nyersanyag-szerződéseket (seller_id, buyer_id mezők)."""
+    """Kiszűri a szankció vagy háború miatt szünetelő nyersanyag-szerződéseket (seller_id, buyer_id mezők)."""
     if not szerzodesek:
         return szerzodesek
+    from simulation.piac import ellenfelek
+    ellen = await ellenfelek(session)
+    szerzodesek = [c for c in szerzodesek if (c.seller_id, c.buyer_id) not in ellen]
     sz = {i: s.szint for i, s in (await szankciok(session)).items() if s.szint >= 2}
     if not sz:
         return szerzodesek

@@ -319,12 +319,14 @@ class RoundManager:
             game_years=game_years,
             mil_budget_map=mil_budget_map,
         )
+        # a szállítási szerződések kifizetése megelőzi a fegyvergyártást, utána derül ki, kinek mi hiányzik
+        await _run_optional_round_hook("cogs.trade", "process_trade_round", session, current_round)
+        await _run_optional_round_hook("simulation.szukseglet", "process_szukseglet_round", session, current_round)
         # hadiipar: a gyártósorok legyártják a hadianyagot (a katonai kör után, a háború előtt)
         await _run_optional_round_hook("simulation.hadiipar", "process_hadiipar_round", session, current_round)
         await _run_optional_round_hook("cogs.war", "process_war_round", session, current_round)
         await _run_optional_round_hook("cogs.diplomacy", "process_diplomacy_round", session, current_round)
         await _run_optional_round_hook("cogs.organizations", "process_organizations_round", session, current_round)
-        await _run_optional_round_hook("cogs.trade", "process_trade_round", session, current_round)
         await _run_optional_round_hook("cogs.internal_affairs", "process_politics_round", session, current_round)
         await _run_optional_round_hook("simulation.elections", "process_elections_round", session, current_round)
         # gyarmatok és bábok: adó az úrnak, autonómia
@@ -353,6 +355,9 @@ class RoundManager:
         except Exception:
             import logging
             logging.getLogger(__name__).exception("A gépi országok köre hibára futott")
+
+        # nyersanyagpiac: a gépi országok feladják az új kör hirdetéseit
+        await _run_optional_round_hook("simulation.piac", "process_piac_round", session, game_state.current_round)
 
         return report
 

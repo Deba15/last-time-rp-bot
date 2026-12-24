@@ -1,4 +1,5 @@
 from simulation.utils import nz
+import logging
 import math
 from typing import Dict, Any, Optional, List
 
@@ -20,11 +21,12 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.engine import engine, get_session
-from database.models import Base, Country, State, Province, Sector, GameState, RoundLog, Treaty
+from database.models import Base, Country, State, Province, Sector, GameState, RoundLog, Treaty, PiacAjanlat
 from simulation.utils import clamp
 from utils.formatters import nevelo, format_currency
 from utils.audit import send_audit_log
 from cogs.country import country_autocomplete
+from simulation import piac
 
 
 # =====================================================================
@@ -495,6 +497,8 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
     contracts = (
         await session.scalars(select(TradeContract).where(TradeContract.is_active == True))
     ).all()
+    egyezmeny = {frozenset(p) for p in (await session.execute(select(Treaty.country_a_id, Treaty.country_b_id).where(
+        Treaty.is_active == True, Treaty.treaty_type == "trade"))).all()}
 
     from simulation.nepszovetseg import elo_szerzodesek
     elo = {c.id for c in await elo_szerzodesek(session, list(contracts))}
@@ -513,6 +517,8 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
         if c.expires_round <= current_round:
             c.is_active = False
             expired_count += 1
+            if not (buyer.discord_user_id or seller.discord_user_id):
+                continue    # gépi országok egymás közti, egykörös üzlete
             meta = RESOURCE_META.get(c.resource, {"short": c.resource})
             session.add(
                 RoundLog(
@@ -527,32 +533,23 @@ async def process_trade_round(session: AsyncSession, current_round: int) -> Dict
             )
             continue
 
-        if c.id not in elo:   # népszövetségi embargó: nincs szállítás, nincs fizetés
+        if c.id not in elo:   # népszövetségi embargó vagy háború: nincs szállítás, nincs fizetés
             continue
 
         # Aktív kereskedelmi egyezmény (Treaty: 'trade') -> 50% vámkedvezmény (6% helyett 3%)
-        has_trade_treaty = await session.scalar(
-            select(Treaty).where(
-                Treaty.is_active == True,
-                Treaty.treaty_type == "trade",
-                (
-                    ((Treaty.country_a_id == buyer.id) & (Treaty.country_b_id == seller.id))
-                    | ((Treaty.country_a_id == seller.id) & (Treaty.country_b_id == buyer.id))
-                ),
-            )
-        )
+        has_trade_treaty = frozenset((buyer.id, seller.id)) in egyezmeny
         tariff_rate = 0.03 if has_trade_treaty else 0.06
         total_buyer_cost = round(c.price_per_round * (1.0 + tariff_rate), 2)
 
         if (buyer.treasury or 0.0) < total_buyer_cost:
-            session.add(
-                RoundLog(
-                    round_number=current_round,
-                    country_id=buyer.id,
-                    event_type="TRADE_DEFAULT",
-                    description=f"Fizetésképtelenség miatt szünetel a {c.id}. számú nyersanyag-szerződés ({seller.tag}).",
-                )
-            )
+            # aki nem fizet, nem kap árut: a szerződés megszűnik
+            c.is_active = False
+            for fel in (buyer, seller):
+                if fel.discord_user_id:
+                    session.add(RoundLog(
+                        round_number=current_round, country_id=fel.id, event_type="TRADE_DEFAULT",
+                        description=(f"{buyer.name} nem tudta kifizetni, ezért megszűnt a {c.id}. számú "
+                                     f"nyersanyag-szerződés ({seller.tag} → {buyer.tag}).")))
             continue
 
         buyer.treasury -= total_buyer_cost
@@ -610,9 +607,9 @@ class TradeOfferView(discord.ui.View):
             buyer = await session.get(Country, self.buyer_id)
             if not seller or not buyer:
                 return await interaction.response.send_message("❌ Az egyik ország már nem található.", ephemeral=True)
-            from simulation.nepszovetseg import kereskedelem_tiltva
-            if await kereskedelem_tiltva(session, seller.id, buyer.id):
-                return await interaction.response.send_message("❌ Népszövetségi szankció tiltja a kereskedelmet a két ország között.", ephemeral=True)
+            from simulation.piac import tiltas
+            if t := await tiltas(session, seller.id, buyer.id):
+                return await interaction.response.send_message(t, ephemeral=True)
 
             breakdown = await get_full_resource_breakdown(session, seller.id)
             if breakdown[self.resource]["exportable"] < self.qty:
@@ -674,6 +671,95 @@ class TradeOfferView(discord.ui.View):
 
 
 # =====================================================================
+# NYERSANYAGPIAC (hirdetések)
+# =====================================================================
+
+async def _kor(session: AsyncSession) -> int:
+    return int(await session.scalar(select(GameState.current_round).limit(1)) or 1)
+
+
+class PiacUrlap(discord.ui.Modal, title="Hirdetés elfogadása"):
+    def __init__(self, ajanlat_id: int, maximum: int, elad: bool):
+        super().__init__(timeout=600)
+        self.ajanlat_id = ajanlat_id
+        self.db = discord.ui.TextInput(label=f"{'Mennyit veszel' if elad else 'Mennyit adsz el'} körönként? (1–{maximum})",
+                                       default=str(maximum), max_length=6)
+        self.add_item(self.db)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        try:
+            db = int(str(self.db.value).strip())
+        except ValueError:
+            return await interaction.response.send_message("❌ Egész számot adj meg.", ephemeral=True)
+        async with piac.zar, get_session() as session:
+            en = await session.scalar(select(Country).where(Country.discord_user_id == interaction.user.id))
+            if not en:
+                return await interaction.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+            ok, hiba, sz = await piac.elfogad(session, self.ajanlat_id, en, db, await _kor(session))
+            if not ok:
+                return await interaction.response.send_message(hiba, ephemeral=True)
+            elado, vevo = await session.get(Country, sz.seller_id), await session.get(Country, sz.buyer_id)
+            masik = vevo if elado is en else elado
+            emlites = f"<@{masik.discord_user_id}> " if masik.discord_user_id else ""
+            szoveg = (f"{emlites}🤝 szállítási szerződés: **{elado.name}** → **{vevo.name}**, "
+                      f"körönként **{db} {RESOURCE_META[sz.resource]['short'].lower()}**, `{format_currency(sz.price_per_round, '$')}`/kör, "
+                      f"{sz.expires_round - sz.created_round} körig. (#{sz.id}. szerződés)")
+            await session.commit()
+        await interaction.response.send_message(szoveg)
+        await send_audit_log(interaction.client, "🏪 Nyersanyagpiac", szoveg, discord.Color.teal())
+
+
+async def _elfogadas_urlap(interaction: discord.Interaction, ajanlat_id: int) -> None:
+    async with get_session() as session:
+        en = await session.scalar(select(Country.id).where(Country.discord_user_id == interaction.user.id))
+        a = await session.get(PiacAjanlat, ajanlat_id)
+        kor = await _kor(session)
+    if not en:
+        return await interaction.response.send_message("❌ Nincs hozzád rendelt ország.", ephemeral=True)
+    if not a or a.statusz != "nyitott" or a.lejar_kor < kor:
+        return await interaction.response.send_message("❌ Ez a hirdetés már nem él.", ephemeral=True)
+    if a.country_id == en:
+        return await interaction.response.send_message(
+            "Ez a te hirdetésed. Visszavonni a `/trade visszavon` paranccsal tudod.", ephemeral=True)
+    await interaction.response.send_modal(PiacUrlap(a.id, a.mennyiseg, a.irany == "elad"))
+
+
+class PiacGomb(discord.ui.DynamicItem[discord.ui.Button], template=r"piac:(?P<id>\d+)"):
+    """A hirdetés gombja; a bot újraindítása után is működik."""
+
+    def __init__(self, ajanlat_id: int, felirat: str = "Elfogadom"):
+        super().__init__(discord.ui.Button(label=felirat, style=discord.ButtonStyle.success, custom_id=f"piac:{ajanlat_id}"))
+        self.ajanlat_id = ajanlat_id
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(int(match["id"]), item.label or "Elfogadom")
+
+    async def callback(self, interaction: discord.Interaction):
+        await _elfogadas_urlap(interaction, self.ajanlat_id)
+
+
+class PiacLista(discord.ui.View):
+    def __init__(self, opciok: List[discord.SelectOption]):
+        super().__init__(timeout=600)
+        sel = discord.ui.Select(placeholder="Válassz egy hirdetést", options=opciok[:25])
+
+        async def cb(interaction: discord.Interaction):
+            await _elfogadas_urlap(interaction, int(sel.values[0]))
+        sel.callback = cb
+        self.add_item(sel)
+
+
+async def sajat_hirdetes_autocomplete(interaction: discord.Interaction, current: str) -> List[app_commands.Choice[int]]:
+    async with get_session() as session:
+        en = await session.scalar(select(Country.id).where(Country.discord_user_id == interaction.user.id))
+        sorok = [a for a in await piac.nyitottak(session, await _kor(session)) if a.country_id == en]
+    ki = [app_commands.Choice(name=f"#{a.id} {'eladó' if a.irany == 'elad' else 'keresett'}: {a.mennyiseg} "
+                                   f"{RESOURCE_META[a.resource]['short'].lower()}", value=a.id) for a in sorok]
+    return [c for c in ki if current.lower() in c.name.lower()][:25]
+
+
+# =====================================================================
 # DISCORD COG ÉS SLASH PARANCSOK (/trade)
 # =====================================================================
 
@@ -688,6 +774,18 @@ class TradeCog(
     async def cog_load(self) -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        self.bot.add_dynamic_items(PiacGomb)
+
+    @commands.Cog.listener()
+    async def on_ready(self) -> None:
+        """Ha ebben a körben még nem hirdettek a gépi országok, most felkerülnek. (A cog_load túl korai:
+        a piac más cogokat is importál, azok pedig akkor még nincsenek betöltve.)"""
+        try:
+            async with piac.zar, get_session() as session:
+                if await piac.gepi_ajanlatok(session, await _kor(session)):
+                    await session.commit()
+        except Exception:
+            logging.getLogger(__name__).exception("A gépi országok hirdetései nem készültek el")
 
     async def _get_player_country(self, session: AsyncSession, user_id: int) -> Optional[Country]:
         return await session.scalar(select(Country).where(Country.discord_user_id == user_id))
@@ -707,32 +805,32 @@ class TradeCog(
             sym = country.currency_symbol or "$"
             ar_sorok = [f"• **{m['short']}**: kb. `{format_currency(arak[r], sym)}` egységenként"
                         for r, m in RESOURCE_META.items()]
+            from simulation.szukseglet import helyzet, osszegzes
+            h = await helyzet(session, country, breakdown)
             own_lines = []
             for r, meta in RESOURCE_META.items():
-                b = breakdown[r]
-                trade_net = b["import_qty"] - b["export_qty"] + b["market_net"]
-                trade_str = f" | Szerződések: `{trade_net:+.0f}`" if trade_net != 0 else ""
-                dev_str = f" (+`{b['dev_bonus']:.0f}` bánya sz.{int(b['level'])})" if b["level"] > 0 else ""
-                synth_str = f" | K+F szintetikus: `+{b['synthetic']:.0f}`" if b["synthetic"] > 0 else ""
+                b, x = breakdown[r], h[r]
+                resz = [f"lelőhely {b['raw']:.0f}"]
+                if b["level"] > 0:
+                    resz.append(f"bánya +{b['dev_bonus']:.0f}")
+                if b["synthetic"] > 0:
+                    resz.append(f"szintetikus +{b['synthetic']:.0f}")
                 if b["megszallas"]:
-                    synth_str += f" | Megszállás: `{b['megszallas']:+.0f}`"
-                own_lines.append(
-                    f"• **{meta['short']}**: **{b['total']:.0f}** elérhető "
-                    f"*(lelőhely: `{b['raw']:.0f}`{dev_str}{synth_str}{trade_str} | eladható: `{b['exportable']:.0f}`)*"
-                )
+                    resz.append(f"megszállás {b['megszallas']:+.0f}")
+                if trade_net := b["import_qty"] - b["export_qty"]:
+                    resz.append(f"szerződés {trade_net:+.0f}")
+                allas = (f"⚠️ hiányzik {x['hiany']}" if x["hianyos"]
+                         else f"eladható {x['felesleg']}" if x["felesleg"] else "éppen elég")
+                own_lines.append(f"**{meta['short']}**: van `{b['total']:.0f}`, kell `{x['kell']}`, {allas} *({', '.join(resz)})*")
             embed = discord.Embed(
                 title=f"🏭 {country.name} ({country.tag}) nyersanyagai",
-                description=(
-                    "Ami hiányzik, azt más országtól szerezheted be szállítási szerződéssel (`/trade offer`), "
-                    "vagy drágán kitermelheted itthon (`/trade develop`)."
-                ),
+                description=(osszegzes(h) + "\nVenni és eladni a piacon tudsz (`/trade piac`), vagy fejleszd a saját "
+                             "kitermelésedet (`/trade develop`)."),
                 color=discord.Color.gold(),
             )
-            embed.add_field(name="Nyersanyagok körönként", value="\n".join(own_lines), inline=False)
+            embed.add_field(name="Körönként", value="\n".join(own_lines)[:1024], inline=False)
             embed.add_field(name=f"Becsült árak ({ciklus})", inline=False, value=(
-                "\n".join(ar_sorok) + "\n*Világpiac nincs, ezen nem lehet venni vagy eladni. "
-                "Csak támpont a szállítási szerződések árához; a tényleges árat a két fél alkudja ki.*"))
-            await session.commit()
+                "\n".join(ar_sorok) + "\n*Ennyiért hirdetnek a játékos nélküli országok. A játékosok a maguk árát szabják meg.*"))
         await interaction.followup.send(embed=embed)
 
     # -----------------------------------------------------------------
@@ -830,6 +928,125 @@ class TradeCog(
         await interaction.followup.send(embed=embed)
 
     # -----------------------------------------------------------------
+    # Nyersanyagpiac
+    # -----------------------------------------------------------------
+    @app_commands.command(name="piac", description="Nyersanyagpiac: ki mit ad el és mit keres, elfogadás egy kattintással")
+    @app_commands.choices(nyersanyag=RESOURCE_CHOICES)
+    @app_commands.describe(nyersanyag="Csak ennek a nyersanyagnak a hirdetései (üresen: mind)")
+    async def piac_lista(self, interaction: discord.Interaction, nyersanyag: Optional[app_commands.Choice[str]] = None):
+        await interaction.response.defer(ephemeral=True)
+        from simulation.szukseglet import helyzet, osszegzes
+        async with get_session() as session:
+            kor = await _kor(session)
+            async with piac.zar:
+                if await piac.gepi_ajanlatok(session, kor):
+                    await session.commit()
+            en = await self._get_player_country(session, interaction.user.id)
+            h = await helyzet(session, en) if en else {}
+            sorok = [a for a in await piac.nyitottak(session, kor)
+                     if nyersanyag is None or a.resource == nyersanyag.value]
+            nevek = {c.id: c for c in await session.scalars(select(Country))}
+
+        def hasznos(a: PiacAjanlat) -> int:
+            """Ami a nézőnek kell, vagy amit ő tud szállítani, előre kerül."""
+            if not en or a.country_id == en.id:
+                return 0
+            x = h[a.resource]
+            return x["hiany"] if a.irany == "elad" else x["felesleg"]
+        sorok.sort(key=lambda a: (-min(hasznos(a), a.mennyiseg), a.gepi, a.egysegar if a.irany == "elad" else -a.egysegar))
+        osszes = {i: sum(a.irany == i for a in sorok) for i in ("elad", "keres")}
+        if nyersanyag is None:   # áttekintés: nyersanyagonként csak a legjobb néhány, hogy mindegyik beférjen
+            hany: Dict[tuple, int] = {}
+            rovid = []
+            for a in sorok:
+                k = (a.irany, a.resource)
+                hany[k] = hany.get(k, 0) + 1
+                if hany[k] <= 3 or a.country_id == getattr(en, "id", None):
+                    rovid.append(a)
+            sorok = rovid
+
+        embed = discord.Embed(title="🏪 Nyersanyagpiac", color=discord.Color.gold(), description=(
+            (osszegzes(h) + "\n" if en else "")
+            + "Az elfogadott hirdetésből szállítási szerződés lesz. A vevő körönként fizet, plusz 6% vámot "
+              "(kereskedelmi egyezménnyel 3%). Saját hirdetés: `/trade hirdet`."))
+        for irany, cim in (("elad", "Eladó"), ("keres", "Keresik")):
+            lista = [a for a in sorok if a.irany == irany]
+            ki = ""
+            for n, a in enumerate(lista):
+                sor = (f"{'⭐ ' if hasznos(a) else ''}**{a.mennyiseg} {RESOURCE_META[a.resource]['short'].lower()}** · "
+                       f"{nevek[a.country_id].name} · `{format_currency(a.egysegar, '$')}`/egység · {a.futamido} kör\n")
+                if len(ki) + len(sor) > 960 or n >= 12:
+                    break
+                ki += sor
+            latszik = ki.count("\n")
+            if latszik < osszes[irany]:
+                ki += f"…és még {osszes[irany] - latszik} hirdetés" + ("" if nyersanyag else ", szűkíts nyersanyagra")
+            embed.add_field(name=f"{cim} ({osszes[irany]})", value=ki or "Nincs hirdetés.", inline=False)
+        embed.set_footer(text="⭐ neked való: ebből hiányod van, vagy ebből tudsz adni")
+        masoke = [a for a in sorok if en and a.country_id != en.id]
+        if not masoke:
+            return await interaction.followup.send(embed=embed, ephemeral=True)
+        await interaction.followup.send(embed=embed, ephemeral=True, view=PiacLista([
+            discord.SelectOption(
+                label=(f"{'Veszek' if a.irany == 'elad' else 'Eladok'}: {RESOURCE_META[a.resource]['short'].lower()}, "
+                       f"{nevek[a.country_id].name}")[:100],
+                description=f"legfeljebb {a.mennyiseg}/kör, {format_currency(a.egysegar, '$')} egységenként, {a.futamido} kör"[:100],
+                value=str(a.id)) for a in masoke[:25]]))
+
+    @app_commands.command(name="hirdet", description="Hirdetés feladása a nyersanyagpiacra: eladó vagy keresett nyersanyag")
+    @app_commands.choices(nyersanyag=RESOURCE_CHOICES, irany=[
+        app_commands.Choice(name="Eladok", value="elad"), app_commands.Choice(name="Keresek", value="keres")])
+    @app_commands.describe(irany="Eladsz vagy keresel", nyersanyag="Melyik nyersanyag", mennyiseg="Egység körönként",
+                           egysegar="Egy egység ára körönként (támpont: /trade merleg)", futamido="Hány körre szól (1–10)")
+    async def hirdet(self, interaction: discord.Interaction, irany: app_commands.Choice[str],
+                     nyersanyag: app_commands.Choice[str], mennyiseg: int, egysegar: float, futamido: int = 3):
+        async def nem(szoveg: str):
+            await interaction.response.send_message(szoveg, ephemeral=True)
+        if mennyiseg < 1 or not math.isfinite(egysegar) or egysegar < 0 or not 1 <= futamido <= 10:
+            return await nem("❌ A mennyiség legyen legalább 1, az ár ne legyen negatív, a futamidő 1–10 kör.")
+        r, elad = nyersanyag.value, irany.value == "elad"
+        async with get_session() as session:
+            en = await self._get_player_country(session, interaction.user.id)
+            if not en:
+                return await nem("❌ Nincs hozzád rendelt ország.")
+            kor = await _kor(session)
+            sajat = [a for a in await piac.nyitottak(session, kor) if a.country_id == en.id]
+            if len(sajat) >= piac.MAX_HIRDETES:
+                return await nem(f"❌ Egyszerre legfeljebb {piac.MAX_HIRDETES} hirdetésed lehet.")
+            if elad:
+                szabad = int((await get_full_resource_breakdown(session, en.id))[r]["exportable"]) - sum(
+                    a.mennyiseg for a in sajat if a.irany == "elad" and a.resource == r)
+                if mennyiseg > szabad:
+                    return await nem(f"❌ Ebből most legfeljebb {max(0, szabad)} egységet hirdethetsz meg.")
+            elif float(en.treasury or 0.0) < mennyiseg * egysegar * piac.VAM:
+                return await nem("❌ Nincs elég pénzed az első szállítmányra.")
+            a = PiacAjanlat(country_id=en.id, irany=irany.value, resource=r, mennyiseg=mennyiseg,
+                            egysegar=round(egysegar, 2), futamido=futamido, kor=kor,
+                            lejar_kor=kor + piac.HIRDETES_KOROK - 1)
+            session.add(a)
+            await session.commit()
+            aid = a.id
+        view = discord.ui.View(timeout=None)
+        view.add_item(PiacGomb(aid, "Veszek belőle" if elad else "Szállítok"))
+        await interaction.response.send_message(embed=discord.Embed(
+            title=f"🏪 {'Eladó' if elad else 'Keresett'} {RESOURCE_META[r]['short'].lower()} · {en.name}",
+            description=(f"**{mennyiseg} egység** körönként, `{format_currency(egysegar, '$')}` egységenként, {futamido} körre.\n"
+                         f"Részletekben is elfogadható. Utolsó köre: {kor + piac.HIRDETES_KOROK - 1}. (#{aid})"),
+            color=discord.Color.gold()), view=view)
+
+    @app_commands.command(name="visszavon", description="Saját hirdetés levétele a nyersanyagpiacról")
+    @app_commands.autocomplete(hirdetes=sajat_hirdetes_autocomplete)
+    async def visszavon(self, interaction: discord.Interaction, hirdetes: int):
+        async with piac.zar, get_session() as session:
+            en = await self._get_player_country(session, interaction.user.id)
+            a = await session.get(PiacAjanlat, hirdetes)
+            if not en or not a or a.country_id != en.id or a.statusz != "nyitott":
+                return await interaction.response.send_message("❌ Nincs ilyen élő hirdetésed.", ephemeral=True)
+            a.statusz = "visszavont"
+            await session.commit()
+        await interaction.response.send_message(f"Levettem a #{hirdetes}. hirdetést. A már megkötött szerződések élnek tovább.", ephemeral=True)
+
+    # -----------------------------------------------------------------
     @app_commands.command(name="offer", description="Kétoldalú nyersanyag-szállítási szerződés ajánlása másik országnak")
     @app_commands.autocomplete(celorszag=country_autocomplete)
     @app_commands.choices(nyersanyag=RESOURCE_CHOICES)
@@ -866,9 +1083,9 @@ class TradeCog(
             buyer = await session.scalar(select(Country).where(Country.tag == celorszag.upper()))
             if not buyer or buyer.id == seller.id:
                 return await interaction.response.send_message("❌ Érvénytelen vevő országkód.", ephemeral=True)
-            from simulation.nepszovetseg import kereskedelem_tiltva
-            if await kereskedelem_tiltva(session, seller.id, buyer.id):
-                return await interaction.response.send_message("❌ Népszövetségi szankció tiltja a kereskedelmet a két ország között.", ephemeral=True)
+            from simulation.piac import tiltas
+            if t := await tiltas(session, seller.id, buyer.id):
+                return await interaction.response.send_message(t, ephemeral=True)
 
             breakdown = await get_full_resource_breakdown(session, seller.id)
             exportable = breakdown[res_key]["exportable"]
@@ -950,7 +1167,7 @@ class TradeCog(
                 lines.append(
                     f"• **`#{c.id}`** [{role}] `{s_tag}` → `{b_tag}`: **{c.quantity_per_round:.0f} {meta['name']}/kör** "
                     f"(`{format_currency(c.price_per_round, '$')}/kör`, lejár: `{c.expires_round}. kör`)"
-                    + ("" if c.id in elo else " 🕊️ *szünetel: népszövetségi szankció*")
+                    + ("" if c.id in elo else " 🕊️ *szünetel: szankció vagy háború*")
                 )
 
             embed.description = "\n".join(lines)[:4000]

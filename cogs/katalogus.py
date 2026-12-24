@@ -126,13 +126,22 @@ def build_catalog_embeds() -> List[discord.Embed]:
         "Együtt legfeljebb 45%-kal emelik a lehetséges GDP-t; minél több van, annál kevesebbet ad a "
         "következő egység. A szektoroknak legfeljebb 30% pluszt adnak: az iparnak acél, olaj és alumínium, "
         "a hadiiparnak acél, volfrám és króm, az energiának olaj kell.\n"
-        "A fegyverek gyártásához is kellenek, lásd az egységeknél. Olajhiánynál a motorizált, légi és "
+        "A fegyverek gyártásához is kellenek, lásd az egységeknél. Olajhiánynál a páncélos, légi és "
         "tengeri egységek fenntartása legfeljebb 30%-kal drágul, 50% fölötti hiánynál gyengébbek is "
         "lesznek (legfeljebb 20%-kal)."))
+    from simulation import szukseglet as szk
+    e.add_field(name="Mennyi kell", inline=False, value=(
+        "1 milliárd ipari és hadiipari termeléshez körönként: "
+        + ", ".join(f"{RESOURCE_META[r]['short'].lower()} {v:g}".replace(".", ",") for r, v in szk.IPAR.items())
+        + ". A hadsereg a felszerelése szerint kér még.\n"
+        "Hiánynál lassul a GDP-növekedés. Teljes hiánynál évente ennyi ponttal: "
+        + ", ".join(f"{RESOURCE_META[r]['short'].lower()} {v * 100:.2f}".replace(".", ",") for r, v in szk.NOVEKEDES.items())
+        + ". Az első hiányos körzárás csak figyelmeztetés, a másodiknál a fele, utána a teljes levonás él."))
     sorok = ", ".join(f"{m['short'].lower()} +{m['yield_per_level']:g}" for m in RESOURCE_META.values())
     e.add_field(name="Honnan szerezhetsz", inline=False, value=(
-        "Más országtól szállítási szerződéssel (`/trade offer`): ez a legolcsóbb. A vám 6%, kereskedelmi "
-        "egyezménnyel 3%. Ha felmondod, −2% stabilitás.\n"
+        "A piacról (`/trade piac`): válassz egy hirdetést, vagy adj fel sajátot (`/trade hirdet`). Egy "
+        "adott országnak a `/trade offer` szól. A vám 6%, kereskedelmi egyezménnyel 3%. Ha felmondod, "
+        "−2% stabilitás. Ha a vevő nem tud fizetni, a szerződés megszűnik. Hadban álló felek közt szünetel.\n"
         "Bányafejlesztéssel: az első szint a GDP 1,2%-a, minden további 1,55-ször drágább. "
         f"Szintenként ennyit ad körönként: {sorok}. Lelőhely nélkül 60%-kal drágább, csak 60%-ot hoz, "
         "és csak az 5. szintig mehet (lelőhellyel a 10.-ig)."))

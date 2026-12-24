@@ -360,6 +360,8 @@ async def _build_tab_embed(country_id: int, tab: str) -> discord.Embed:
                     f"🔩 Acél: `{res['steel']:.0f}` | 🛢️ Olaj: `{res['oil']:.0f}` | 🪙 Alumínium: `{res['aluminium']:.0f}`\n"
                     f"⚙️ Volfrám: `{res['tungsten']:.0f}` | 🛡️ Króm: `{res['chromium']:.0f}` | 🌳 Kaucsuk: `{res['rubber']:.0f}`"
                 )
+                from simulation.szukseglet import helyzet, osszegzes
+                res_txt += "\n" + osszegzes(await helyzet(session, country))
             except Exception:
                 res_txt = "Nyersanyagadatok nem elérhetők."
             embed.add_field(name="⛏️ Stratégiai nyersanyag-egyenleg", value=res_txt, inline=False)

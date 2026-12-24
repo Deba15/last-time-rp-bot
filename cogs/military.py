@@ -1550,8 +1550,12 @@ async def calculate_military_summary(
 
     # Olajhiány-felár (0% ha van elég olaj, max +30% a motorizált/légi/tengeri szegmensre; >50% hiánynál harcérték-csökkenés)
     oil_pwr_mult = 1.0
-    if oil_needed > 0.0 and resources["oil"] < oil_needed:
-        shortage_ratio = clamp((oil_needed - max(0.0, resources["oil"])) / oil_needed, 0.0, 1.0)
+    shortage_ratio = 0.0
+    if oil_needed > 0.0:   # az ipar is ugyanebből az olajból él
+        from simulation.szukseglet import helyzet as nyersanyag_helyzet
+        olaj = (await nyersanyag_helyzet(session, country))["oil"]
+        shortage_ratio = 1.0 - olaj["fedezet"] if olaj["hianyos"] else 0.0
+    if shortage_ratio > 0.0:
         mot_total *= (1.0 + 0.30 * shortage_ratio)
         if shortage_ratio > 0.50:
             oil_pwr_mult = 1.0 - 0.20 * ((shortage_ratio - 0.50) / 0.50)

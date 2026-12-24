@@ -276,10 +276,6 @@ async def nyersanyagok(i: discord.Interaction):
     await futtat(i, "trade merleg")
 
 
-async def szerzodesek(i: discord.Interaction):
-    await futtat(i, "trade contracts")
-
-
 # --- Hadsereg ---
 
 async def _egyseg_opciok(user_id: int, felallitas: bool = False) -> Tuple[List[discord.SelectOption], Dict[str, int]]:
@@ -823,6 +819,13 @@ def M(cim: str, tetelek: List[tuple]) -> Kezelo:
 # Lapfülek gombjai (lapfülenként legfeljebb 15)
 # ---------------------------------------------------------------------------
 
+_PIAC = [
+    ("Piac megnézése", P("trade piac", "Piac")),
+    ("Hirdetés feladása", P("trade hirdet", "Hirdetés")),
+    ("Hirdetés levétele", P("trade visszavon", "Hirdetés levétele")),
+    ("Aktív szerződések", P("trade contracts", "Szerződések")),
+]
+
 MUVELETEK: Dict[str, List[tuple]] = {
     "overview": [
         ("👑 Vezető", P("orszag vezeto", "Az ország vezetője")),
@@ -845,7 +848,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
     "economy": [
         ("💸 Adókulcs", adokulcs), ("📊 Költségvetés", koltsegvetes), ("🏗️ Beruházás", beruhazas),
         ("⛏️ Bányafejlesztés", banya), ("🏆 Presztízs", presztizs),
-        ("📦 Nyersanyagok", nyersanyagok), ("📑 Szállítási szerződések", szerzodesek),
+        ("📦 Nyersanyagok", nyersanyagok), ("🏪 Nyersanyagpiac", M("Nyersanyagpiac", _PIAC)),
         ("🏭 Szektorok", P("economy sectors", "Szektorok")),
         ("🏦 Államadósság", P("economy debt", "Államadósság")),
         ("🪙 Jegybank", P("economy monetary", "Jegybank", kerdez=("osszeg",))),
@@ -935,7 +938,7 @@ MUVELETEK: Dict[str, List[tuple]] = {
         ])),
         ("💰 Átutalás", P("diplomacia transfer", "Átutalás", megerosit=True)),
         ("📦 Nyersanyag-szerződések", M("Nyersanyag-szerződések", [
-            ("Aktív szerződések", P("trade contracts", "Szerződések")),
+            *_PIAC,
             ("Szállítás ajánlása", P("trade offer", "Szállítási ajánlat")),
             ("Szerződés felmondása", P("trade cancel", "Felmondás", megerosit=True)),
         ])),

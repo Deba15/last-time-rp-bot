@@ -198,6 +198,7 @@ async def calculate_gdp_growth(country: Country, modifiers_sum: float, session: 
 
     monetary = await get_or_create_monetary_state(session, country.id)
     infl_fx = calculate_inflation_effects(monetary.inflation_rate)
+    from simulation.szukseglet import novekedes_hatas   # hiányzó nyersanyag lassítja az ipart
 
     growth_multiplier = max(0.0, 1.0 + (growth_multiplier - 1.0) * GROWTH_MULT_DAMPING)
 
@@ -207,6 +208,7 @@ async def calculate_gdp_growth(country: Country, modifiers_sum: float, session: 
         + modifiers_sum
         + crisis_fx["growth_delta"]
         + infl_fx["growth_delta"]
+        + await novekedes_hatas(session, country)
     )
     return clamp(final_growth, MIN_GROWTH_RATE, MAX_GROWTH_RATE)
 

@@ -573,3 +573,31 @@ class HadiiparAllapot(Base):
     keszlet = Column(Text, default="{}")    # tipus -> darab (float)
     utolso = Column(Text, default="{}")     # utolsó körzárás jelentése
     utolso_kor = Column(Integer, nullable=True)
+
+
+class PiacAjanlat(Base):
+    """Hirdetés a nyersanyagpiacon (simulation/piac.py). Elfogadáskor szállítási szerződés lesz belőle."""
+    __tablename__ = "piac_ajanlatok"
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    irany = Column(String, nullable=False)             # elad / keres
+    resource = Column(String, nullable=False)
+    mennyiseg = Column(Integer, nullable=False)        # ennyi van még belőle körönként
+    egysegar = Column(Float, nullable=False)
+    futamido = Column(Integer, default=3, nullable=False)
+    kor = Column(Integer, nullable=False)              # a feladás köre
+    lejar_kor = Column(Integer, nullable=False)        # eddig a körig (azt is beleértve) elfogadható
+    gepi = Column(Boolean, default=False, nullable=False)
+    statusz = Column(String, default="nyitott", index=True, nullable=False)   # nyitott / kesz / visszavont / lejart
+
+
+class NyersanyagHiany(Base):
+    """Mióta nincs meg egy ország nyersanyag-szükséglete (simulation/szukseglet.py)."""
+    __tablename__ = "nyersanyag_hianyok"
+    __table_args__ = (UniqueConstraint("country_id", "resource", name="uq_nyersanyag_hiany"),)
+
+    id = Column(Integer, primary_key=True)
+    country_id = Column(Integer, ForeignKey("countries.id"), index=True, nullable=False)
+    resource = Column(String, nullable=False)
+    korok = Column(Float, default=0.0, nullable=False)

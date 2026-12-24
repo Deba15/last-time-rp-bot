@@ -30,7 +30,7 @@ ESEMENY = {
     "OCCUPATION": "megszállás", "LEAGUE": "Népszövetség", "PRESTIGE_PROJECT": "presztízsberuházás", "REARMAMENT": "újrafegyverkezés", "REGIME_CHANGE": "államforma-váltás",
     "REPARATION_DEFAULT": "elmaradt jóvátétel", "RESEARCH_COMPLETE": "kutatás kész",
     "RESISTANCE_FORMED": "ellenállás", "RESISTANCE_OP": "ellenállási akció", "RESISTANCE_TICK": "ellenállás",
-    "RESOURCE_DEV": "nyersanyag-fejlesztés", "ROUND_SUMMARY": "körösszesítő",
+    "RESOURCE_DEV": "nyersanyag-fejlesztés", "RESOURCE_SHORTAGE": "nyersanyaghiány", "ROUND_SUMMARY": "körösszesítő",
     "SUBJECT_ANNEXED": "bekebelezett alattvaló", "SUBJECT_AUTONOMY": "alattvaló autonómiája",
     "SUBJECT_CONTROL": "alattvalói befolyás", "SUBJECT_INDEPENDENCE": "függetlenné vált alattvaló",
     "SUBJECT_RELEASED": "elengedett alattvaló",
